@@ -8,6 +8,8 @@ export function bookingEventData(b: any) {
     status: b.status,
     date: iso(b.date)?.slice(0, 10) ?? null,
     hour: b.hour,
+    minute: b.minute ?? 0,
+    durationMin: b.durationMin ?? 60,
     services: b.services ?? [],
     customer: { name: b.customerName, phone: b.customerPhone, email: b.customerEmail ?? null },
     branchId: b.branchId,

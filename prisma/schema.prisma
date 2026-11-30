@@ -812,6 +812,12 @@ model BookingSettings {
   // أيام إجازة كاملة "YYYY-MM-DD"
   holidays            String[] @default([])
   slotDurationMin     Int      @default(60)
+  // عنوان المكان + لينك الخريطة (بيظهروا في صفحة الحجز ورسالة التأكيد)
+  address             String?
+  mapUrl              String?
+  // العميل يقدر يلغي / يغيّر ميعاده بنفسه لحد قبل الميعاد بكام ساعة
+  customerCanChange   Boolean  @default(true)
+  customerChangeHours Int      @default(2)
   bufferMin           Int      @default(15)
   peakFlag            Boolean  @default(true)
   waAutomation        Boolean  @default(true)
@@ -917,6 +923,9 @@ model Booking {
   reminderSentAt       DateTime?
   date                 DateTime          @db.Date
   hour                 Int // ساعة الميعاد (0-23) - بديل بسيط وحقيقي عن توقيت كامل
+  // دقيقة البداية جوه الساعة (9:30 = hour 9 + minute 30) ومدة الحجز بالدقايق (null = ساعة، الحجوزات القديمة)
+  minute               Int               @default(0)
+  durationMin          Int?
   // الخدمات اللي العميل اختارها وقت الحجز
   services             String[]          @default([])
   // إجابات العميل [{question, answer, priceUsd}]

@@ -8,7 +8,7 @@ import { renderMessageTemplate } from "../../utils/messageTemplate";
 import { createNotification } from "../notifications/notifications.service";
 import { startTenantPayment, getTenantPaymentMethods, verifyTenantGatewayPayment } from "../checkout/myfatoorah";
 import { confirmsOnOrder, pickPaymentMethod, shortReference, type PaymentMethod } from "../payment-settings/payment-methods";
-import { calendarDateKey, formatCalendarDate, parseCalendarDate, todayCalendarDate } from "../../utils/calendarDate";
+import { calendarDateKey, formatCalendarDate, parseCalendarDate, todayCalendarDate, todayKeyInTimezone } from "../../utils/calendarDate";
 import { dayRange, openHoursForDay, weeklyOpenHours } from "./opening-hours";
 import { isValidEmail, sendEmail } from "../../utils/email";
 import { getTenantMoney, payableAmount } from "../../utils/money";
@@ -18,6 +18,8 @@ import { bookingEventData } from "../integrations/event-data";
 import { assertTenantOwns } from "../../utils/tenant-owned";
 import { zeroOnUniqueClash } from "../../utils/prisma-errors";
 import { promoCodes } from "../promo/promo.wiring";
+import { bookingDurationMin, bookingRange, nowMinuteInTimezone, overlaps, slotTimes, timeLabel, type TakenRange } from "./slot-times";
+import { bookingManageUrl } from "./booking-manage-link";
 
 // إعدادات الحجز لكل شركة - بتتنشئ تلقائيًا بقيم افتراضية أول مرة
 export async function getOrCreateSettings(tenantId: string) {
@@ -83,18 +85,37 @@ export async function updateSettings(tenantId: string, data: UpdateSettingsInput
 // الأماكن المتاحة فعليًا لمورد معيّن في يوم معيّن - بناءً على إعدادات
 // ساعات العمل الحقيقية، مطروح منها الساعات المعطّلة والحجوزات
 // الموجودة بالفعل. مش قائمة ثابتة.
-export async function getAvailableSlots(tenantId: string, resourceId: string, date: string | Date) {
+// services = الخدمات اللي العميل اختارها (مدتها بتحدد الميعاد فاضي ولا لأ)، excludeBookingId = لما بنغيّر ميعاد
+// حجز موجود (ميعاده القديم مايعتبرش مشغول عليه هو)
+export async function getAvailableSlots(tenantId: string, resourceId: string, date: string | Date, opts: { services?: string[]; durationMin?: number; excludeBookingId?: string } = {}) {
   const settings = await getOrCreateSettings(tenantId);
-
   const dayStart = requireCalendarDate(date);
-
-  const existingBookings = await prisma.booking.findMany({
-    where: { tenantId, resourceId, date: dayStart, status: { not: "CANCELLED" } },
-  });
-  const takenHours = new Set(existingBookings.map((b: { hour: number }) => b.hour));
-
+  const taken = await takenRanges(tenantId, resourceId, dayStart, opts.excludeBookingId);
+  const key = calendarDateKey(dayStart);
+  const nowMinute = key === todayKeyInTimezone(settings.timezone) ? nowMinuteInTimezone(settings.timezone) : key < todayKeyInTimezone(settings.timezone) ? 24 * 60 : null;
+  const duration = opts.durationMin ?? bookingDurationMin(settings, opts.services);
   // مواعيد اليوم ده بالذات (يوم إجازة / مقفول = مفيش مواعيد)
-  return openHoursForDay(settings, calendarDateKey(dayStart)).map((hour) => ({ hour, available: !takenHours.has(hour) }));
+  return slotTimes(settings, key, taken, duration, nowMinute);
+}
+
+async function takenRanges(tenantId: string, resourceId: string, day: Date, excludeBookingId?: string, db: Pick<typeof prisma, "booking"> = prisma): Promise<TakenRange[]> {
+  const rows = await db.booking.findMany({
+    where: { tenantId, resourceId, date: day, status: { not: "CANCELLED" }, ...(excludeBookingId ? { id: { not: excludeBookingId } } : {}) },
+    select: { hour: true, minute: true, durationMin: true },
+  });
+  return rows.map(bookingRange);
+}
+
+// قفل لكل (مورد + يوم) جوه الـ transaction: حجزين في نفس اللحظة مايتداخلوش (9:00 لمدة ساعة و 9:30)
+async function lockResourceDay(tx: Prisma.TransactionClient, resourceId: string, day: Date) {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${"booking:" + resourceId + ":" + calendarDateKey(day)}))`;
+}
+
+const SLOT_TAKEN = "SLOT_TAKEN";
+async function assertFree(tx: Prisma.TransactionClient, tenantId: string, resourceId: string, day: Date, mine: TakenRange, excludeBookingId?: string) {
+  await lockResourceDay(tx, resourceId, day);
+  const taken = await takenRanges(tenantId, resourceId, day, excludeBookingId, tx);
+  if (taken.some((b) => overlaps(mine, b))) throw Object.assign(new Error(SLOT_TAKEN), { code: SLOT_TAKEN });
 }
 
 interface CreateBookingInput {
@@ -106,6 +127,8 @@ interface CreateBookingInput {
   // يوم الحجز "YYYY-MM-DD" (يوم تقويم - شوفي utils/calendarDate.ts)
   date: string | Date;
   hour: number;
+  // دقيقة البداية (9:30 = hour 9 + minute 30) - القديم من غير دقيقة = 0
+  minute?: number;
   note?: string;
   // إيميل العميل (اختياري) - بيوصله تأكيد الحجز بالإيميل لو Resend متظبط
   customerEmail?: string;
@@ -127,7 +150,7 @@ function requireCalendarDate(value: string | Date) {
 // لو الدفع مش مفعّل، أو بس بعد ما الدفع يتأكد فعليًا لو مفعّل - عشان
 // التاجر ميتاكدش من حجز حد لسه ما دفعش
 async function runBookingConfirmationSideEffects(
-  booking: { id: string; resourceId: string; customerName: string; customerPhone: string; customerEmail?: string | null; paymentMethodLabel?: string | null; date: Date; hour: number; services?: string[]; answers?: unknown },
+  booking: { id: string; tenantId?: string; resourceId: string; customerName: string; customerPhone: string; customerEmail?: string | null; paymentMethodLabel?: string | null; date: Date; hour: number; minute?: number; services?: string[]; answers?: unknown },
   tenantId: string,
   resourceName: string
 ) {
@@ -142,13 +165,16 @@ async function runBookingConfirmationSideEffects(
     phone: booking.customerPhone,
     resource: resourceName,
     date: formatCalendarDate(booking.date),
-    time: `${String(booking.hour).padStart(2, "0")}:00`,
+    time: timeLabel(booking.hour, booking.minute ?? 0),
     payment: booking.paymentMethodLabel ?? "—",
     // Meta مابتقبلش متغير فاضي في القالب
     services: [(booking.services ?? []).join(", "), answersText(booking.answers)].filter(Boolean).join(" · ") || "Appointment",
     business: bookingSettings.brandName,
     reference: shortReference(booking.id),
     provider_phone: providerPhoneDigits ? `+${providerPhoneDigits}` : "—",
+    address: bookingSettings.address?.trim() || "—",
+    map: bookingSettings.mapUrl?.trim() || "—",
+    manage_link: bookingSettings.customerCanChange ? (await bookingManageUrl(tenantId, booking.id)) ?? "—" : "—",
   };
   // نفس القيم بالأسامي اللي ممكن التاجر يكتبها في رسالته
   const allVars = { ...vars, customer_name: vars.name, provider_name: vars.business, service_type: vars.services, specialist: vars.resource };
@@ -160,6 +186,13 @@ async function runBookingConfirmationSideEffects(
     await recordWhatsappMessage({ tenantId, direction: "OUT", contactPhone: to, contactName, body: text, kind: "text", waMessageId: r.messageId, status: r.ok ? "sent" : "failed", error: r.ok ? null : r.error });
     return r;
   }
+  // العنوان ولينك "غيّر / الغي" بيتضافوا آخر الرسالة لو التاجر ماحطهمش بنفسه في نصه
+  function withExtras(text: string, template: string) {
+    const lines = [text];
+    if (vars.address !== "—" && !template.includes("{address}")) lines.push(`📍 ${vars.address}${vars.map !== "—" && !template.includes("{map}") ? ` ${vars.map}` : ""}`);
+    if (vars.manage_link !== "—" && !template.includes("{manage_link}")) lines.push(`Change or cancel / تغيير أو إلغاء: ${vars.manage_link}`);
+    return lines.join("\n");
+  }
   try {
     const waReady = waSettings.isConnected && waSettings.metaAccessToken && waSettings.metaPhoneNumberId;
     if (bookingSettings.waAutomation && waReady) {
@@ -167,7 +200,7 @@ async function runBookingConfirmationSideEffects(
       // 1) القالب المعتمد (بيوصل لأي رقم). 2) لو لسه مش معتمد: رسالة التاجر
       // كنص حر (بتوصل بس جوه نافذة الـ24 ساعة). 3) آخر حل: hello_world
       let result = await sendBookingTemplate(tenantId, "BOOKING_CONFIRMATION", lang, phone, templateValues, booking.customerName);
-      if (!result?.ok) result = await sendText(phone, renderMessageTemplate(bookingSettings.waTemplate, allVars), booking.customerName);
+      if (!result?.ok) result = await sendText(phone, withExtras(renderMessageTemplate(bookingSettings.waTemplate, allVars), bookingSettings.waTemplate), booking.customerName);
       if (!result.ok) result = await sendWhatsappTestMessage(waSettings.metaAccessToken!, waSettings.metaPhoneNumberId!, phone);
       whatsappConfirmationSent = result.ok;
     }
@@ -197,7 +230,7 @@ async function runBookingConfirmationSideEffects(
       await sendEmail(
         booking.customerEmail,
         `Booking request received — ${vars.services} at ${bookingSettings.brandName}, ${when}`,
-        renderMessageTemplate(bookingSettings.waTemplate, allVars) || `Your booking at ${bookingSettings.brandName} is confirmed for ${when}.`
+        withExtras(renderMessageTemplate(bookingSettings.waTemplate, allVars) || `Your booking at ${bookingSettings.brandName} is confirmed for ${when}.`, bookingSettings.waTemplate)
       );
     }
   } catch {
@@ -208,7 +241,7 @@ async function runBookingConfirmationSideEffects(
     tenantId,
     type: "BOOKING_CONFIRMED",
     title: "New booking confirmed",
-    body: `${booking.customerName} booked ${resourceName} on ${formatCalendarDate(booking.date)} at ${booking.hour}:00`,
+    body: `${booking.customerName} booked ${resourceName} on ${formatCalendarDate(booking.date)} at ${vars.time}`,
     link: "/booking",
   });
 
@@ -223,7 +256,9 @@ async function runBookingConfirmationSideEffects(
 export async function createBooking(input: CreateBookingInput & { redirectionUrlBase?: string; paymentMethodId?: string }) {
   const booking = await createBookingInner(input);
   emitEvent(input.tenantId, "booking.created", bookingEventData(booking));
-  return booking;
+  const settings = await getOrCreateSettings(input.tenantId);
+  const manageUrl = settings.customerCanChange && booking.status !== "CANCELLED" ? await bookingManageUrl(input.tenantId, booking.id) : null;
+  return { ...booking, manageUrl };
 }
 
 async function createBookingInner(input: CreateBookingInput & { redirectionUrlBase?: string; paymentMethodId?: string }) {
@@ -238,6 +273,10 @@ async function createBookingInner(input: CreateBookingInput & { redirectionUrlBa
   // المبلغ = مجموع أسعار الخدمات اللي اختارها (من الأسعار المحفوظة)، أو
   // المبلغ الثابت لو مفيش خدمات بسعر
   const pricing = computeBookingAmount(settings, input.services);
+  // مدة الحجز = مدة الخدمات اللي اختارها (slot-times.ts)
+  const minute = input.minute ?? 0;
+  const durationMin = bookingDurationMin(settings, pricing.services);
+  const mine = { start: input.hour * 60 + minute, end: input.hour * 60 + minute + durationMin };
   if (settings.paymentRequired && hasPricedServices(settings.servicePrices, settings.services) && pricing.services.length === 0) {
     throw new Error("Please choose at least one service.");
   }
@@ -264,6 +303,7 @@ async function createBookingInner(input: CreateBookingInput & { redirectionUrlBa
   try {
     // الحجز + استخدام الكود في transaction واحدة: الميعاد اتاخد أو الكود خلص = ولا حاجة تتحفظ
     booking = await prisma.$transaction(async (tx) => {
+      await assertFree(tx, input.tenantId, input.resourceId, dayStart, mine);
       const created = await tx.booking.create({
         data: {
           tenantId: input.tenantId,
@@ -274,6 +314,8 @@ async function createBookingInner(input: CreateBookingInput & { redirectionUrlBa
           customerEmail: isValidEmail(input.customerEmail) ? input.customerEmail.trim() : null,
           date: dayStart,
           hour: input.hour,
+          minute,
+          durationMin,
           note: input.note,
           services: pricing.services,
           ...(asked.answers.length ? { answers: asked.answers } : {}),
@@ -290,7 +332,7 @@ async function createBookingInner(input: CreateBookingInput & { redirectionUrlBa
       return created;
     });
   } catch (err: unknown) {
-    if (typeof err === "object" && err !== null && "code" in err && (err as { code: string }).code === "P2002") {
+    if (typeof err === "object" && err !== null && "code" in err && ((err as { code: string }).code === "P2002" || (err as { code: string }).code === SLOT_TAKEN)) {
       throw new Error("This slot was just booked by someone else — please pick another time");
     }
     throw err;
@@ -442,20 +484,25 @@ export async function cancelBooking(tenantId: string, bookingId: string) {
   return cancelled;
 }
 
-export async function rescheduleBooking(tenantId: string, bookingId: string, newDate: string | Date, newHour: number) {
+export async function rescheduleBooking(tenantId: string, bookingId: string, newDate: string | Date, newHour: number, newMinute = 0) {
   const booking = await prisma.booking.findFirst({ where: { id: bookingId, tenantId } });
   if (!booking) throw new Error("Booking not found");
 
   const dayStart = requireCalendarDate(newDate);
+  const length = booking.durationMin ?? 60;
+  const mine = { start: newHour * 60 + newMinute, end: newHour * 60 + newMinute + length };
 
   try {
-    return await prisma.booking.update({
-      where: { id: bookingId },
-      data: { date: dayStart, hour: newHour },
-      include: { resource: true },
+    return await prisma.$transaction(async (tx) => {
+      await assertFree(tx, tenantId, booking.resourceId, dayStart, mine, booking.id);
+      return tx.booking.update({
+        where: { id: bookingId },
+        data: { date: dayStart, hour: newHour, minute: newMinute, reminderSentAt: null },
+        include: { resource: true },
+      });
     });
   } catch (err: any) {
-    if (err.code === "P2002") {
+    if (err.code === "P2002" || err.code === SLOT_TAKEN) {
       throw new Error("This slot is already taken — please pick another time");
     }
     throw err;

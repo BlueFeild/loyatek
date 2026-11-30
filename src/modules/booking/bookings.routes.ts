@@ -71,6 +71,11 @@ const updateSettingsSchema = z.object({
   timezone: z.string().refine(isValidTimeZone, "Unknown time zone").optional(),
   // أسئلة قبل الحجز (ممكن تزوّد السعر)
   questions: questionsSchema.optional(),
+  // العنوان + لينك الخريطة (https بس) + العميل يغيّر/يلغي بنفسه
+  address: z.string().trim().max(300).nullable().optional(),
+  mapUrl: z.union([z.literal(""), z.string().trim().max(500).url().refine((u) => u.startsWith("https://"), "The map link must start with https://")]).nullable().optional(),
+  customerCanChange: z.boolean().optional(),
+  customerChangeHours: z.number().int().min(0).max(168).optional(),
   // شكل صفحة الحجز (القالب، اللون، الغلاف، صور الخدمات)
   ...pageDesignFields,
 });
@@ -93,13 +98,25 @@ bookingsRouter.patch("/settings", requireRole("OWNER", "ADMIN", "MANAGER"), asyn
 
 // --- Availability ---
 
+// ?services=["Check-up","X-ray"] (JSON) → المواعيد بتتحسب على مدة الخدمات دي
+function servicesFromQuery(raw: unknown): string[] | undefined {
+  if (typeof raw !== "string" || !raw) return undefined;
+  try {
+    const v = JSON.parse(raw);
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string").slice(0, 30) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 bookingsRouter.get("/slots", async (req, res) => {
   const { resourceId, date } = req.query as { resourceId?: string; date?: string };
   if (!resourceId || !date) return res.status(400).json({ error: "resourceId and date are required" });
 
   if (!parseCalendarDate(date)) return res.status(400).json({ error: "date must be YYYY-MM-DD" });
 
-  const slots = await getAvailableSlots(req.auth!.tenantId, resourceId, date);
+  const exclude = typeof req.query.excludeBookingId === "string" ? req.query.excludeBookingId : undefined;
+  const slots = await getAvailableSlots(req.auth!.tenantId, resourceId, date, { services: servicesFromQuery(req.query.services), excludeBookingId: exclude });
   res.json(slots);
 });
 
@@ -122,6 +139,7 @@ const createBookingSchema = z.object({
   customerPhone: z.string().min(4),
   date: z.string(),
   hour: z.number().int().min(0).max(23),
+  minute: z.number().int().min(0).max(59).optional(),
   note: z.string().optional(),
   paymentMethodId: z.string().max(64).optional(),
   // الخدمات اللي اختارها (السعر بيتحسب على السيرفر)
@@ -143,6 +161,7 @@ bookingsRouter.post("/",requireRole("OWNER", "ADMIN", "MANAGER", "STAFF"), async
       customerPhone: parsed.data.customerPhone,
       date: parsed.data.date,
       hour: parsed.data.hour,
+      minute: parsed.data.minute,
       note: parsed.data.note,
       paymentMethodId: parsed.data.paymentMethodId,
       services: parsed.data.services,
@@ -192,14 +211,14 @@ bookingsRouter.post("/:id/cancel", requireRole("OWNER", "ADMIN", "MANAGER", "STA
   }
 });
 
-const rescheduleSchema = z.object({ date: z.string(), hour: z.number().int().min(0).max(23) });
+const rescheduleSchema = z.object({ date: z.string(), hour: z.number().int().min(0).max(23), minute: z.number().int().min(0).max(59).optional() });
 
 bookingsRouter.post("/:id/reschedule", requireRole("OWNER", "ADMIN", "MANAGER", "STAFF"), async (req, res) => {
   const parsed = rescheduleSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten() });
 
   try {
-    const booking = await rescheduleBooking(req.auth!.tenantId, req.params.id, parsed.data.date, parsed.data.hour);
+    const booking = await rescheduleBooking(req.auth!.tenantId, req.params.id, parsed.data.date, parsed.data.hour, parsed.data.minute ?? 0);
     res.json(booking);
   } catch (err: any) {
     res.status(400).json({ error: err.message });

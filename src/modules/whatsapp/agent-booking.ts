@@ -6,6 +6,7 @@ import { getTenantPaymentMethods } from "../checkout/myfatoorah";
 import { confirmsOnOrder } from "../payment-settings/payment-methods";
 import { calendarDateKey, parseCalendarDate, todayKeyInTimezone } from "../../utils/calendarDate";
 import { openHoursForDay, type OpeningSettings } from "../booking/opening-hours";
+import { bookingRange } from "../booking/slot-times";
 import { isModuleLive } from "../../utils/platform-config";
 
 // الموظف الذكي يحجز بنفسه من محادثة واتساب: المواعيد الفاضية الحقيقية + إنشاء الحجز
@@ -84,9 +85,15 @@ export class PrismaAgentBooker implements AgentBooker {
     const to = new Date(from.getTime() + (AGENT_BOOKING_DAYS - 1) * 86400_000);
     const bookings = await this.db.booking.findMany({
       where: { tenantId, date: { gte: from, lte: to }, status: { not: "CANCELLED" } },
-      select: { resourceId: true, date: true, hour: true },
+      select: { resourceId: true, date: true, hour: true, minute: true, durationMin: true },
     });
-    const taken = bookings.map((b) => ({ resourceId: b.resourceId, dateKey: calendarDateKey(b.date), hour: b.hour }));
+    // حجز 9:30 لمدة ساعة بيشغل ساعة 9 وساعة 10 (المساعد بيحجز على رأس الساعة بس)
+    const taken = bookings.flatMap((b) => {
+      const r = bookingRange(b);
+      const hours: number[] = [];
+      for (let h = Math.floor(r.start / 60); h * 60 < r.end; h++) hours.push(h);
+      return hours.map((hour) => ({ resourceId: b.resourceId, dateKey: calendarDateKey(b.date), hour }));
+    });
     const days = freeDays({ todayKey, currentHour: hourInTimezone(timezone, now), openHour: settings.openHour, closeHour: settings.closeHour, disabledHours: settings.disabledHours, weeklyHours: settings.weeklyHours, holidays: settings.holidays, resourceIds: resources.map((r) => r.id), taken });
 
     // الحجز من المحادثة: مجاني، أو فيه طريقة دفع كاش (بتأكد الحجز على طول)

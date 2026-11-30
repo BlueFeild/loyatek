@@ -49,7 +49,7 @@ export async function runBookingReminders(now: Date = new Date()) {
     for (const b of bookings) {
       // حجز لسه مستني دفع (تحويل/لينك) مايتبعتلوش تذكير لحد ما يتأكد
       if (b.paymentStatus === "AWAITING_PAYMENT" && !confirmsOnOrder(b.paymentMethodType)) continue;
-      const appointmentAt = zonedDateHourToUtc(calendarDateKey(b.date), b.hour, tz);
+      const appointmentAt = new Date(zonedDateHourToUtc(calendarDateKey(b.date), b.hour, tz).getTime() + (b.minute ?? 0) * 60000);
       const decision = isReminderDue({ appointmentAt, createdAt: b.createdAt, hoursBefore: settings.reminderHoursBefore, now });
       if (decision === "wait") continue;
       // حجز الإرسال (عشان لو فيه نسختين من السيرفر مايتبعتش مرتين)
@@ -60,7 +60,7 @@ export async function runBookingReminders(now: Date = new Date()) {
         "BOOKING_REMINDER",
         lang,
         b.customerPhone,
-        { name: b.customerName, business: settings.brandName, resource: b.resource.name, services: (b.services ?? []).join(", ") || "Appointment", date: formatCalendarDate(b.date), time: `${String(b.hour).padStart(2, "0")}:00` },
+        { name: b.customerName, business: settings.brandName, resource: b.resource.name, services: (b.services ?? []).join(", ") || "Appointment", date: formatCalendarDate(b.date), time: `${String(b.hour).padStart(2, "0")}:${String(b.minute ?? 0).padStart(2, "0")}` },
         b.customerName
       );
       if (result?.ok) sent++;

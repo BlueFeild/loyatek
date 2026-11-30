@@ -15,7 +15,10 @@ import { calendarDateKey, parseCalendarDate, todayKeyInTimezone } from "../../ut
 import { getRates, isCurrencyCode, rateFor } from "../../utils/money";
 import { discountedServicePrices, publicServicePricing } from "./service-pricing";
 import { zodMessage } from "../../utils/validation";
-import { openHoursForDay } from "./opening-hours";
+import { isOfferedStart } from "./slot-times";
+import { customerCancelBooking, customerRescheduleBooking, viewManagedBooking } from "./booking-manage.service";
+import { readBookingManageToken } from "./booking-manage-link";
+import { AppError } from "../../core/errors";
 import { SlidingWindowLimiter, envNumber } from "../../utils/rate-limit";
 import { clientIp } from "../../utils/visitor-country";
 import { payerView } from "../../utils/payer-view";
@@ -78,9 +81,23 @@ publicBookingRouter.get("/:slug/slots", async (req, res) => {
 
   if (!parseCalendarDate(date)) return res.status(400).json({ error: "date must be YYYY-MM-DD" });
 
-  const slots = await getAvailableSlots(tenant.id, resourceId, date);
+  // العميل بيغيّر ميعاده: ميعاده القديم مايتحسبش مشغول عليه
+  const manageId = readBookingManageToken(typeof req.query.manage === "string" ? req.query.manage : null);
+  const slots = await getAvailableSlots(tenant.id, resourceId, date, { services: servicesFromQuery(req.query.services), excludeBookingId: manageId ?? undefined });
   res.json(slots);
 });
+
+// ?services=["Check-up","X-ray"] (JSON) → المواعيد بتتحسب على مدة الخدمات دي
+function servicesFromQuery(raw: unknown): string[] | undefined {
+  if (typeof raw !== "string" || !raw) return undefined;
+  try {
+    const v = JSON.parse(raw);
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string").slice(0, 30) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 
 const createBookingSchema = z.object({
   resourceId: z.string().uuid(),
@@ -88,6 +105,7 @@ const createBookingSchema = z.object({
   customerPhone: z.string().min(4),
   date: z.string(),
   hour: z.number().int().min(0).max(23),
+  minute: z.number().int().min(0).max(59).optional(),
   note: z.string().optional(),
   paymentMethodId: z.string().max(64).optional(),
   // إيميل العميل (اختياري) - فاضي أو إيميل صحيح
@@ -129,7 +147,7 @@ publicBookingRouter.post("/:slug/bookings", async (req, res) => {
     return res.status(400).json({ error: "This day has already passed — please pick another day." });
   }
   // الساعة لازم تكون من ساعات الشغل (قبل كده ينفع تحجز 3 الفجر من صفحة الحجز العامة)
-  if (day && !openHoursForDay(bookingSettings, calendarDateKey(day)).includes(parsed.data.hour)) {
+  if (day && !isOfferedStart(bookingSettings, calendarDateKey(day), parsed.data.hour, parsed.data.minute ?? 0)) {
     return res.status(400).json({ error: "This time isn't available — please pick one of the times shown." });
   }
 
@@ -143,6 +161,7 @@ publicBookingRouter.post("/:slug/bookings", async (req, res) => {
       customerPhone: parsed.data.customerPhone,
       date: parsed.data.date,
       hour: parsed.data.hour,
+      minute: parsed.data.minute,
       note: parsed.data.note,
       paymentMethodId: parsed.data.paymentMethodId,
       customerEmail: parsed.data.customerEmail || undefined,
@@ -185,6 +204,49 @@ publicBookingRouter.get("/:slug/bookings/:id/payment-status", async (req, res) =
 
 // كان فيه "حجوزاتي برقم التليفون" من غير أي تحقق: أي حد يكتب آخر 8 أرقام من رقم عميل
 // كان بيشوف اسمه وإيميله وملاحظاته وروابط الدفع. محدش في الواجهة بيستخدمه → اتقفل (تدقيق أمني 2026-11-23)
+// --- العميل بيغيّر / بيلغي حجزه من اللينك (booking-manage.service.ts) ---
+const manageLimiter = new SlidingWindowLimiter(envNumber("PUBLIC_BOOKING_CHANGES_PER_10MIN", 30), 10 * 60_000);
+const manageMoveSchema = z.object({ date: z.string(), hour: z.number().int().min(0).max(23), minute: z.number().int().min(0).max(59).default(0) });
+
+function manageError(res: import("express").Response, err: unknown) {
+  if (err instanceof AppError) return res.status(err.status).json({ error: err.message, code: err.code });
+  throw err;
+}
+
+publicBookingRouter.get("/:slug/manage/:token", async (req, res) => {
+  const tenant = await findTenantBySlug(req.params.slug);
+  if (!tenant) return res.status(404).json({ error: "Booking page not found" });
+  try {
+    res.json(await viewManagedBooking(tenant.id, req.params.token));
+  } catch (err) {
+    manageError(res, err);
+  }
+});
+
+publicBookingRouter.post("/:slug/manage/:token/cancel", async (req, res) => {
+  const tenant = await findTenantBySlug(req.params.slug);
+  if (!tenant) return res.status(404).json({ error: "Booking page not found" });
+  if (manageLimiter.hit(clientIp(req))) return res.status(429).json({ error: "Too many changes from this device — please wait a few minutes.", code: "RATE_LIMITED" });
+  try {
+    res.json(await customerCancelBooking(tenant.id, req.params.token));
+  } catch (err) {
+    manageError(res, err);
+  }
+});
+
+publicBookingRouter.post("/:slug/manage/:token/reschedule", async (req, res) => {
+  const tenant = await findTenantBySlug(req.params.slug);
+  if (!tenant) return res.status(404).json({ error: "Booking page not found" });
+  const parsed = manageMoveSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: zodMessage(parsed.error) });
+  if (manageLimiter.hit(clientIp(req))) return res.status(429).json({ error: "Too many changes from this device — please wait a few minutes.", code: "RATE_LIMITED" });
+  try {
+    res.json(await customerRescheduleBooking(tenant.id, req.params.token, parsed.data));
+  } catch (err) {
+    manageError(res, err);
+  }
+});
+
 publicBookingRouter.get("/:slug/my-bookings", (_req, res) => {
   res.status(410).json({ error: "This lookup is no longer available" });
 });
