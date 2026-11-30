@@ -10,6 +10,12 @@ import { DISCOUNT_MAX_PCT, DISCOUNT_MIN_PCT } from "../../utils/discount";
 import { BOOKING_FONTS, BOOKING_TEMPLATES, COVER_MAX_CHARS, imageDataUrl, pageStyleSchema } from "../booking/page-design";
 import { imageDataUrlSchema } from "../../utils/image-data-url";
 import { kitchenOrders, setKitchenStage } from "./kitchen";
+import { optionGroupsSchema, pickedOptionsSchema } from "./menu-options";
+import { endOfBusinessDay, openingHoursSchema } from "./menu-hours";
+import { catalogOpenState, catalogTimezone } from "./catalog.service";
+import { isValidTimeZone } from "../../utils/timezone";
+import { AppError } from "../../core/errors";
+import { Prisma } from "@prisma/client";
 
 export const catalogRouter = Router();
 
@@ -31,7 +37,20 @@ catalogRouter.use(requireAuth);
 
 catalogRouter.get("/settings", async (req, res) => {
   const settings = await getOrCreateCatalogSettings(req.auth!.tenantId);
-  res.json(settings);
+  // openState = بياخد طلبات دلوقتي؟ (للهيرو وزرار الإيقاف)
+  res.json({ ...settings, openState: await catalogOpenState(settings), effectiveTimezone: await catalogTimezone(settings.tenantId, settings.timezone) });
+});
+
+// إيقاف الطلبات مؤقتًا (زحمة) - أي حد في الفريق. minutes = null يرجّع الطلبات
+const pauseSchema = z.object({ minutes: z.union([z.number().int().min(5).max(24 * 60), z.literal("today"), z.null()]) });
+catalogRouter.post("/pause", requireRole("OWNER", "ADMIN", "MANAGER", "STAFF"), async (req, res) => {
+  const parsed = pauseSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Choose how long to pause orders" });
+  const settings = await getOrCreateCatalogSettings(req.auth!.tenantId);
+  const m = parsed.data.minutes;
+  const until = m === null ? null : m === "today" ? endOfBusinessDay(await catalogTimezone(settings.tenantId, settings.timezone)) : new Date(Date.now() + m * 60_000);
+  const updated = await prisma.catalogSettings.update({ where: { tenantId: req.auth!.tenantId }, data: { ordersPausedUntil: until } });
+  res.json({ ...updated, openState: await catalogOpenState(updated) });
 });
 
 const updateSettingsSchema = z.object({
@@ -57,6 +76,9 @@ const updateSettingsSchema = z.object({
   pageFont: z.enum(BOOKING_FONTS).optional(),
   coverDataUrl: imageDataUrl(COVER_MAX_CHARS, "The cover photo").nullable().optional(),
   pageStyle: pageStyleSchema.nullable().optional(),
+  // مواعيد استقبال الطلبات (null = مفتوح دايمًا) + توقيت المحل
+  openingHours: openingHoursSchema.nullable().optional(),
+  timezone: z.string().max(64).refine(isValidTimeZone, "Unknown time zone").nullable().optional(),
 });
 
 catalogRouter.patch("/settings", requireRole("OWNER", "ADMIN", "MANAGER"), async (req, res) => {
@@ -68,7 +90,7 @@ catalogRouter.patch("/settings", requireRole("OWNER", "ADMIN", "MANAGER"), async
   const { currency, ...rest } = parsed.data;
   if (currency) await prisma.tenant.update({ where: { id: req.auth!.tenantId }, data: { displayCurrency: currency } });
   const settings = await updateCatalogSettings(req.auth!.tenantId, rest);
-  res.json(settings);
+  res.json({ ...settings, openState: await catalogOpenState(settings), effectiveTimezone: await catalogTimezone(settings.tenantId, settings.timezone) });
 });
 
 // --- Categories ---
@@ -136,6 +158,7 @@ const createItemSchema = z.object({
   photoDataUrl: z.string().regex(/^data:image\/(png|jpeg|webp|gif);base64,/, "Use a PNG, JPG, WebP or GIF photo").max(6_000_000).optional(),
   discountPct: discountPctField,
   discountEndsAt: discountEndsAtField,
+  options: optionGroupsSchema.optional(),
 });
 
 catalogRouter.post("/items", requireRole("OWNER", "ADMIN", "MANAGER"), async (req, res) => {
@@ -148,9 +171,9 @@ catalogRouter.post("/items", requireRole("OWNER", "ADMIN", "MANAGER"), async (re
   if (!category) return res.status(404).json({ error: "Category not found" });
 
   const count = await prisma.menuItem.count({ where: { categoryId: category.id } });
-  const { discountPct, discountEndsAt, ...fields } = parsed.data;
+  const { discountPct, discountEndsAt, options, ...fields } = parsed.data;
   const item = await prisma.menuItem.create({
-    data: { tenantId: req.auth!.tenantId, ...fields, ...discountData({ discountPct, discountEndsAt }), sortOrder: count },
+    data: { tenantId: req.auth!.tenantId, ...fields, ...(options?.length ? { options } : {}), ...discountData({ discountPct, discountEndsAt }), sortOrder: count },
   });
   res.status(201).json(item);
 });
@@ -162,6 +185,10 @@ const updateItemSchema = z.object({
   photoDataUrl: imageDataUrlSchema().nullable().optional(),
   discountPct: discountPctField,
   discountEndsAt: discountEndsAtField,
+  // اختيارات الصنف ([] أو null = من غير اختيارات)
+  options: optionGroupsSchema.nullable().optional(),
+  // "خلص": off = متاح، today = لحد بكرة الصبح، on = لحد ما أرجّعه
+  soldOut: z.enum(["off", "today", "on"]).optional(),
 });
 
 catalogRouter.patch("/items/:id", requireRole("OWNER", "ADMIN", "MANAGER"), async (req, res) => {
@@ -171,8 +198,16 @@ catalogRouter.patch("/items/:id", requireRole("OWNER", "ADMIN", "MANAGER"), asyn
   const item = await prisma.menuItem.findFirst({ where: { id: req.params.id, tenantId: req.auth!.tenantId } });
   if (!item) return res.status(404).json({ error: "Item not found" });
 
-  const { discountPct, discountEndsAt, ...fields } = parsed.data;
-  const updated = await prisma.menuItem.update({ where: { id: item.id }, data: { ...fields, ...discountData({ discountPct, discountEndsAt }) } });
+  const { discountPct, discountEndsAt, options, soldOut, ...fields } = parsed.data;
+  const extra: Prisma.MenuItemUpdateInput = {};
+  if (options !== undefined) extra.options = options && options.length ? options : Prisma.DbNull;
+  if (soldOut === "off") Object.assign(extra, { soldOut: false, soldOutUntil: null });
+  if (soldOut === "on") Object.assign(extra, { soldOut: true, soldOutUntil: null });
+  if (soldOut === "today") {
+    const cs = await getOrCreateCatalogSettings(req.auth!.tenantId);
+    Object.assign(extra, { soldOut: true, soldOutUntil: endOfBusinessDay(await catalogTimezone(cs.tenantId, cs.timezone)) });
+  }
+  const updated = await prisma.menuItem.update({ where: { id: item.id }, data: { ...fields, ...extra, ...discountData({ discountPct, discountEndsAt }) } });
   res.json(updated);
 });
 
@@ -229,7 +264,7 @@ const createOrderSchema = z.object({
   readyTime: z.number().int().optional(),
   customerName: z.string().min(1),
   customerPhone: z.string().min(1),
-  items: z.array(z.object({ menuItemId: z.string().uuid(), quantity: z.number().int().positive() })).min(1),
+  items: z.array(z.object({ menuItemId: z.string().uuid(), quantity: z.number().int().positive().max(99), options: pickedOptionsSchema.optional() })).min(1).max(60),
   paymentMethodId: z.string().max(64).optional(),
   note: z.string().trim().max(200).optional(),
 });
@@ -247,6 +282,7 @@ catalogRouter.post("/orders",async (req, res) => {
     });
     res.status(201).json(order);
   } catch (err: any) {
+    if (err instanceof AppError) throw err;
     res.status(400).json({ error: err.message });
   }
 });

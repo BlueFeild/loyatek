@@ -1,4 +1,5 @@
 import { prisma } from "../../config/db";
+import { optionsText } from "./menu-options";
 import { shortReference } from "../payment-settings/payment-methods";
 import { renderTemplateBody, sendBookingTemplate, templateParams, type TemplateLang } from "../whatsapp/booking-templates";
 import { getOrCreateWhatsappSettings, recordWhatsappMessage, sendWhatsappTextMessage } from "../whatsapp/whatsapp.service";
@@ -28,7 +29,7 @@ async function orderMessageContext(tenantId: string): Promise<{ lang: TemplateLa
 
 // تأكيد استلام الطلب بالقالب المعتمد. null = مفيش قالب معتمد (يتبعت نص التاجر بداله)
 export async function sendOrderReceivedTemplate(
-  order: { tenantId: string; customerName: string; customerPhone: string; mode: string; tableLabel: string | null; items: { name?: string; quantity?: number }[] },
+  order: { tenantId: string; customerName: string; customerPhone: string; mode: string; tableLabel: string | null; items: { name?: string; quantity?: number; options?: unknown }[] },
   total: string
 ) {
   const { lang, business } = await orderMessageContext(order.tenantId);
@@ -41,7 +42,7 @@ export async function sendOrderReceivedTemplate(
     {
       customer_name: templateValue(order.customerName),
       business,
-      items: templateValue(order.items.map((i) => `${i.quantity ?? 1}× ${i.name ?? ""}`).join(separator), 900),
+      items: templateValue(order.items.map((i) => { const o = optionsText(i.options); return `${i.quantity ?? 1}× ${i.name ?? ""}${o ? ` (${o})` : ""}`; }).join(separator), 900),
       total,
       mode: orderModeText(order, lang),
     },

@@ -1,7 +1,10 @@
 import { Router } from "express";
 import { z } from "zod";
 import { prisma } from "../../config/db";
-import { getOrCreateCatalogSettings, createOrder, confirmOrderPaymentIfPaid } from "./catalog.service";
+import { getOrCreateCatalogSettings, createOrder, confirmOrderPaymentIfPaid, catalogOpenState } from "./catalog.service";
+import { pickedOptionsSchema, readOptionGroups } from "./menu-options";
+import { isSoldOut } from "./menu-hours";
+import { AppError } from "../../core/errors";
 import { isModuleLive } from "../../utils/platform-config";
 import { getTenantPaymentMethods } from "../checkout/myfatoorah";
 import { publicPaymentMethods } from "../payment-settings/payment-methods";
@@ -38,13 +41,15 @@ publicCatalogRouter.get("/:slug/settings", async (req, res) => {
   // طرق الدفع اللي العميل يختار منها (من غير اللينكات نفسها)
   const paymentMethods = publicPaymentMethods(await getTenantPaymentMethods(tenant.id));
   // إيميل التاجر ورقم واتساب المطبخ وقوالب الرسايل ماتطلعش للعامة
-  const { merchantEmail: _e, kitchenWhatsapp: _k, waMerchantTemplate: _m, waCustomerTemplate: _c, posLink: _p, ...publicSettings } = settings;
+  const { merchantEmail: _e, kitchenWhatsapp: _k, waMerchantTemplate: _m, waCustomerTemplate: _c, posLink: _p, openingHours, ordersPausedUntil: _pu, timezone: _tz, ...publicSettings } = settings;
+  // بياخد طلبات دلوقتي؟ (مقفول / إيقاف مؤقت + إمتى يفتح)
+  const openState = await catalogOpenState(settings);
   // الأسعار متخزنة بالدولار - المنيو بيعرضها بعملة الشركة بالسعر ده
   const rates = await getRates();
   const currency = isCurrencyCode(tenant.displayCurrency) ? tenant.displayCurrency : "USD";
   // فيه أكواد خصم شغالة؟ → شاشة الطلب تعرض خانة "عندك كود خصم؟"
   const promoCodesOn = await promoCodes.hasLive(tenant.id, "menu");
-  res.json({ ...publicSettings, brandNameFromTenant: tenant.name, paymentMethods, currency, rate: rateFor(currency, rates), promoCodes: promoCodesOn });
+  res.json({ ...publicSettings, openingHours, openState, brandNameFromTenant: tenant.name, paymentMethods, currency, rate: rateFor(currency, rates), promoCodes: promoCodesOn });
 });
 
 publicCatalogRouter.get("/:slug/categories", async (req, res) => {
@@ -58,7 +63,8 @@ publicCatalogRouter.get("/:slug/categories", async (req, res) => {
   });
   // كل صنف: السعر الأصلي + الخصم الشغال + السعر النهائي
   const now = new Date();
-  res.json(categories.map((c) => ({ ...c, items: c.items.map((i) => publicMenuItem(i, now)) })));
+  // soldOut = محسوب دلوقتي (لو "خلص النهارده" عدّى يرجع متاح)، والاختيارات السليمة بس
+  res.json(categories.map((c) => ({ ...c, items: c.items.map(({ soldOutUntil: _su, ...i }) => ({ ...publicMenuItem(i, now), soldOut: isSoldOut({ soldOut: i.soldOut, soldOutUntil: _su }, now), options: readOptionGroups(i.options) })) })));
 });
 
 const createOrderSchema = z.object({
@@ -69,7 +75,7 @@ const createOrderSchema = z.object({
   customerName: z.string().min(1),
   customerPhone: z.string().min(1),
   // حد معقول للطلب الواحد (قبل كده الكمية كانت مفتوحة) - تدقيق COM-07
-  items: z.array(z.object({ menuItemId: z.string().uuid(), quantity: z.number().int().positive().max(99) })).min(1).max(60),
+  items: z.array(z.object({ menuItemId: z.string().uuid(), quantity: z.number().int().positive().max(99), options: pickedOptionsSchema.optional() })).min(1).max(60),
   paymentMethodId: z.string().max(64).optional(),
   note: z.string().trim().max(200).optional(),
   // كود خصم (اختياري) - بيتحقق منه السيرفر
@@ -106,10 +112,12 @@ publicCatalogRouter.post("/:slug/orders", async (req, res) => {
       tenantId: tenant.id,
       branchId: branch.id,
       ...parsed.data,
+      enforceOpenHours: true,
       redirectionUrlBase: `${frontendBase}/menu/${req.params.slug}`,
     });
     res.status(201).json(order);
   } catch (err: any) {
+    if (err instanceof AppError) throw err;
     res.status(400).json({ error: err.message });
   }
 });

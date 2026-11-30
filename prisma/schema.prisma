@@ -1252,46 +1252,52 @@ model WalletReward {
 // حقيقية وطلبات حقيقية بتتسجل فعليًا، مش شكل تجريبي.
 // ------------------------------------------------------------
 model CatalogSettings {
-  id                 String   @id @default(uuid())
-  tenantId           String   @unique
-  tenant             Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  brandName          String   @default("My Restaurant")
-  brandLogoDataUrl   String?  @db.Text
-  menuLayout         String   @default("list") // list | grid | gallery | story
-  dineInEnabled      Boolean  @default(true)
-  pickupEnabled      Boolean  @default(true)
+  id                 String    @id @default(uuid())
+  tenantId           String    @unique
+  tenant             Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  brandName          String    @default("My Restaurant")
+  brandLogoDataUrl   String?   @db.Text
+  menuLayout         String    @default("list") // list | grid | gallery | story
+  dineInEnabled      Boolean   @default(true)
+  pickupEnabled      Boolean   @default(true)
   // أسماء طاولات حقيقية يحددها التاجر بنفسه (زي "B1", "Patio 2") -
   // بدل عدد رقمي ثابت، عشان تتوافق مع تسميات المطاعم الحقيقية
-  tableNames         String[] @default(["1", "2", "3", "4", "5", "6", "7", "8"])
-  merchantEmail      String   @default("")
-  kitchenWhatsapp    String   @default("")
-  prepTime           Int      @default(30)
-  themeColor         String   @default("#082F49")
+  tableNames         String[]  @default(["1", "2", "3", "4", "5", "6", "7", "8"])
+  merchantEmail      String    @default("")
+  kitchenWhatsapp    String    @default("")
+  prepTime           Int       @default(30)
+  themeColor         String    @default("#082F49")
   // لو مفعّلة، العميل لازم يدفع قيمة الأوردر (كارت / Apple Pay / Google
   // Pay حسب المفعّل في حساب MyFatoorah بتاع التاجر) قبل ما الأوردر يوصل
   // فعليًا للمطبخ. لو من غيرها، نفس السلوك القديم بالظبط
-  paymentRequired    Boolean  @default(false)
+  paymentRequired    Boolean   @default(false)
   // لينك نظام الـ POS بتاع التاجر - اختياري، بيظهر كزرار "Open POS
   // System" فوق التابات في صفحة الكتالوج عشان الموظف يوصله بسرعة
-  posLink            String   @default("")
+  posLink            String    @default("")
   // نص رسائل الواتساب بيكتبه التاجر بنفسه - ممكن يستخدم {items} {total}
   // {mode} {prep} {name} أو يسيبهم (مثلاً من غير مبلغ)
-  waMerchantTemplate String   @default("🔔 New order — {mode}\n👤 {name}\n\n{items}\n\n💰 Total: {total}")
-  waCustomerTemplate String   @default("Hello {name} 👋\nThank you for your order! ✅\n\n🍽️ {mode}\n\n{items}\n\n💰 Total: {total}\n⏱️ Ready in about {prep} minutes.\n\nWe'll let you know if anything changes. Enjoy!")
+  waMerchantTemplate String    @default("🔔 New order — {mode}\n👤 {name}\n\n{items}\n\n💰 Total: {total}")
+  waCustomerTemplate String    @default("Hello {name} 👋\nThank you for your order! ✅\n\n🍽️ {mode}\n\n{items}\n\n💰 Total: {total}\n⏱️ Ready in about {prep} minutes.\n\nWe'll let you know if anything changes. Enjoy!")
   // عملة المنيو اللي التاجر بيختارها (QAR / EGP / AED / USD / EUR ...) -
   // الأسعار والإجمالي ({total}) بيظهروا بيها. USD = نفس العرض القديم ($)
-  currency           String   @default("USD")
+  currency           String    @default("USD")
   // لغة قوالب واتساب المعتمدة للأوردرات (en | ar)
-  waTemplateLang     String   @default("en")
+  waTemplateLang     String    @default("en")
   // شكل المنيو العام - نفس قوالب صفحة الحجز (page-design.ts BOOKING_TEMPLATES)
-  pageTemplate       String   @default("bluefield")
-  pageFont           String   @default("modern") // modern | elegant | rounded
-  coverDataUrl       String?  @db.Text
+  pageTemplate       String    @default("bluefield")
+  pageFont           String    @default("modern") // modern | elegant | rounded
+  coverDataUrl       String?   @db.Text
   // نفس pageStyle بتاع صفحة الحجز: اللون الأساسي + الخلفية + ألوان الكروت/الكلام/الزراير
   pageStyle          Json?
   // عدّاد أرقام الطلبات (#1، #2 ...) - بيزيد ذريًا مع كل طلب
-  orderSeq           Int      @default(0)
-  updatedAt          DateTime @updatedAt
+  orderSeq           Int       @default(0)
+  // مواعيد استقبال الطلبات (menu-hours.ts) - null = مفتوح دايمًا
+  openingHours       Json?
+  // إيقاف مؤقت للطلبات (زحمة) لحد الوقت ده
+  ordersPausedUntil  DateTime?
+  // توقيت المحل (null = توقيت صفحة الحجز أو Asia/Qatar)
+  timezone           String?
+  updatedAt          DateTime  @updatedAt
 
   @@map("catalog_settings")
 }
@@ -1328,6 +1334,11 @@ model MenuItem {
   // خصم % (1-90، null = مفيش) + تاريخ انتهاء اختياري (null = مفتوح)
   discountPct    Int?
   discountEndsAt DateTime?
+  // اختيارات الصنف (الحجم/الإضافات) - menu-options.ts
+  options        Json?
+  // "خلص": soldOutUntil فاضي = لحد ما التاجر يرجّعه
+  soldOut        Boolean      @default(false)
+  soldOutUntil   DateTime?
 
   orderItems OrderItem[]
 
@@ -1399,6 +1410,8 @@ model OrderItem {
   name       String // نسخة من اسم الصنف وقت الطلب - عشان لو الاسم اتغيّر بعدين
   price      Decimal      @db.Decimal(18, 6)
   quantity   Int
+  // الاختيارات وقت الطلب [{group, choice, price}] (price = سعر الوحدة شامل الإضافات)
+  options    Json?
 
   @@index([orderId])
   @@map("order_items")

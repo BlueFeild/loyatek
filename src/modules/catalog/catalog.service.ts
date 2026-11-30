@@ -15,6 +15,21 @@ import { promoCodes } from "../promo/promo.wiring";
 import { assertTenantOwns } from "../../utils/tenant-owned";
 import { zeroOnUniqueClash } from "../../utils/prisma-errors";
 import { nextOrderNumber } from "./kitchen";
+import { MenuOptionError, optionsText, readOptionGroups, resolveOptions, type PickedOptions } from "./menu-options";
+import { isSoldOut, menuOpenState, menuTimezone } from "./menu-hours";
+import { AppError } from "../../core/errors";
+
+// توقيت المحل: إعداد المنيو، وإلا توقيت صفحة الحجز، وإلا قطر
+export async function catalogTimezone(tenantId: string, own?: string | null) {
+  if (own) return menuTimezone(own);
+  const b = await prisma.bookingSettings.findUnique({ where: { tenantId }, select: { timezone: true } }).catch(() => null);
+  return menuTimezone(null, b?.timezone);
+}
+
+// المنيو بياخد طلبات دلوقتي؟ (مواعيد + إيقاف مؤقت)
+export async function catalogOpenState(settings: { tenantId: string; openingHours: unknown; ordersPausedUntil: Date | null; timezone: string | null }, now: Date = new Date()) {
+  return menuOpenState({ hours: settings.openingHours, pausedUntil: settings.ordersPausedUntil, tz: await catalogTimezone(settings.tenantId, settings.timezone) }, now);
+}
 
 export async function getOrCreateCatalogSettings(tenantId: string) {
   const existing = await prisma.catalogSettings.findUnique({ where: { tenantId } });
@@ -49,21 +64,29 @@ interface UpdateCatalogSettingsInput {
   pageFont?: string;
   coverDataUrl?: string | null;
   pageStyle?: Record<string, unknown> | null;
+  openingHours?: Record<string, unknown> | null;
+  timezone?: string | null;
 }
 
 export async function updateCatalogSettings(tenantId: string, data: UpdateCatalogSettingsInput) {
   await getOrCreateCatalogSettings(tenantId);
-  const { pageStyle, ...rest } = data;
+  const { pageStyle, openingHours, ...rest } = data;
   return prisma.catalogSettings.update({
     where: { tenantId },
     // Json: null لازم يتبعت Prisma.DbNull
-    data: { ...rest, ...(pageStyle !== undefined ? { pageStyle: pageStyle === null ? Prisma.DbNull : (pageStyle as Prisma.InputJsonValue) } : {}) },
+    data: {
+      ...rest,
+      ...(pageStyle !== undefined ? { pageStyle: pageStyle === null ? Prisma.DbNull : (pageStyle as Prisma.InputJsonValue) } : {}),
+      ...(openingHours !== undefined ? { openingHours: openingHours === null ? Prisma.DbNull : (openingHours as Prisma.InputJsonValue) } : {}),
+    },
   });
 }
 
 interface OrderItemInput {
   menuItemId: string;
   quantity: number;
+  // اختيارات الصنف (الحجم/الإضافات)
+  options?: PickedOptions;
 }
 
 interface CreateOrderInput {
@@ -81,12 +104,14 @@ interface CreateOrderInput {
   note?: string;
   // كود خصم من المنيو العام (modules/promo) - الخصم بيتحسب هنا بس
   promoCode?: string;
+  // الطلبات من المنيو العام بتحترم المواعيد والإيقاف المؤقت (طلب التاجر من الداشبورد لأ)
+  enforceOpenHours?: boolean;
 }
 
 // إشعار داخلي حقيقي للمطعم إن أوردر جديد وصل - بيظهر فورًا لو الدفع مش
 // مفعّل، أو بس بعد ما الدفع الحقيقي يتأكد لو مفعّل (عشان المطبخ ميبدأش
 // يجهّز أوردر لسه ما اتدفعش)
-async function notifyNewOrder(order: { id: string; orderNumber?: number | null; note?: string | null; customerName: string; customerPhone?: string | null; mode: string; tableLabel: string | null; totalAmount: any; items: { id: string; name?: string; quantity?: number }[] }, tenantId: string) {
+async function notifyNewOrder(order: { id: string; orderNumber?: number | null; note?: string | null; customerName: string; customerPhone?: string | null; mode: string; tableLabel: string | null; totalAmount: any; items: { id: string; name?: string; quantity?: number; options?: unknown }[] }, tenantId: string) {
   const modeLabel = order.mode === "DINE_IN" ? (order.tableLabel ? `Table ${order.tableLabel}` : "Dine-in") : "Pickup";
   const settings = await getOrCreateCatalogSettings(tenantId);
   // الإجمالي متخزن بالدولار - بيتعرض بعملة الشركة ("QAR 25.00")
@@ -100,7 +125,7 @@ async function notifyNewOrder(order: { id: string; orderNumber?: number | null; 
     link: "/catalog",
   });
 
-  const items = order.items.map((i) => `${i.quantity ?? 1}× ${i.name ?? ""}`).join("\n") + (order.note ? "\n📝 " + order.note : "");
+  const items = order.items.map((i) => { const o = optionsText(i.options); return `${i.quantity ?? 1}× ${i.name ?? ""}${o ? ` (${o})` : ""}`; }).join("\n") + (order.note ? "\n📝 " + order.note : "");
 
   // إيميل للتاجر (Merchant email في إعدادات المنيو) - لو Resend متظبط في Railway
   if (isValidEmail(settings.merchantEmail)) {
@@ -161,15 +186,30 @@ async function createOrderInner(input: CreateOrderInput) {
     getOrCreateCatalogSettings(input.tenantId),
   ]);
 
-  if (menuItems.length !== input.items.length) {
+  // نفس الصنف ممكن يتكرر بأكتر من اختيار (لاتيه كبير + لاتيه صغير)
+  if (menuItems.length !== new Set(input.items.map((i) => i.menuItemId)).size) {
     throw new Error("One or more menu items were not found");
   }
 
   const now = new Date();
+  if (input.enforceOpenHours) {
+    const state = await catalogOpenState(settings, now);
+    if (state.reason === "paused") throw new AppError(409, "ORDERS_PAUSED", "We're very busy right now and paused new orders for a few minutes. Please try again soon.");
+    if (state.reason === "closed") throw new AppError(409, "MENU_CLOSED", "We're closed now, so we can't take orders. Please come back during our opening hours.");
+  }
   const lines = input.items.map((line) => {
     const item = menuItems.find((m: (typeof menuItems)[number]) => m.id === line.menuItemId)!;
-    // السعر بعد الخصم الشغال (الخصم المنتهي = السعر الكامل) - من قاعدة البيانات بس
-    return { menuItemId: item.id, name: item.name, price: menuItemFinalPrice(item, now), quantity: line.quantity };
+    if (isSoldOut(item, now)) throw new AppError(409, "ITEM_SOLD_OUT", `Sorry, ${item.name} is sold out right now. Please remove it from your order.`);
+    let picked: { chosen: { group: string; choice: string; price: number }[]; extraUsd: number };
+    try {
+      picked = resolveOptions(item.name, readOptionGroups(item.options), line.options);
+    } catch (e) {
+      if (e instanceof MenuOptionError) throw new AppError(400, "BAD_OPTIONS", e.message);
+      throw e;
+    }
+    // السعر بعد الخصم الشغال (الخصم المنتهي = السعر الكامل) + الإضافات - من قاعدة البيانات بس
+    const price = Math.round((menuItemFinalPrice(item, now) + picked.extraUsd) * 1e6) / 1e6;
+    return { menuItemId: item.id, name: item.name, price, quantity: line.quantity, ...(picked.chosen.length ? { options: picked.chosen as unknown as Prisma.InputJsonValue } : {}) };
   });
 
   const subtotal = Math.round(lines.reduce((sum, l) => sum + Number(l.price) * l.quantity, 0) * 1e6) / 1e6;

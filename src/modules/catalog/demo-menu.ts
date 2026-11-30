@@ -23,7 +23,7 @@ const DEMO_MENU = [
   {
     name: "Hot Drinks",
     items: [
-      { name: "Spanish Latte", description: "Double espresso, condensed milk, silky foam", price: 18, emoji: "☕", c: ["#7c4a2d", "#d6a77a"] },
+      { name: "Spanish Latte", description: "Double espresso, condensed milk, silky foam", price: 18, emoji: "☕", c: ["#7c4a2d", "#d6a77a"], opts: true },
       { name: "Karak Tea", description: "Slow-brewed black tea with cardamom & saffron", price: 8, emoji: "🫖", c: ["#9a3412", "#fdba74"] },
       { name: "Hot Chocolate", description: "Belgian chocolate, whipped cream", price: 16, emoji: "🍫", c: ["#3f2a1d", "#a16207"] },
       { name: "Flat White", description: "Velvety micro-foam over a ristretto shot", price: 17, emoji: "☕", c: ["#57534e", "#d6d3d1"] },
@@ -76,6 +76,8 @@ export async function addDemoMenu(tenantId: string) {
             price: toUsd(it.price, "QAR", rates),
             photoDataUrl: svgPhoto(it.emoji, it.c[0], it.c[1]),
             sortOrder: ii,
+            // مثال للاختيارات (الحجم + الإضافات) عشان التاجر يشوف الفكرة
+            ...("opts" in it && it.opts ? { options: demoOptions(rates) } : {}),
           })),
         },
       },
@@ -104,4 +106,13 @@ export async function removeDemoMenu(tenantId: string) {
     removed++;
   }
   return { removed, kept };
+}
+
+// حجم + إضافات (الأسعار بالريال القطري → دولار)
+function demoOptions(rates: Awaited<ReturnType<typeof getRates>>) {
+  const q = (v: number) => Math.round(toUsd(v, "QAR", rates) * 1e6) / 1e6;
+  return [
+    { id: "size", name: "Size", type: "one", required: true, choices: [{ id: "regular", name: "Regular", price: 0 }, { id: "large", name: "Large", price: q(4) }] },
+    { id: "extras", name: "Extras", type: "many", required: false, max: 3, choices: [{ id: "shot", name: "Extra shot", price: q(3) }, { id: "oat", name: "Oat milk", price: q(2) }, { id: "less-sugar", name: "Less sugar", price: 0 }] },
+  ];
 }
