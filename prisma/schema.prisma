@@ -1524,6 +1524,8 @@ model WhatsappConversation {
   // آخر مرة اتبعتله رسالة "إحنا برّه مواعيد الشغل" (مرة كل كام ساعة بس)
   awaySentAt       DateTime?
   assignedAt       DateTime?
+  // آخر مرة حد فتح المحادثة (اللي بعدها = ماتقريتش)
+  lastReadAt       DateTime?
   createdAt        DateTime  @default(now())
   updatedAt        DateTime  @updatedAt
 
@@ -2329,6 +2331,7 @@ enum NotificationType {
   CATALOG_ORDER
   SUBSCRIPTION_ACTIVATED
   SUPPORT_REPLY
+  WHATSAPP_MESSAGE
 }
 
 model Notification {

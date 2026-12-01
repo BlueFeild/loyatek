@@ -1,6 +1,6 @@
 import { prisma } from "../../config/db";
 
-type NotificationType = "BOOKING_CONFIRMED" | "CATALOG_ORDER" | "SUBSCRIPTION_ACTIVATED" | "SUPPORT_REPLY";
+type NotificationType = "BOOKING_CONFIRMED" | "CATALOG_ORDER" | "SUBSCRIPTION_ACTIVATED" | "SUPPORT_REPLY" | "WHATSAPP_MESSAGE";
 
 interface CreateNotificationInput {
   tenantId: string;

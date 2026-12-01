@@ -1,4 +1,5 @@
 import { Router, type Request } from "express";
+import { alertInbound, snapshotConversation } from "./inbox-alerts";
 import crypto from "crypto";
 import { prisma } from "../../config/db";
 import { recordWhatsappMessage, sendWhatsappTextMessage } from "./whatsapp.service";
@@ -226,6 +227,9 @@ export async function handleWebhook(tenantId: string, body: any) {
       }
       // السيناريوهات (Flow Builder) الأول: كلمة بتبدأ سيناريو، أو العميل في نص سيناريو (داس زرار / بيجاوب سؤال)
       const phone = m.from.replace(/[^\d]/g, "");
+      // حالة المحادثة قبل الرسالة دي (عشان الإشعار يطلع مرة واحدة مش مع كل رسالة)
+      const before = await snapshotConversation(tenantId, phone).catch(() => ({ exists: false, status: "open", hadUnread: false }));
+      const alert = () => alertInbound(tenantId, { phone, name: m.name ?? null, text: m.text, before }).catch((err) => console.warn(`[whatsapp-webhook] alert: ${(err as Error)?.message}`));
       const byFlow = await container.flowService
         .handleInbound(tenantId, { phone, name: m.name ?? null, text: m.text, type: m.type, replyId: m.replyId ?? null })
         .catch((err) => {
@@ -236,6 +240,7 @@ export async function handleWebhook(tenantId: string, body: any) {
         // المحادثة اتسجلت (عشان الموظف الذكي يعرف إن العميل كتب)
         await container.aiAgentService.noteInbound(tenantId, phone).catch(() => {});
         await afterInbound(tenantId, phone, m.name ?? null, true);
+        await alert();
         continue;
       }
       // الموظف الذكي الأول (لو مفعّل)؛ لو المحادثة مع موظف بشري محدش يرد؛ غير كده البوت العادي بالكلمات
@@ -247,6 +252,7 @@ export async function handleWebhook(tenantId: string, body: any) {
         });
       // توزيع المحادثة على الفريق + رسالة "برّه مواعيد الشغل" (لو الموظف الذكي مارد)
       const routed = await afterInbound(tenantId, phone, m.name ?? null, outcome === "replied");
+      await alert();
       if (outcome !== "skipped" || routed.awaySent) continue;
       await runBot(tenantId, m);
     }

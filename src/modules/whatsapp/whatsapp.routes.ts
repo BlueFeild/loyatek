@@ -1,4 +1,6 @@
 import { Router, type Request } from "express";
+import { markConversationRead, unreadByPhone, unreadSummary } from "./inbox-alerts";
+import { customerCard } from "./customer-card";
 import crypto from "crypto";
 import { z } from "zod";
 import * as XLSX from "xlsx";
@@ -388,6 +390,18 @@ whatsappRouter.delete("/auto-replies/:id", requireRole("OWNER", "ADMIN", "MANAGE
 
 // --- المحادثات الحقيقية (من الـ webhook) ---
 
+// للشريط الجانبي: كام محادثة فيها رسايل ماتقريتش + كام محتاجة موظف
+whatsappRouter.get("/unread", async (req, res) => {
+  res.json(await unreadSummary(req.auth!.tenantId));
+});
+
+// كارت العميل جنب المحادثة (حجوزات / طلبات / كارت الولاء + لينكات الصفحات)
+whatsappRouter.get("/conversations/:phone/customer", async (req, res) => {
+  const card = await customerCard(req.auth!.tenantId, req.params.phone);
+  if (!card) return res.status(400).json({ error: "This number isn't valid" });
+  res.json(card);
+});
+
 whatsappRouter.get("/conversations", async (req, res) => {
   const tenantId = req.auth!.tenantId;
   const recent = await prisma.whatsappMessage.findMany({ where: { tenantId }, orderBy: { createdAt: "desc" }, take: 500 });
@@ -407,11 +421,14 @@ whatsappRouter.get("/conversations", async (req, res) => {
   // حالة كل محادثة (مفتوحة / محتاجة موظف / اتقفلت) + المسؤول + هل الموظف الذكي ساكت عليها
   const states = await container.aiAgentService.conversationStates(tenantId, [...byPhone.keys()]);
   const now = Date.now();
+  // كام رسالة ماتقريتش في كل محادثة
+  const unread = await unreadByPhone(tenantId);
   const status = typeof req.query.status === "string" ? req.query.status : "";
   const list = Array.from(byPhone.values()).map((c) => {
     const s = states.get(c.phone);
     return {
       ...c,
+      unread: unread.get(c.phone) ?? 0,
       status: s?.status ?? "open",
       assignedToUserId: s?.assignedToUserId ?? null,
       handoffReason: s?.handoffReason ?? null,
@@ -427,6 +444,8 @@ whatsappRouter.get("/conversations", async (req, res) => {
 whatsappRouter.get("/conversations/:phone/messages", async (req, res) => {
   const phone = req.params.phone.replace(/[^\d]/g, "");
   const rows = await prisma.whatsappMessage.findMany({ where: { tenantId: req.auth!.tenantId, contactPhone: phone }, orderBy: { createdAt: "asc" }, take: 300 });
+  // فتح المحادثة = اتقرت
+  await markConversationRead(req.auth!.tenantId, phone);
   res.json(rows);
 });
 
