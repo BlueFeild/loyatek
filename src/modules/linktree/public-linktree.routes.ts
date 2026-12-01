@@ -1,13 +1,17 @@
 import { Router } from "express";
 import { prisma } from "../../config/db";
 import { isModuleLive } from "../../utils/platform-config";
+import { linkVisible, recordClick, recordView, shouldCountView, tenantIdForPage } from "./linktree-extras";
+import { clientIp } from "../../utils/visitor-country";
 
 // راوتر عام بالكامل - أي حد يقدر يفتح صفحة الينكتري من غير حساب،
 // بالظبط زي منطق الكتالوج والحجز العامين
 export const publicLinktreeRouter = Router();
 
+// الاسم القصير (handle) أو اسم الشركة (اللينك القديم يفضل شغال)
 async function findTenantBySlug(slug: string) {
-  const tenant = await prisma.tenant.findUnique({ where: { slug } });
+  const id = await tenantIdForPage(slug);
+  const tenant = id ? await prisma.tenant.findUnique({ where: { id } }) : null;
   // الرابط العام يشتغل بس لو مشترك فعليًا في linktree وماكانش انتهى
   // الاشتراك (مش وقت التجربة المجانية)
   // شغال = اشتراك (شامل أيام السماح) والحساب مش موقوف
@@ -23,6 +27,9 @@ publicLinktreeRouter.get("/:slug", async (req, res) => {
     prisma.linktreeSettings.findUnique({ where: { tenantId: tenant.id } }),
     prisma.linktreeLink.findMany({ where: { tenantId: tenant.id }, orderBy: { sortOrder: "asc" } }),
   ]);
+  // المخفي واللي معدّى تاريخه مايظهرش
+  const now = new Date();
+  const shown = links.filter((l: any) => linkVisible(l, now));
 
   res.json({
     displayName: settings?.displayName ?? tenant.name,
@@ -35,7 +42,8 @@ publicLinktreeRouter.get("/:slug", async (req, res) => {
     pageStyle: settings?.pageStyle ?? null,
     coverDataUrl: settings?.coverDataUrl ?? null,
     backgroundDataUrl: settings?.backgroundDataUrl ?? null,
-    links: links.map((l: any) => ({ id: l.id, label: l.label, url: l.url, kind: l.kind, fileName: l.fileName, fileSize: l.fileSize, icon: l.icon, iconDataUrl: l.iconDataUrl })),
+    slug: tenant.slug,
+    links: shown.map((l: any) => ({ id: l.id, label: l.label, url: l.url, kind: l.kind, fileName: l.fileName, fileSize: l.fileSize, icon: l.icon, iconDataUrl: l.iconDataUrl })),
   });
 });
 
@@ -46,9 +54,17 @@ publicLinktreeRouter.post("/:slug/click/:linkId", async (req, res) => {
   if (!tenant) return res.status(404).json({ error: "This page isn't available" });
 
   const link = await prisma.linktreeLink.findFirst({ where: { id: req.params.linkId, tenantId: tenant.id } });
-  if (!link) return res.status(404).json({ error: "Link not found" });
+  if (!link || !linkVisible(link)) return res.status(404).json({ error: "Link not found" });
 
-  await prisma.linktreeLink.update({ where: { id: link.id }, data: { clicks: { increment: 1 } } });
+  await recordClick(tenant.id, link.id);
+  res.json({ ok: true });
+});
+
+// زيارة للصفحة (مرة لكل جهاز كل 30 دقيقة) - الأرقام في الداشبورد
+publicLinktreeRouter.post("/:slug/view", async (req, res) => {
+  const tenant = await findTenantBySlug(req.params.slug);
+  if (!tenant) return res.status(404).json({ error: "This page isn't available" });
+  if (shouldCountView(`${tenant.id}:${clientIp(req)}`)) await recordView(tenant.id);
   res.json({ ok: true });
 });
 
@@ -62,9 +78,9 @@ publicLinktreeRouter.get("/:slug/files/:linkId", async (req, res) => {
     where: { id: req.params.linkId, tenantId: tenant.id, kind: "FILE" },
     include: { file: true },
   });
-  if (!link || !link.file) return res.status(404).json({ error: "File not found" });
+  if (!link || !link.file || !linkVisible(link)) return res.status(404).json({ error: "File not found" });
 
-  await prisma.linktreeLink.update({ where: { id: link.id }, data: { clicks: { increment: 1 } } });
+  await recordClick(tenant.id, link.id);
   res.setHeader("Content-Type", link.file.mimeType);
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("Content-Disposition", `attachment; filename="${(link.fileName ?? "file").replace(/[^\w.\- ]/g, "_")}"`);

@@ -2228,6 +2228,8 @@ model LinktreeSettings {
   coverDataUrl      String?  @db.Text
   // صورة خلفية الصفحة (pageStyle.bg.type = "photo")
   backgroundDataUrl String?  @db.Text
+  // اسم الصفحة القصير (/l/<handle>) - null = اسم الشركة
+  handle            String?  @unique
   updatedAt         DateTime @updatedAt
 
   @@map("linktree_settings")
@@ -2252,6 +2254,9 @@ model LinktreeLink {
   // "none"؛ null = بتتكتشف تلقائي من اللينك. iconDataUrl = صورة رفعها التاجر
   icon        String?
   iconDataUrl String?       @db.Text
+  // مخفي من الصفحة (من غير ما يتمسح) + يختفي لوحده بعد التاريخ ده
+  hidden      Boolean       @default(false)
+  showUntil   DateTime?
   createdAt   DateTime      @default(now())
 
   @@index([tenantId])
@@ -3453,4 +3458,27 @@ model PromoRedemption {
   @@index([orderType, orderId])
   @@index([tenantId])
   @@map("promo_redemptions")
+}
+
+// زيارات ونقرات صفحة Link-in-Bio باليوم (UTC) - 2026-12-01
+model LinktreeDailyStat {
+  tenantId String
+  day      DateTime @db.Date
+  views    Int      @default(0)
+  clicks   Int      @default(0)
+
+  @@id([tenantId, day])
+  @@map("linktree_daily_stats")
+}
+
+// نقرات كل لينك باليوم (لـ "أكتر لينك اتداس عليه الأسبوع ده")
+model LinktreeLinkDailyClick {
+  tenantId String
+  linkId   String
+  day      DateTime @db.Date
+  clicks   Int      @default(0)
+
+  @@id([linkId, day])
+  @@index([tenantId, day])
+  @@map("linktree_link_daily_clicks")
 }

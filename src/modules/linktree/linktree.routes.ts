@@ -5,6 +5,7 @@ import { prisma } from "../../config/db";
 import { requireAuth, requireRole } from "../../middleware/auth";
 import { linktreeDesignFields } from "./linktree-design";
 import { imageDataUrlSchema } from "../../utils/image-data-url";
+import { handleSchema, handleTaken, linktreeStats } from "./linktree-extras";
 
 export const linktreeRouter = Router();
 linktreeRouter.use(requireAuth);
@@ -45,6 +46,8 @@ const updateSettingsSchema = z.object({
   themeColor: z.string().optional(),
   backgroundColor: z.string().optional(),
   ...linktreeDesignFields,
+  // اسم الصفحة القصير (null = اسم الشركة)
+  handle: handleSchema.nullable().optional(),
 });
 
 linktreeRouter.patch("/settings", requireRole("OWNER", "ADMIN", "MANAGER"), async (req, res) => {
@@ -52,6 +55,9 @@ linktreeRouter.patch("/settings", requireRole("OWNER", "ADMIN", "MANAGER"), asyn
   if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten() });
 
   await getOrCreateSettings(req.auth!.tenantId);
+  if (parsed.data.handle && (await handleTaken(parsed.data.handle, req.auth!.tenantId))) {
+    return res.status(409).json({ error: "This page name is taken. Please try another one.", code: "HANDLE_TAKEN" });
+  }
   const updated = await prisma.linktreeSettings.update({
     where: { tenantId: req.auth!.tenantId },
     data: {
@@ -218,6 +224,15 @@ const updateLinkSchema = z.object({
   sortOrder: z.number().int().optional(),
   icon: iconKeySchema.optional(),
   iconDataUrl: iconImageSchema.optional(),
+  // مخفي + يظهر لحد تاريخ (null = من غير تاريخ)
+  hidden: z.boolean().optional(),
+  showUntil: z.string().datetime({ offset: true }).nullable().optional(),
+});
+
+// الأرقام: زيارات ونقرات آخر 7 / 30 يوم + الفترة اللي قبلها
+linktreeRouter.get("/stats", async (req, res) => {
+  const days = req.query.days === "30" ? 30 : 7;
+  res.json(await linktreeStats(req.auth!.tenantId, days));
 });
 
 linktreeRouter.patch("/links/:id", requireRole("OWNER", "ADMIN", "MANAGER"), async (req, res) => {
@@ -227,7 +242,8 @@ linktreeRouter.patch("/links/:id", requireRole("OWNER", "ADMIN", "MANAGER"), asy
   const link = await prisma.linktreeLink.findFirst({ where: { id: req.params.id, tenantId: req.auth!.tenantId } });
   if (!link) return res.status(404).json({ error: "Link not found" });
 
-  const updated = await prisma.linktreeLink.update({ where: { id: link.id }, data: parsed.data });
+  const { showUntil, ...rest } = parsed.data;
+  const updated = await prisma.linktreeLink.update({ where: { id: link.id }, data: { ...rest, ...(showUntil !== undefined ? { showUntil: showUntil ? new Date(showUntil) : null } : {}) } });
   res.json(updated);
 });
 
