@@ -1,5 +1,7 @@
 import { z } from "zod";
 import { imageDataUrl } from "../booking/page-design";
+import { isValidTimeZone } from "../../utils/timezone";
+import { viewingHoursSchema } from "./property-viewings";
 
 // كتالوج العقارات: التحقق من المدخلات + تحويل العقار لملخص (منطق خالص بيتختبر لوحده)
 
@@ -8,7 +10,8 @@ export const PROPERTY_TYPES = ["APARTMENT", "VILLA", "TOWNHOUSE", "OFFICE", "SHO
 export const LISTING_STATUSES = ["AVAILABLE", "RESERVED", "SOLD", "RENTED", "HIDDEN"] as const;
 export const RENT_PERIODS = ["MONTH", "YEAR"] as const;
 export const FURNISHED = ["FURNISHED", "SEMI", "UNFURNISHED"] as const;
-export const INQUIRY_STATUSES = ["NEW", "CONTACTED", "CLOSED"] as const;
+// CLOSED = اتقفلت صفقة، LOST = مش مهتم (2026-12-01)
+export const INQUIRY_STATUSES = ["NEW", "CONTACTED", "VIEWING", "CLOSED", "LOST"] as const;
 
 export const MAX_LISTINGS = 500;
 export const MAX_PHOTOS = 30;
@@ -120,11 +123,22 @@ export const settingsSchema = z
       .transform((v) => (v ? v : null))
       .nullable(),
     showPrices: z.boolean(),
+    // 2026-12-01: تنبيهات واتساب + المعاينات
+    alertWhatsapp: phoneDigits,
+    waTemplateLang: z.enum(["en", "ar"]),
+    viewingsEnabled: z.boolean(),
+    viewingHours: viewingHoursSchema.nullable(),
+    viewingSlotMin: z.union([z.literal(15), z.literal(30), z.literal(45), z.literal(60), z.literal(90)]),
+    timezone: z.string().max(60).refine((v) => isValidTimeZone(v), "Pick a valid time zone").nullable(),
   })
   .partial()
   .strict();
 
-export const inquiryStatusSchema = z.object({ status: z.enum(INQUIRY_STATUSES) }).strict();
+// مرحلة الاستفسار و/أو ملاحظات الوكيل
+export const inquiryStatusSchema = z
+  .object({ status: z.enum(INQUIRY_STATUSES).optional(), notes: z.string().max(3000).transform((v) => v.trim() || null).nullable().optional() })
+  .strict()
+  .refine((v) => v.status !== undefined || v.notes !== undefined, "Nothing to save");
 
 // طلب استفسار من الصفحة العامة. website = فخ للروبوتات (مخفي عن البشر)
 export const publicInquirySchema = z.object({

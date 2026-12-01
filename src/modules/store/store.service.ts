@@ -1,4 +1,5 @@
 import { createHash } from "crypto";
+import { notifyCustomer, onOrderPlaced, onOrderStatus } from "./store-notify";
 import { Prisma } from "@prisma/client";
 import type { z } from "zod";
 import { AppError, NotFoundError } from "../../core/errors";
@@ -322,6 +323,16 @@ export class StoreService {
     return this.product(tenantId, id);
   }
 
+  // زوّد/قلّل المخزون بالجمع (atomic) - المنتج لازم يكون بيتابع المخزون، والرقم مايقلش عن صفر
+  async addStock(tenantId: string, id: string, add: number) {
+    const current = await this.repo.product(tenantId, id);
+    if (!current) throw new NotFoundError("Product not found");
+    if (current.stock == null) throw new AppError(409, "STOCK_UNLIMITED", "This product has unlimited stock. Turn on “Track stock” first.");
+    const r = await this.repo.addStock(tenantId, id, add);
+    if (r.count === 0) throw new AppError(409, "STOCK_TOO_LOW", "You can't take away more than you have in stock.");
+    return this.product(tenantId, id);
+  }
+
   async deleteProduct(tenantId: string, id: string) {
     const r = await this.repo.deleteProduct(tenantId, id);
     if (r.count === 0) throw new NotFoundError("Product not found");
@@ -531,18 +542,64 @@ export class StoreService {
     const { status, ...rest } = input;
     if (status === "CANCELLED" && o.status !== "CANCELLED") {
       // الإلغاء بيرجّع المخزون (للاختيار أو المنتج) والكوبون مرة واحدة بس (حتى لو اتداس مرتين في نفس اللحظة)
-      await this.repo.transaction(async (tx) => {
-        const claimed = await this.repo.claimOrder(tx, tenantId, id, { status: { not: "CANCELLED" } }, { status: "CANCELLED", ...rest });
-        if (claimed.count === 0) return;
-        const back = stockToReturn(o.items);
-        for (const [productId, qty] of back.products) await this.repo.returnStock(tx, tenantId, productId, qty);
-        for (const [variationId, qty] of back.variations) await this.repo.returnVariationStock(tx, tenantId, variationId, qty);
-        if (o.couponId) await this.catalogRepo.releaseCoupon(tx, tenantId, o.couponId, o.id);
-      });
+      await this.cancelAndRestock(tenantId, o, { status: { not: "CANCELLED" } }, rest);
     } else {
       await this.repo.updateOrder(tenantId, id, { ...(status ? { status } : {}), ...rest });
+      // اتشحن / اتسلّم: رسالة واتساب للعميل (مرة واحدة)
+      if (status && status !== o.status) onOrderStatus(tenantId, id, status);
     }
     return this.order(tenantId, id);
+  }
+
+  // الإلغاء + رجوع المخزون والكوبون - مرة واحدة بس (claim بشرط)
+  private async cancelAndRestock(tenantId: string, o: OrderRow, where: Prisma.StoreOrderWhereInput, extra: Prisma.StoreOrderUpdateManyMutationInput = {}) {
+    return this.repo.transaction(async (tx) => {
+      const claimed = await this.repo.claimOrder(tx, tenantId, o.id, where, { status: "CANCELLED", ...extra });
+      if (claimed.count === 0) return false;
+      const back = stockToReturn(o.items);
+      for (const [productId, qty] of back.products) await this.repo.returnStock(tx, tenantId, productId, qty);
+      for (const [variationId, qty] of back.variations) await this.repo.returnVariationStock(tx, tenantId, variationId, qty);
+      if (o.couponId) await this.catalogRepo.releaseCoupon(tx, tenantId, o.couponId, o.id);
+      return true;
+    });
+  }
+
+  // طلبات الدفع بالكارت (MyFatoorah / SkipCash) اللي ماتدفعتش في المهلة: بنسأل البوابة الأول،
+  // لو مدفوعة = تتأكد، لو لأ = تتلغي والمخزون يرجع. البوابة مارديتش = نستنى الدورة الجاية.
+  // تحويل بنكي / لينك / كاش ماتتلغيش لوحدها أبدًا.
+  async expireUnpaidOrders(now = new Date(), holdMinutes = Number(process.env.STORE_PAYMENT_HOLD_MINUTES) || 60) {
+    const stale = await this.repo.staleUnpaidGatewayOrders(new Date(now.getTime() - holdMinutes * 60_000), 50);
+    let expired = 0;
+    let paid = 0;
+    for (const o of stale) {
+      if (o.myFatoorahInvoiceId) {
+        const check = await verifyTenantGatewayPayment(o.tenantId, { paymentMethodType: o.paymentMethodType, invoiceId: o.myFatoorahInvoiceId }).catch(() => null);
+        if (!check || check.unreachable) continue;
+        if (check.paid) {
+          const r = await this.repo.markPaidIfUnpaid(o.tenantId, o.id);
+          if (r.count) {
+            paid++;
+            const fresh = await this.repo.order(o.tenantId, o.id);
+            if (fresh) await this.notifyMerchant(o.tenantId, fresh).catch(() => {});
+          }
+          continue;
+        }
+      }
+      const done = await this.cancelAndRestock(o.tenantId, o, { status: { not: "CANCELLED" }, paymentStatus: "UNPAID" }, { merchantNote: "Cancelled automatically: the card payment wasn't finished in time." });
+      if (done) expired++;
+    }
+    return { expired, paid };
+  }
+
+  // "ابعت تاني" من التاجر (لو الرسالة ماوصلتش أو الواتساب اتوصل بعدين)
+  async resendWhatsapp(tenantId: string, id: string, kind: "received" | "shipped" | "delivered") {
+    const o = await this.repo.order(tenantId, id);
+    if (!o) throw new NotFoundError("Order not found");
+    if (o.status === "CANCELLED") throw new AppError(409, "ORDER_CANCELLED", "This order was cancelled.");
+    const col = { received: "waReceivedAt", shipped: "waShippedAt", delivered: "waDeliveredAt" }[kind];
+    await this.repo.updateOrder(tenantId, id, { [col]: null } as Prisma.StoreOrderUpdateManyMutationInput);
+    const result = await notifyCustomer(tenantId, id, kind);
+    return { result, order: await this.order(tenantId, id) };
   }
 
   async markPaid(tenantId: string, id: string) {
@@ -1185,6 +1242,8 @@ export class StoreService {
       body: `${order.customerName} — ${how} — ${total}`,
       link: "/store",
     });
+    // واتساب: "وصلنا طلبك" للعميل + تنبيه على رقم التاجر (في الخلفية)
+    onOrderPlaced(tenantId, order.id);
     const s = await this.repo.settings(tenantId);
     if (isValidEmail(s.merchantEmail)) {
       const extra = [

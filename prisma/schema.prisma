@@ -2856,6 +2856,14 @@ model PropertySettings {
   email        String?
   // false = "السعر عند الطلب" لكل العقارات
   showPrices   Boolean  @default(true)
+  // 2026-12-01: رقم واتساب الوكيل للتنبيهات + لغة الرسايل + مواعيد المعاينة
+  alertWhatsapp   String?
+  waTemplateLang  String   @default("en")
+  viewingsEnabled Boolean  @default(true)
+  // {"0".."6": {open, close} | null} (0 = الأحد) - null = الافتراضي (السبت-الخميس 10-6)
+  viewingHours    Json?
+  viewingSlotMin  Int      @default(30)
+  timezone        String?
   updatedAt    DateTime @updatedAt
 
   @@map("property_settings")
@@ -2912,11 +2920,38 @@ model PropertyInquiry {
   phone     String
   email     String?
   message   String?  @db.Text
-  status    String   @default("NEW") // NEW | CONTACTED | CLOSED
+  status    String   @default("NEW") // NEW | CONTACTED | VIEWING | CLOSED | LOST
+  // ملاحظات الوكيل + إمتى المرحلة اتغيرت (2026-12-01)
+  notes           String?   @db.Text
+  statusChangedAt DateTime?
   createdAt DateTime @default(now())
 
   @@index([tenantId, createdAt])
   @@map("property_inquiries")
+}
+
+// معاينة عقار (2026-12-01): العميل بيختار يوم ووقت، الوكيل يأكد. ميعاد واحد نشط لكل عقار في نفس الوقت
+// (partial unique index في الـ migration: listingId+date+time لما الحالة REQUESTED/CONFIRMED)
+model PropertyViewing {
+  id            String    @id @default(uuid())
+  tenantId      String
+  listingId     String
+  inquiryId     String?
+  name          String
+  phone         String
+  email         String?
+  // يوم تقويم (UTC midnight) + "HH:MM" بتوقيت الشركة
+  date          DateTime  @db.Date
+  time          String
+  status        String    @default("REQUESTED") // REQUESTED | CONFIRMED | DONE | CANCELLED | NO_SHOW
+  note          String?   @db.Text
+  waConfirmedAt DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@index([tenantId, date])
+  @@index([listingId, date, time])
+  @@map("property_viewings")
 }
 
 // ======================================================================
@@ -2960,6 +2995,10 @@ model StoreSettings {
   // عنوان الشحن (منين الطرد بيطلع) + الكرتونة الافتراضية
   shippingOrigin   Json?
   shippingPackage  Json?
+  // رسايل الواتساب (2026-12-01): للعميل (وصل/اتشحن/اتسلّم) + رقم التاجر لتنبيه الطلب الجديد
+  waNotify         Boolean  @default(true)
+  waTemplateLang   String   @default("en")
+  merchantWhatsapp String?
   updatedAt        DateTime @updatedAt
 
   @@map("store_settings")
@@ -3220,6 +3259,10 @@ model StoreOrder {
   shippingCountry      String?
   shippingCity         String?
   shippingPostalCode   String?
+  // رسايل الواتساب اللي اتبعتت (مرة واحدة لكل نوع)
+  waReceivedAt         DateTime?
+  waShippedAt          DateTime?
+  waDeliveredAt        DateTime?
   createdAt            DateTime @default(now())
   updatedAt            DateTime @updatedAt
 

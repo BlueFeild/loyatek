@@ -1,4 +1,9 @@
 import { createHash } from "crypto";
+import { Prisma } from "@prisma/client";
+import { prisma } from "../../config/db";
+import { localNow, menuTimezone } from "../catalog/menu-hours";
+import { alertNewEnquiry, alertNewViewing, sendViewingConfirmed } from "./property-notify";
+import { VIEWING_DAYS_AHEAD, addDays, readViewingHours, viewingCalendar } from "./property-viewings";
 import { AppError, NotFoundError } from "../../core/errors";
 import { getTenantMoney, rateFor } from "../../utils/money";
 import { createNotification } from "../notifications/notifications.service";
@@ -38,9 +43,10 @@ export class PropertiesService {
     return this.repo.updateSettings(tenantId, patch);
   }
 
+  // كل عقار معاه: زيارات الصفحة + عدد الاستفسارات + عدد المعاينات
   async listListings(tenantId: string) {
-    const rows = await this.repo.listSummaries(tenantId);
-    return rows.map((r) => toSummary(r));
+    const [rows, counts] = await Promise.all([this.repo.listSummaries(tenantId), this.repo.countsByListing(tenantId)]);
+    return rows.map((r) => ({ ...toSummary(r), enquiries: counts.enquiries.get(r.id) ?? 0, viewings: counts.viewings.get(r.id) ?? 0 }));
   }
 
   async getListing(tenantId: string, id: string) {
@@ -116,8 +122,131 @@ export class PropertiesService {
     return rows.map((r) => ({ ...r, listingTitle: r.listingId ? titles.get(r.listingId) ?? null : null }));
   }
 
-  async setInquiryStatus(tenantId: string, id: string, status: string) {
-    if (!(await this.repo.setInquiryStatus(tenantId, id, status))) throw new NotFoundError("Enquiry not found");
+  async updateInquiry(tenantId: string, id: string, data: { status?: string; notes?: string | null }) {
+    if (!(await this.repo.updateInquiry(tenantId, id, data))) throw new NotFoundError("Enquiry not found");
+    return this.repo.inquiry(tenantId, id);
+  }
+
+  // ---------- المعاينات ----------
+  private async viewingConfig(tenantId: string) {
+    const s = await this.repo.settings(tenantId);
+    const booking = await prisma.bookingSettings.findUnique({ where: { tenantId }, select: { timezone: true } });
+    return { s, hours: readViewingHours(s.viewingHours), slotMin: s.viewingSlotMin, tz: menuTimezone(s.timezone, booking?.timezone) };
+  }
+
+  private async calendarFor(tenantId: string, listingId: string, now = new Date()) {
+    const cfg = await this.viewingConfig(tenantId);
+    const local = localNow(cfg.tz, now);
+    const from = new Date(`${local.date}T00:00:00Z`);
+    const to = new Date(`${addDays(local.date, VIEWING_DAYS_AHEAD)}T00:00:00Z`);
+    const taken = await this.repo.takenSlots(listingId, from, to);
+    const takenByDay = new Map<string, Set<string>>();
+    for (const t of taken) {
+      const k = t.date.toISOString().slice(0, 10);
+      if (!takenByDay.has(k)) takenByDay.set(k, new Set());
+      takenByDay.get(k)!.add(t.time);
+    }
+    return { cfg, days: viewingCalendar({ hours: cfg.hours, slotMin: cfg.slotMin, tz: cfg.tz, now, takenByDay }) };
+  }
+
+  async publicViewingSlots(slug: string, listingId: string) {
+    const tenant = await this.liveTenant(slug);
+    const listing = await this.repo.findDetail(tenant.id, listingId, { publicOnly: true });
+    if (!listing) throw notFound();
+    const { cfg, days } = await this.calendarFor(tenant.id, listingId);
+    const open = cfg.s.viewingsEnabled && (listing.status === "AVAILABLE" || listing.status === "RESERVED");
+    return { enabled: open, slotMin: cfg.slotMin, days: open ? days : [] };
+  }
+
+  // العميل بيحجز معاينة: الوقت لازم يكون فاضي فعلًا (السيرفر بيحسب)، واتنين في نفس اللحظة = واحد بس
+  async requestViewing(slug: string, listingId: string, input: { name: string; phone: string; email?: string | null; date: string; time: string; message?: string | null }) {
+    const tenant = await this.liveTenant(slug);
+    const listing = await this.repo.findDetail(tenant.id, listingId, { publicOnly: true });
+    if (!listing) throw notFound();
+    const { cfg, days } = await this.calendarFor(tenant.id, listingId);
+    if (!cfg.s.viewingsEnabled || !(listing.status === "AVAILABLE" || listing.status === "RESERVED")) throw new AppError(409, "VIEWINGS_OFF", "Viewings aren't available for this property.");
+    const day = days.find((d) => d.date === input.date);
+    if (!day || !day.times.includes(input.time)) throw new AppError(409, "SLOT_TAKEN", "This time isn't available any more — please pick another one.");
+    const inquiry = await this.repo.createInquiry({ tenantId: tenant.id, listingId, name: input.name, phone: input.phone, email: input.email ?? null, message: input.message ?? null });
+    await this.repo.updateInquiry(tenant.id, inquiry.id, { status: "VIEWING" });
+    let viewing;
+    try {
+      viewing = await this.repo.createViewing({ tenantId: tenant.id, listingId, inquiryId: inquiry.id, name: input.name, phone: input.phone, email: input.email ?? null, date: new Date(`${input.date}T00:00:00Z`), time: input.time, note: input.message ?? null });
+    } catch (e) {
+      await this.repo.deleteInquiry(tenant.id, inquiry.id);
+      if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") throw new AppError(409, "SLOT_TAKEN", "Someone just booked this time — please pick another one.");
+      throw e;
+    }
+    await createNotification({
+      tenantId: tenant.id,
+      type: "CATALOG_ORDER",
+      title: "New viewing request",
+      body: `${input.name} wants to see "${listing.title}" on ${input.date} at ${input.time}.`,
+      link: "/properties?tab=viewings",
+    }).catch(() => {});
+    void alertNewViewing(tenant.id, { name: input.name, phone: input.phone, date: input.date, time: input.time, listingTitle: listing.title }).catch(() => {});
+    return { id: viewing.id, date: input.date, time: input.time };
+  }
+
+  async listViewings(tenantId: string, from?: string, to?: string) {
+    const cfg = await this.viewingConfig(tenantId);
+    const today = localNow(cfg.tz, new Date()).date;
+    const f = from ?? addDays(today, -7);
+    const t = to ?? addDays(today, 30);
+    const rows = await this.repo.listViewings(tenantId, new Date(`${f}T00:00:00Z`), new Date(`${t}T00:00:00Z`));
+    const titles = new Map((await this.repo.titlesFor(tenantId, [...new Set(rows.map((r) => r.listingId))])).map((x) => [x.id, x.title]));
+    return { today, viewings: rows.map((r) => ({ ...r, date: r.date.toISOString().slice(0, 10), listingTitle: titles.get(r.listingId) ?? null })) };
+  }
+
+  // الوكيل بيضيف معاينة بنفسه (من استفسار أو مكالمة) - متأكدة على طول + واتساب للعميل
+  async agentViewing(tenantId: string, input: { listingId: string; inquiryId?: string | null; name: string; phone: string; date: string; time: string; note?: string | null }) {
+    const listing = await this.repo.findRaw(tenantId, input.listingId);
+    if (!listing) throw notFound();
+    if (input.inquiryId && !(await this.repo.inquiry(tenantId, input.inquiryId))) throw new NotFoundError("Enquiry not found");
+    let v;
+    try {
+      v = await this.repo.createViewing({ tenantId, listingId: input.listingId, inquiryId: input.inquiryId ?? null, name: input.name, phone: input.phone, date: new Date(`${input.date}T00:00:00Z`), time: input.time, note: input.note ?? null, status: "CONFIRMED" });
+    } catch (e) {
+      if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") throw new AppError(409, "SLOT_TAKEN", "There is already a viewing for this property at that time.");
+      throw e;
+    }
+    if (input.inquiryId) await this.repo.updateInquiry(tenantId, input.inquiryId, { status: "VIEWING" });
+    const whatsapp = await sendViewingConfirmed(tenantId, v.id);
+    return { id: v.id, whatsapp };
+  }
+
+  // تأكيد / تم / مجاش / إلغاء / تغيير الميعاد. التأكيد (أو تغيير ميعاد متأكد) = واتساب للعميل
+  async updateViewing(tenantId: string, id: string, input: { status?: string; date?: string; time?: string; note?: string | null }) {
+    const v = await this.repo.viewing(tenantId, id);
+    if (!v) throw new NotFoundError("Viewing not found");
+    const moved = (!!input.date && input.date !== v.date.toISOString().slice(0, 10)) || (!!input.time && input.time !== v.time);
+    const data: Prisma.PropertyViewingUpdateManyMutationInput = {};
+    if (input.status) data.status = input.status;
+    if (input.date) data.date = new Date(`${input.date}T00:00:00Z`);
+    if (input.time) data.time = input.time;
+    if (input.note !== undefined) data.note = input.note;
+    if (moved) data.waConfirmedAt = null;
+    try {
+      await this.repo.updateViewing(tenantId, id, data);
+    } catch (e) {
+      if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") throw new AppError(409, "SLOT_TAKEN", "There is already a viewing for this property at that time.");
+      throw e;
+    }
+    const after = (await this.repo.viewing(tenantId, id))!;
+    let whatsapp: string | null = null;
+    if (after.status === "CONFIRMED" && (v.status !== "CONFIRMED" || moved)) whatsapp = await sendViewingConfirmed(tenantId, id);
+    if (after.inquiryId && (after.status === "DONE" || after.status === "CONFIRMED")) {
+      const inq = await this.repo.inquiry(tenantId, after.inquiryId);
+      if (inq && (inq.status === "NEW" || inq.status === "CONTACTED")) await this.repo.updateInquiry(tenantId, inq.id, { status: "VIEWING" });
+    }
+    return { viewing: { ...after, date: after.date.toISOString().slice(0, 10) }, whatsapp };
+  }
+
+  async resendViewingConfirmation(tenantId: string, id: string) {
+    const v = await this.repo.viewing(tenantId, id);
+    if (!v) throw new NotFoundError("Viewing not found");
+    if (v.status !== "CONFIRMED") throw new AppError(409, "NOT_CONFIRMED", "Confirm the viewing first.");
+    return { whatsapp: await sendViewingConfirmed(tenantId, id) };
   }
 
   // ---------- الصفحة العامة ----------
@@ -138,12 +267,12 @@ export class PropertiesService {
     };
   }
 
-  async publicListing(slug: string, id: string) {
+  async publicListing(slug: string, id: string, opts: { countView?: boolean } = {}) {
     const tenant = await this.liveTenant(slug);
     const row = await this.repo.findDetail(tenant.id, id, { publicOnly: true });
     if (!row) throw notFound();
     const [settings, money] = await Promise.all([this.repo.settings(tenant.id), getTenantMoney(tenant.id)]);
-    await this.repo.incrementViews(tenant.id, id);
+    if (opts.countView !== false) await this.repo.incrementViews(tenant.id, id);
     return {
       page: this.publicSettings(slug, tenant.name, settings),
       currency: money.currency,
@@ -206,6 +335,8 @@ export class PropertiesService {
       ].filter((l) => l !== null);
       sendEmail(settings.email, `New property enquiry from ${input.name}`, lines.join("\n")).catch(() => {});
     }
+    // واتساب الوكيل (لو كتب رقمه في الإعدادات)
+    void alertNewEnquiry(tenant.id, { name: input.name, phone: input.phone, message: input.message, listingTitle }).catch(() => {});
     return { id: inquiry.id };
   }
 

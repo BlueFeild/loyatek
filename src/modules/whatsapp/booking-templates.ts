@@ -16,7 +16,11 @@ export const ORDER_TEMPLATE_PURPOSES = ["ORDER_RECEIVED", "ORDER_READY"] as cons
 export type OrderTemplatePurpose = (typeof ORDER_TEMPLATE_PURPOSES)[number];
 export const LOYALTY_TEMPLATE_PURPOSES = ["LOYALTY_CARD", "LOYALTY_STAMP", "LOYALTY_REWARD"] as const;
 export type LoyaltyTemplatePurpose = (typeof LOYALTY_TEMPLATE_PURPOSES)[number];
-export type ManagedTemplatePurpose = BookingTemplatePurpose | OrderTemplatePurpose | LoyaltyTemplatePurpose;
+export const STORE_TEMPLATE_PURPOSES = ["STORE_ORDER_RECEIVED", "STORE_ORDER_SHIPPED", "STORE_ORDER_DELIVERED", "STORE_NEW_ORDER"] as const;
+export type StoreTemplatePurpose = (typeof STORE_TEMPLATE_PURPOSES)[number];
+export const PROPERTY_TEMPLATE_PURPOSES = ["PROPERTY_NEW_ENQUIRY", "PROPERTY_NEW_VIEWING", "PROPERTY_VIEWING_CONFIRMED"] as const;
+export type PropertyTemplatePurpose = (typeof PROPERTY_TEMPLATE_PURPOSES)[number];
+export type ManagedTemplatePurpose = BookingTemplatePurpose | OrderTemplatePurpose | LoyaltyTemplatePurpose | StoreTemplatePurpose | PropertyTemplatePurpose;
 export type TemplateLang = "en" | "ar";
 
 interface TemplateDef {
@@ -261,7 +265,202 @@ Thank you for being a loyal customer!`,
   },
 };
 
-const MANAGED_TEMPLATES: Record<ManagedTemplatePurpose, TemplateDef> = { ...BOOKING_TEMPLATES, ...ORDER_TEMPLATES, ...LOYALTY_TEMPLATES };
+// المتجر الأونلاين (2026-12-01): للعميل (وصل طلبك / اتشحن / اتسلّم) + تنبيه للتاجر بطلب جديد
+export const STORE_TEMPLATES: Record<StoreTemplatePurpose, TemplateDef> = {
+  STORE_ORDER_RECEIVED: {
+    name: "bf_shop_order_received",
+    params: ["customer_name", "business", "number", "total", "link"],
+    body: {
+      en: `🛍️ Order received!
+
+Hi {{1}},
+Thank you for shopping at {{2}}.
+
+🧾 Order number: #{{3}}
+💰 Total: {{4}}
+Follow your order here: {{5}}
+
+We will let you know when it is on its way.`,
+      ar: `🛍️ وصلنا طلبك!
+
+أهلًا {{1}}،
+شكرًا لطلبك من {{2}}.
+
+🧾 رقم الطلب: #{{3}}
+💰 الإجمالي: {{4}}
+تابع طلبك من هنا: {{5}}
+
+هنبلغك أول ما يخرج للتوصيل.`,
+    },
+    example: ["Fatima", "Rosella Boutique", "12", "QAR 320.00", "https://digital.blue-field.co/shop/rosella/order/abc"],
+  },
+  STORE_ORDER_SHIPPED: {
+    name: "bf_shop_order_shipped",
+    params: ["customer_name", "business", "number", "link"],
+    body: {
+      en: `🚚 Your order is on its way!
+
+Hi {{1}},
+Your order #{{3}} from {{2}} has been shipped.
+
+Track it here: {{4}}
+
+Thank you for shopping with us!`,
+      ar: `🚚 طلبك في الطريق!
+
+أهلًا {{1}}،
+طلبك رقم #{{3}} من {{2}} خرج للتوصيل.
+
+تابعه من هنا: {{4}}
+
+شكرًا لتسوقك معانا!`,
+    },
+    example: ["Fatima", "Rosella Boutique", "12", "https://digital.blue-field.co/shop/rosella/order/abc"],
+  },
+  STORE_ORDER_DELIVERED: {
+    name: "bf_shop_order_delivered",
+    params: ["customer_name", "business", "number"],
+    body: {
+      en: `✅ Order delivered
+
+Hi {{1}},
+Your order #{{3}} from {{2}} has been delivered.
+
+We hope you love it. Thank you for shopping with us!`,
+      ar: `✅ تم توصيل طلبك
+
+أهلًا {{1}}،
+طلبك رقم #{{3}} من {{2}} وصل.
+
+نتمنى يعجبك. شكرًا لتسوقك معانا!`,
+    },
+    example: ["Fatima", "Rosella Boutique", "12"],
+  },
+  STORE_NEW_ORDER: {
+    name: "bf_shop_new_order",
+    params: ["business", "number", "customer_name", "phone", "total", "items"],
+    body: {
+      en: `🔔 New shop order
+
+Hi {{1}},
+You have a new order #{{2}}.
+
+👤 Customer: {{3}}
+📞 Phone: {{4}}
+💰 Total: {{5}}
+📦 Items: {{6}}
+
+Open your dashboard to confirm and ship it.`,
+      ar: `🔔 طلب جديد في المتجر
+
+أهلًا {{1}}،
+وصلك طلب جديد رقم #{{2}}.
+
+👤 العميل: {{3}}
+📞 الرقم: {{4}}
+💰 الإجمالي: {{5}}
+📦 الأصناف: {{6}}
+
+افتح لوحة التحكم عشان تأكده وتشحنه.`,
+    },
+    example: ["Rosella Boutique", "12", "Fatima", "+97455551234", "QAR 320.00", "1× Rose perfume 50ml, 2× Silk scarf"],
+  },
+};
+
+// كتالوج العقارات (2026-12-01): تنبيه الوكيل (استفسار / طلب معاينة) + تأكيد المعاينة للعميل
+export const PROPERTY_TEMPLATES: Record<PropertyTemplatePurpose, TemplateDef> = {
+  PROPERTY_NEW_ENQUIRY: {
+    name: "bf_property_enquiry",
+    params: ["business", "customer_name", "phone", "property", "message"],
+    body: {
+      en: `🏠 New property enquiry
+
+Hi {{1}},
+You have a new enquiry.
+
+👤 Name: {{2}}
+📞 Phone: {{3}}
+🏠 Property: {{4}}
+💬 Message: {{5}}
+
+Reply to the customer soon from your dashboard.`,
+      ar: `🏠 استفسار جديد عن عقار
+
+أهلًا {{1}}،
+وصلك استفسار جديد.
+
+👤 الاسم: {{2}}
+📞 الرقم: {{3}}
+🏠 العقار: {{4}}
+💬 الرسالة: {{5}}
+
+رد على العميل بسرعة من لوحة التحكم.`,
+    },
+    example: ["Pearl Homes", "Ahmed", "+97455551234", "2-bedroom flat in The Pearl", "Is it still available?"],
+  },
+  PROPERTY_NEW_VIEWING: {
+    name: "bf_property_viewing_request",
+    params: ["business", "customer_name", "phone", "property", "date", "time"],
+    body: {
+      en: `📅 New viewing request
+
+Hi {{1}},
+A customer wants to see a property.
+
+👤 Name: {{2}}
+📞 Phone: {{3}}
+🏠 Property: {{4}}
+📅 Day: {{5}}
+⏰ Time: {{6}}
+
+Open your dashboard to confirm the viewing.`,
+      ar: `📅 طلب معاينة جديد
+
+أهلًا {{1}}،
+عميل عايز يعاين عقار.
+
+👤 الاسم: {{2}}
+📞 الرقم: {{3}}
+🏠 العقار: {{4}}
+📅 اليوم: {{5}}
+⏰ الوقت: {{6}}
+
+افتح لوحة التحكم عشان تأكد المعاينة.`,
+    },
+    example: ["Pearl Homes", "Ahmed", "+97455551234", "2-bedroom flat in The Pearl", "Sunday 7 December", "10:30"],
+  },
+  PROPERTY_VIEWING_CONFIRMED: {
+    name: "bf_property_viewing_confirmed",
+    params: ["customer_name", "business", "property", "date", "time", "place"],
+    body: {
+      en: `✅ Your viewing is confirmed
+
+Hi {{1}},
+{{2}} confirmed your viewing.
+
+🏠 Property: {{3}}
+📅 Day: {{4}}
+⏰ Time: {{5}}
+📍 Place: {{6}}
+
+See you there!`,
+      ar: `✅ تم تأكيد المعاينة
+
+أهلًا {{1}}،
+{{2}} أكد ميعاد المعاينة.
+
+🏠 العقار: {{3}}
+📅 اليوم: {{4}}
+⏰ الوقت: {{5}}
+📍 المكان: {{6}}
+
+في انتظارك!`,
+    },
+    example: ["Ahmed", "Pearl Homes", "2-bedroom flat in The Pearl", "Sunday 7 December", "10:30", "The Pearl, Doha"],
+  },
+};
+
+const MANAGED_TEMPLATES: Record<ManagedTemplatePurpose, TemplateDef> = { ...BOOKING_TEMPLATES, ...ORDER_TEMPLATES, ...LOYALTY_TEMPLATES, ...STORE_TEMPLATES, ...PROPERTY_TEMPLATES };
 
 export function templateName(purpose: ManagedTemplatePurpose, lang: TemplateLang) {
   return `${MANAGED_TEMPLATES[purpose].name}_${lang}`;
@@ -283,6 +482,14 @@ export function ensureBookingTemplates(tenantId: string, lang: TemplateLang) {
 
 export function ensureOrderTemplates(tenantId: string, lang: TemplateLang) {
   return ensureTemplates(tenantId, lang, ORDER_TEMPLATE_PURPOSES);
+}
+
+export function ensurePropertyTemplates(tenantId: string, lang: TemplateLang) {
+  return ensureTemplates(tenantId, lang, PROPERTY_TEMPLATE_PURPOSES);
+}
+
+export function ensureStoreTemplates(tenantId: string, lang: TemplateLang) {
+  return ensureTemplates(tenantId, lang, STORE_TEMPLATE_PURPOSES);
 }
 
 export function ensureLoyaltyTemplates(tenantId: string, lang: TemplateLang) {

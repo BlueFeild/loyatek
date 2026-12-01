@@ -99,6 +99,10 @@ export const settingsInput = z
     pickupEnabled: z.boolean().optional(),
     pickupAddress: optText(300),
     merchantEmail: z.string().trim().max(200).email("Check the email").nullable().optional().or(z.literal("").transform(() => null)),
+    // رسايل الواتساب (2026-12-01): للعميل + رقم التاجر للتنبيه
+    waNotify: z.boolean().optional(),
+    waTemplateLang: z.enum(["en", "ar"]).optional(),
+    merchantWhatsapp: z.string().trim().max(30).regex(/^\+?[\d\s-]{6,30}$/, "Check the WhatsApp number").nullable().optional().or(z.literal("").transform(() => null)),
     taxEnabled: z.boolean().optional(),
     taxRate: z.number().finite().min(0).max(50, "VAT can't be more than 50%").optional(),
     pricesIncludeTax: z.boolean().optional(),
@@ -181,6 +185,8 @@ const saleRules = (p: { price?: number; salePrice?: number | null; saleStart?: D
 };
 export const productInput = productBase.superRefine(saleRules);
 export const productPatch = productBase.partial().superRefine(saleRules);
+// "زوّد المخزون" (+N أو -N) - بيتجمع على الرقم الحالي في الداتابيز (مايمسحش مبيعات حصلت في نفس اللحظة)
+export const stockAddInput = z.object({ add: z.number().int().min(-1_000_000).max(1_000_000).refine((n) => n !== 0, "Enter a number") }).strict();
 export type ProductInput = z.infer<typeof productBase>;
 
 // ---------- الاختيارات ----------

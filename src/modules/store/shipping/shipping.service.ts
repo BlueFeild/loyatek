@@ -1,4 +1,5 @@
 import { Prisma } from "@prisma/client";
+import { onOrderStatus } from "../store-notify";
 import { AppError, NotFoundError } from "../../../core/errors";
 import { round6 } from "../store-catalog.logic";
 import type { DeliveryConfig } from "../store-pricing.logic";
@@ -381,6 +382,7 @@ export class ShippingService {
       const created = await client.createShipment({ ...base, service, description: items.map((i) => i.name).join(", ").slice(0, 100) || "Goods", reference: `#${order.number}`, pieces: items.reduce((n, i) => n + (Number(i.qty) || 0), 0) || 1 });
       await this.repo.shipmentCreated(tenantId, orderId, { trackingNumber: created.trackingNumber, service: created.service, labelPdf: created.labelPdf ?? null, labelUrl: created.labelUrl ?? null });
       await this.repo.markOrderShipped(tenantId, orderId, publicTrackingUrl(carrier, created.trackingNumber));
+      onOrderStatus(tenantId, orderId, "SHIPPED");
     } catch (e) {
       const err = this.toAppError(e, carrier);
       await this.repo.shipmentFailed(tenantId, orderId, err.message);
@@ -455,7 +457,11 @@ export class ShippingService {
         trackingEvents: t.events.slice(0, MAX_EVENTS) as unknown as Prisma.InputJsonValue,
         ...(delivered && !sh.deliveredAt ? { deliveredAt: t.events[0]?.at ? new Date(t.events[0].at) : this.now() } : {}),
       });
-      if (delivered) await this.repo.markOrderDelivered(tenantId, orderId);
+      if (delivered) {
+        await this.repo.markOrderDelivered(tenantId, orderId);
+        // رسالة "اتسلّم" للعميل - مرة واحدة بس (مهما الـ job عدّى)
+        onOrderStatus(tenantId, orderId, "DELIVERED");
+      }
     } catch (e) {
       const err = this.toAppError(e, carrier);
       await this.repo.trackingFailed(tenantId, orderId, err.message);

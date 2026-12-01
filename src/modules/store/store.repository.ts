@@ -136,6 +136,14 @@ export class StoreRepository {
     return this.db.storeOrder.updateMany({ where: { id, tenantId }, data });
   }
   // الدفع اتأكد من البوابة: UNPAID -> PAID مرة واحدة بس (رجوع العميل + webhook في نفس اللحظة)
+  // كل الشركات: طلبات كارت ماتدفعتش من قبل الوقت ده (الشركات المقفولة مستبعدة)
+  staleUnpaidGatewayOrders(before: Date, take: number) {
+    return this.db.storeOrder.findMany({
+      where: { paymentStatus: "UNPAID", status: { not: "CANCELLED" }, paymentMethodType: { in: ["MYFATOORAH", "SKIPCASH"] }, createdAt: { lt: before } },
+      orderBy: { createdAt: "asc" },
+      take,
+    });
+  }
   markPaidIfUnpaid(tenantId: string, id: string) {
     return this.db.storeOrder.updateMany({ where: { id, tenantId, paymentStatus: "UNPAID" }, data: { paymentStatus: "PAID" } });
   }
@@ -159,6 +167,13 @@ export class StoreRepository {
     return tx.storeProductVariation.updateMany({
       where: { id: variationId, productId, tenantId, enabled: true, ...(backorders ? {} : { OR: [{ stock: null }, { stock: { gte: qty } }] }) },
       data: { stock: { decrement: qty } },
+    });
+  }
+  // +N / -N على الرقم الحالي (مايوصلش تحت الصفر)
+  addStock(tenantId: string, productId: string, add: number) {
+    return this.db.storeProduct.updateMany({
+      where: { id: productId, tenantId, stock: add < 0 ? { gte: -add } : { not: null } },
+      data: { stock: { increment: add } },
     });
   }
   returnStock(tx: Tx, tenantId: string, productId: string, qty: number) {

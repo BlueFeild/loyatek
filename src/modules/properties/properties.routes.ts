@@ -14,6 +14,7 @@ import {
   settingsSchema,
   updateListingSchema,
 } from "./properties.schemas";
+import { agentViewingSchema, publicViewingSchema, viewingPatchSchema } from "./property-viewings";
 
 // كتالوج العقارات (module "properties") - الراوترات بس: تحقق من المدخلات وبعدين الخدمة
 export const propertiesRouter = Router();
@@ -21,6 +22,7 @@ export const publicPropertiesRouter = Router();
 
 const service = new PropertiesService();
 const writers = requireRole("OWNER", "ADMIN", "MANAGER");
+const staff = requireRole("OWNER", "ADMIN", "MANAGER", "STAFF");
 const uuid = z.string().uuid();
 
 // أول غلطة بجملة مفهومة (اسم الخانة + الرسالة)
@@ -100,10 +102,27 @@ propertiesRouter.get("/photos/:photoId", async (req, res) => {
 propertiesRouter.get("/inquiries", async (req, res) => {
   res.json(await service.listInquiries(req.auth!.tenantId));
 });
-propertiesRouter.patch("/inquiries/:id", writers, async (req, res) => {
-  const { status } = parse(inquiryStatusSchema, req.body);
-  await service.setInquiryStatus(req.auth!.tenantId, id(req), status);
-  res.json({ ok: true, status });
+propertiesRouter.patch("/inquiries/:id", staff, async (req, res) => {
+  const input = parse(inquiryStatusSchema, req.body);
+  const inquiry = await service.updateInquiry(req.auth!.tenantId, id(req), input);
+  res.json({ ok: true, status: inquiry?.status, inquiry });
+});
+
+// المعاينات
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+propertiesRouter.get("/viewings", async (req, res) => {
+  const from = typeof req.query.from === "string" && DAY.test(req.query.from) ? req.query.from : undefined;
+  const to = typeof req.query.to === "string" && DAY.test(req.query.to) ? req.query.to : undefined;
+  res.json(await service.listViewings(req.auth!.tenantId, from, to));
+});
+propertiesRouter.post("/viewings", staff, async (req, res) => {
+  res.status(201).json(await service.agentViewing(req.auth!.tenantId, parse(agentViewingSchema, req.body)));
+});
+propertiesRouter.patch("/viewings/:id", staff, async (req, res) => {
+  res.json(await service.updateViewing(req.auth!.tenantId, id(req), parse(viewingPatchSchema, req.body)));
+});
+propertiesRouter.post("/viewings/:id/whatsapp", staff, async (req, res) => {
+  res.json(await service.resendViewingConfirmation(req.auth!.tenantId, id(req)));
 });
 
 // ================= الصفحة العامة =================
@@ -122,8 +141,28 @@ function tooManyInquiries(ip: string) {
 publicPropertiesRouter.get("/:slug", async (req, res) => {
   res.json(await service.publicPage(req.params.slug));
 });
+// زيارة الصفحة بتتحسب مرة واحدة لكل جهاز كل 30 دقيقة (الريفريش مايزوّدش الرقم)
+const viewSeen = new Map<string, number>();
+function countView(key: string) {
+  const now = Date.now();
+  const last = viewSeen.get(key);
+  if (last && now - last < 30 * 60_000) return false;
+  viewSeen.set(key, now);
+  if (viewSeen.size > 20000) viewSeen.clear();
+  return true;
+}
 publicPropertiesRouter.get("/:slug/listings/:id", async (req, res) => {
-  res.json(await service.publicListing(req.params.slug, id(req)));
+  const listingId = id(req);
+  res.json(await service.publicListing(req.params.slug, listingId, { countView: countView(`${clientIp(req)}:${listingId}`) }));
+});
+publicPropertiesRouter.get("/:slug/listings/:id/viewing-slots", async (req, res) => {
+  res.json(await service.publicViewingSlots(req.params.slug, id(req)));
+});
+publicPropertiesRouter.post("/:slug/listings/:id/viewings", async (req, res) => {
+  if (tooManyInquiries(clientIp(req))) return res.status(429).json({ error: "Too many messages — please wait a few minutes.", code: "RATE_LIMITED" });
+  const input = parse(publicViewingSchema, req.body);
+  if (input.website && input.website.trim()) return res.status(201).json({ ok: true });
+  res.status(201).json(await service.requestViewing(req.params.slug, id(req), input));
 });
 publicPropertiesRouter.get("/:slug/photos/:photoId", async (req, res) => {
   sendImage(req, res, await service.publicPhoto(req.params.slug, id(req, "photoId")));

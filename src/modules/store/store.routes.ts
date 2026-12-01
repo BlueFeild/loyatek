@@ -21,6 +21,7 @@ import {
   photoInput,
   productInput,
   productPatch,
+  stockAddInput,
   quoteInput,
   settingsInput,
   tagInput,
@@ -149,6 +150,7 @@ storeRouter.delete("/products/:id", editors, async (req, res) => {
   await svc.deleteProduct(tid(req), uuidParam(req.params.id, "Product not found"));
   res.status(204).end();
 });
+storeRouter.post("/products/:id/stock", editors, async (req, res) => res.json(await svc.addStock(tid(req), uuidParam(req.params.id, "Product not found"), body(stockAddInput, req).add)));
 storeRouter.post("/products/:id/duplicate", editors, async (req, res) => res.status(201).json(await svc.duplicateProduct(tid(req), uuidParam(req.params.id, "Product not found"))));
 storeRouter.post("/products/:id/photos", editors, async (req, res) => res.status(201).json(await svc.addPhoto(tid(req), uuidParam(req.params.id, "Product not found"), body(photoInput, req).dataUrl)));
 storeRouter.put("/products/:id/photos/order", editors, async (req, res) => res.json(await svc.orderPhotos(tid(req), uuidParam(req.params.id, "Product not found"), body(idOrderInput, req).ids)));
@@ -175,6 +177,10 @@ storeRouter.patch("/orders/:id", staff, async (req, res) => {
   // الإلغاء بيرجّع المخزون وممكن يكون عليه فلوس مدفوعة = الإدارة بس (تدقيق COM-10). الموظف بيحدّث الحالة والتتبع
   if (patch.status === "CANCELLED" && req.auth!.role === "STAFF") return res.status(403).json({ error: "Only managers can cancel an order" });
   res.json(await svc.updateOrder(tid(req), uuidParam(req.params.id, "Order not found"), patch));
+});
+storeRouter.post("/orders/:id/whatsapp", staff, async (req, res) => {
+  const kind = req.body?.kind === "shipped" ? "shipped" : req.body?.kind === "delivered" ? "delivered" : "received";
+  res.json(await svc.resendWhatsapp(tid(req), uuidParam(req.params.id, "Order not found"), kind));
 });
 storeRouter.post("/orders/:id/paid", staff, async (req, res) => res.json(await svc.markPaid(tid(req), uuidParam(req.params.id, "Order not found"))));
 

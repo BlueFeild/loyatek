@@ -174,9 +174,48 @@ export class PropertiesRepository {
     return prisma.propertyListing.findMany({ where: { tenantId, id: { in: ids } }, select: { id: true, title: true } });
   }
 
-  async setInquiryStatus(tenantId: string, id: string, status: string) {
-    const r = await prisma.propertyInquiry.updateMany({ where: { id, tenantId }, data: { status } });
+  async updateInquiry(tenantId: string, id: string, data: { status?: string; notes?: string | null }) {
+    const r = await prisma.propertyInquiry.updateMany({ where: { id, tenantId }, data: { ...data, ...(data.status ? { statusChangedAt: new Date() } : {}) } });
     return r.count > 0;
+  }
+  inquiry(tenantId: string, id: string) {
+    return prisma.propertyInquiry.findFirst({ where: { id, tenantId } });
+  }
+  deleteInquiry(tenantId: string, id: string) {
+    return prisma.propertyInquiry.deleteMany({ where: { id, tenantId } });
+  }
+
+  // ---------- الأرقام لكل عقار ----------
+  async countsByListing(tenantId: string) {
+    const [enq, view] = await Promise.all([
+      prisma.propertyInquiry.groupBy({ by: ["listingId"], where: { tenantId, listingId: { not: null } }, _count: { _all: true } }),
+      prisma.propertyViewing.groupBy({ by: ["listingId"], where: { tenantId, status: { not: "CANCELLED" } }, _count: { _all: true } }),
+    ]);
+    return {
+      enquiries: new Map(enq.map((r) => [r.listingId as string, r._count._all])),
+      viewings: new Map(view.map((r) => [r.listingId, r._count._all])),
+    };
+  }
+
+  // ---------- المعاينات ----------
+  takenSlots(listingId: string, from: Date, to: Date) {
+    return prisma.propertyViewing.findMany({ where: { listingId, date: { gte: from, lte: to }, status: { in: ["REQUESTED", "CONFIRMED"] } }, select: { date: true, time: true } });
+  }
+  createViewing(data: Prisma.PropertyViewingUncheckedCreateInput) {
+    return prisma.propertyViewing.create({ data });
+  }
+  viewing(tenantId: string, id: string) {
+    return prisma.propertyViewing.findFirst({ where: { id, tenantId } });
+  }
+  listViewings(tenantId: string, from: Date, to: Date) {
+    return prisma.propertyViewing.findMany({
+      where: { tenantId, OR: [{ date: { gte: from, lte: to } }, { status: "REQUESTED", date: { gte: from } }] },
+      orderBy: [{ date: "asc" }, { time: "asc" }],
+      take: 500,
+    });
+  }
+  updateViewing(tenantId: string, id: string, data: Prisma.PropertyViewingUpdateManyMutationInput) {
+    return prisma.propertyViewing.updateMany({ where: { id, tenantId }, data });
   }
 
   createInquiry(data: { tenantId: string; listingId: string | null; name: string; phone: string; email: string | null; message: string | null }) {
