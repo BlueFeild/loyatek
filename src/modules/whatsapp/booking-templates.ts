@@ -14,7 +14,9 @@ export const BOOKING_TEMPLATE_PURPOSES = ["BOOKING_CONFIRMATION", "BOOKING_MERCH
 export type BookingTemplatePurpose = (typeof BOOKING_TEMPLATE_PURPOSES)[number];
 export const ORDER_TEMPLATE_PURPOSES = ["ORDER_RECEIVED", "ORDER_READY"] as const;
 export type OrderTemplatePurpose = (typeof ORDER_TEMPLATE_PURPOSES)[number];
-export type ManagedTemplatePurpose = BookingTemplatePurpose | OrderTemplatePurpose;
+export const LOYALTY_TEMPLATE_PURPOSES = ["LOYALTY_CARD", "LOYALTY_STAMP", "LOYALTY_REWARD"] as const;
+export type LoyaltyTemplatePurpose = (typeof LOYALTY_TEMPLATE_PURPOSES)[number];
+export type ManagedTemplatePurpose = BookingTemplatePurpose | OrderTemplatePurpose | LoyaltyTemplatePurpose;
 export type TemplateLang = "en" | "ar";
 
 interface TemplateDef {
@@ -184,7 +186,82 @@ Thank you for choosing us!`,
   },
 };
 
-const MANAGED_TEMPLATES: Record<ManagedTemplatePurpose, TemplateDef> = { ...BOOKING_TEMPLATES, ...ORDER_TEMPLATES };
+// كارت الولاء (2026-12-01): لينك الكارت + ختم جديد + الهدية جاهزة
+export const LOYALTY_TEMPLATES: Record<LoyaltyTemplatePurpose, TemplateDef> = {
+  LOYALTY_CARD: {
+    name: "bf_loyalty_card",
+    params: ["customer_name", "business", "link"],
+    body: {
+      en: `⭐ Your loyalty card
+
+Hi {{1}},
+Here is your loyalty card at {{2}}:
+{{3}}
+
+Show the QR code on every visit to collect your stamps.`,
+      ar: `⭐ كارت الولاء الخاص بك
+
+أهلًا {{1}}،
+هذا كارت الولاء الخاص بك في {{2}}:
+{{3}}
+
+اعرض كود QR في كل زيارة لتجمع أختامك.`,
+    },
+    example: ["Fatima", "Glow Cafe", "https://digital.blue-field.co/card/glow-cafe/abc"],
+  },
+  LOYALTY_STAMP: {
+    name: "bf_loyalty_stamp",
+    params: ["customer_name", "business", "progress", "link"],
+    body: {
+      en: `⭐ New stamp!
+
+Hi {{1}},
+Thank you for visiting {{2}}.
+
+Your card: {{3}}
+See your card: {{4}}
+
+See you soon!`,
+      ar: `⭐ ختم جديد!
+
+أهلًا {{1}}،
+شكرًا لزيارتك {{2}}.
+
+كارتك: {{3}}
+شوف كارتك: {{4}}
+
+نشوفك قريب!`,
+    },
+    example: ["Fatima", "Glow Cafe", "5 of 9 stamps — 4 more for a free coffee", "https://digital.blue-field.co/card/glow-cafe/abc"],
+  },
+  LOYALTY_REWARD: {
+    name: "bf_loyalty_reward",
+    params: ["customer_name", "business", "reward", "link"],
+    body: {
+      en: `🎁 Your reward is ready!
+
+Hi {{1}},
+You collected all your stamps at {{2}}.
+
+🎁 Your reward: {{3}}
+Show your card on your next visit: {{4}}
+
+Thank you for being a loyal customer!`,
+      ar: `🎁 هديتك جاهزة!
+
+أهلًا {{1}}،
+جمعت كل أختامك في {{2}}.
+
+🎁 هديتك: {{3}}
+اعرض كارتك في زيارتك الجاية: {{4}}
+
+شكرًا لأنك عميل وفي!`,
+    },
+    example: ["Fatima", "Glow Cafe", "A free coffee", "https://digital.blue-field.co/card/glow-cafe/abc"],
+  },
+};
+
+const MANAGED_TEMPLATES: Record<ManagedTemplatePurpose, TemplateDef> = { ...BOOKING_TEMPLATES, ...ORDER_TEMPLATES, ...LOYALTY_TEMPLATES };
 
 export function templateName(purpose: ManagedTemplatePurpose, lang: TemplateLang) {
   return `${MANAGED_TEMPLATES[purpose].name}_${lang}`;
@@ -206,6 +283,10 @@ export function ensureBookingTemplates(tenantId: string, lang: TemplateLang) {
 
 export function ensureOrderTemplates(tenantId: string, lang: TemplateLang) {
   return ensureTemplates(tenantId, lang, ORDER_TEMPLATE_PURPOSES);
+}
+
+export function ensureLoyaltyTemplates(tenantId: string, lang: TemplateLang) {
+  return ensureTemplates(tenantId, lang, LOYALTY_TEMPLATE_PURPOSES);
 }
 
 // بيبعت القوالب لـ Meta (اللي مش موجود منها بس) ويسجّلها PENDING

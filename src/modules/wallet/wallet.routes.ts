@@ -13,6 +13,8 @@ import {
   scanByCode,
 } from "./wallet-scan.service";
 import { queuePassSync } from "./wallet-pass.service";
+import { notifyAfterStamp, sendCardLink } from "./wallet-notify";
+import { walletCardUrl } from "./wallet-card";
 import { imageDataUrlSchema } from "../../utils/image-data-url";
 
 export const walletRouter = Router();
@@ -60,7 +62,10 @@ const updateSettingsSchema = z.object({
   centerInnerGlow: z.boolean().optional(),
   showDecorCircles: z.boolean().optional(),
   decorCircles: z.array(z.object({ label: z.string().max(40), image: imageDataUrlSchema(600_000).nullable() })).max(12).optional(),
-  termsText: z.string().optional(),
+  termsText: z.string().max(1000).optional(),
+  // رسايل الواتساب التلقائية + لغتها
+  waNotify: z.boolean().optional(),
+  waTemplateLang: z.enum(["en", "ar"]).optional(),
 });
 
 walletRouter.patch("/settings", requireRole("OWNER", "ADMIN", "MANAGER"), async (req, res) => {
@@ -96,6 +101,8 @@ walletRouter.post("/customers", requireRole("OWNER", "ADMIN", "MANAGER", "STAFF"
       data: { tenantId: req.auth!.tenantId, ...parsed.data },
     });
     res.status(201).json(withoutCode(customer));
+    // العميل اللي الموظف ضافه بيوصله لينك كارته على الواتساب (لو مفعّل)
+    void sendCardLink(req.auth!.tenantId, customer.id).catch(() => {});
   } catch (err: any) {
     if (err.code === "P2002") {
       return res.status(400).json({ error: "A customer with this phone number is already registered" });
@@ -158,6 +165,8 @@ walletRouter.post("/stamp", requireRole(...SCAN_ROLES), async (req, res) => {
       result.customer.id,
       result.rewardsEarned > 0 ? { kind: "earned", label: result.rewardText } : undefined
     );
+    // رسالة للعميل ("ختم جديد 5 من 9" / "هديتك جاهزة") - مانستناهاش
+    void notifyAfterStamp(req.auth!.tenantId, result.customer.id, result.rewardsEarned).catch((e) => console.warn("[wallet-notify]", e?.message ?? e));
     res.json(result);
   } catch (err) {
     sendFlowError(res, err);
@@ -186,24 +195,20 @@ walletRouter.get("/activity", requireRole("OWNER", "ADMIN", "MANAGER"), async (r
 // إرسال واتساب حقيقي فعلي عن طريق نفس حساب Meta المتصل بموديول
 // WhatsApp Automation - مفيش حساب منفصل مطلوب لبطاقة الولاء، بيستخدم
 // نفس الاتصال. لو الحساب مش متصل، بيرفض بصراحة بدل ما يتظاهر إنه بعت
-walletRouter.post("/customers/:id/notify", requireRole("OWNER", "ADMIN", "MANAGER", "STAFF"), async (req, res) => {
-  const customer = await prisma.walletCustomer.findFirst({
-    where: { id: req.params.id, tenantId: req.auth!.tenantId },
-  });
+// لينك "كارتي" للعميل (نسخ / واتساب من موبايل الموظف)
+walletRouter.get("/customers/:id/card-link", async (req, res) => {
+  const customer = await prisma.walletCustomer.findFirst({ where: { id: req.params.id, tenantId: req.auth!.tenantId }, select: { id: true } });
   if (!customer) return res.status(404).json({ error: "Customer not found" });
+  const tenant = await prisma.tenant.findUnique({ where: { id: req.auth!.tenantId }, select: { slug: true } });
+  res.json({ url: walletCardUrl(tenant?.slug ?? "", customer.id) });
+});
 
-  const settings = await getOrCreateWhatsappSettings(req.auth!.tenantId);
-  if (!settings.isConnected || !settings.metaAccessToken || !settings.metaPhoneNumberId) {
-    return res.status(400).json({
-      error: "Connect a real Meta WhatsApp Business account from the WhatsApp Automation page first — this loyalty message uses the same connection.",
-    });
-  }
-
-  const phone = customer.phone.replace(/[^\d]/g, "");
-  const result = await sendWhatsappTestMessage(settings.metaAccessToken, settings.metaPhoneNumberId, phone);
-  if (!result.ok) {
-    return res.status(400).json({ error: result.error });
-  }
-
-  res.json({ ok: true, message: `Real WhatsApp message sent to ${customer.phone}` });
+// ابعت للعميل لينك كارته على الواتساب (من رقم الشركة)
+walletRouter.post("/customers/:id/notify", requireRole("OWNER", "ADMIN", "MANAGER", "STAFF"), async (req, res) => {
+  const customer = await prisma.walletCustomer.findFirst({ where: { id: req.params.id, tenantId: req.auth!.tenantId }, select: { id: true, phone: true } });
+  if (!customer) return res.status(404).json({ error: "Customer not found" });
+  const result = await sendCardLink(req.auth!.tenantId, customer.id, { force: true });
+  if (result === "not_connected") return res.status(400).json({ error: "Connect your WhatsApp number first (WhatsApp CRM page).", code: "WHATSAPP_NOT_CONNECTED" });
+  if (result === "failed") return res.status(400).json({ error: "WhatsApp didn't deliver it. If the customer hasn't written to you in the last 24 hours, the loyalty messages must be approved by Meta first.", code: "SEND_FAILED" });
+  res.json({ ok: true, via: result, message: `Card link sent to ${customer.phone}` });
 });

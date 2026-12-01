@@ -1173,7 +1173,10 @@ model WalletSettings {
   centerInnerGlow       Boolean  @default(true)
   showDecorCircles      Boolean  @default(false)
   decorCircles          Json     @default("[]")
-  termsText             String   @default("By joining this loyalty program, you agree to receive points, offers, and updates via WhatsApp and SMS. Points expire per the schedule shown on your pass. BlueField and the merchant may update these terms at any time.") @db.Text
+  termsText             String   @default("By joining, you agree to get messages about your card and rewards on WhatsApp. You can stop them any time by replying STOP.") @db.Text
+  // رسايل الواتساب التلقائية للعميل (ختم جديد / الهدية جاهزة / لينك الكارت) + لغتها
+  waNotify              Boolean  @default(true)
+  waTemplateLang        String   @default("en")
   updatedAt             DateTime @updatedAt
 
   @@map("wallet_settings")

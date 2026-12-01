@@ -59,7 +59,7 @@ import { PrismaContactBookRepository } from "./contact-book.repository";
 import { normalizePhone, normalizeTags } from "./contact-book.service";
 import { RETARGET_GROUPS, RETARGET_LABEL, pickRetarget, summarizeCampaign } from "./campaign-report";
 import { summarizeWhatsapp } from "./analytics";
-import { BOOKING_TEMPLATE_PURPOSES, ORDER_TEMPLATE_PURPOSES, ensureBookingTemplates, ensureOrderTemplates, getApprovedBookingTemplate, type ManagedTemplatePurpose, type TemplateLang } from "./booking-templates";
+import { BOOKING_TEMPLATE_PURPOSES, LOYALTY_TEMPLATE_PURPOSES, ORDER_TEMPLATE_PURPOSES, ensureBookingTemplates, ensureLoyaltyTemplates, ensureOrderTemplates, getApprovedBookingTemplate, type ManagedTemplatePurpose, type TemplateLang } from "./booking-templates";
 import { publicApiBaseUrl } from "../../utils/public-url";
 import { NUMBER_TAKEN_MESSAGE, phoneNumberTakenElsewhere } from "./number-ownership";
 
@@ -69,7 +69,7 @@ whatsappRouter.use(requireAuth);
 
 // واتساب CRM خدمة مدفوعة: قبل كده /api/whatsapp كله كان مفتوح لأي شركة (تدقيق أمني MSG-04).
 // المفتوح من غير اشتراك = ربط الرقم بس + رسايل الحجز/الطلبات (خدمات تانية بتستخدم نفس الربط)
-const WHATSAPP_CONNECTION_PATHS = ["/settings", "/verify", "/test-message", "/register-number", "/embedded-signup", "/disconnect", "/health", "/booking-templates", "/order-templates"];
+const WHATSAPP_CONNECTION_PATHS = ["/settings", "/verify", "/test-message", "/register-number", "/embedded-signup", "/disconnect", "/health", "/booking-templates", "/order-templates", "/loyalty-templates"];
 const whatsappCrmGate = requireModule("whatsapp");
 whatsappRouter.use((req, res, next) => {
   if (WHATSAPP_CONNECTION_PATHS.some((p) => req.path === p || req.path.startsWith(p + "/"))) return next();
@@ -352,6 +352,7 @@ function managedTemplateRoutes(
 
 managedTemplateRoutes("/booking-templates", BOOKING_TEMPLATE_PURPOSES, ensureBookingTemplates);
 managedTemplateRoutes("/order-templates", ORDER_TEMPLATE_PURPOSES, ensureOrderTemplates);
+managedTemplateRoutes("/loyalty-templates", LOYALTY_TEMPLATE_PURPOSES, ensureLoyaltyTemplates);
 
 // --- البوت: ردود تلقائية بالكلمات المفتاحية ---
 

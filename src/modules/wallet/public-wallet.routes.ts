@@ -8,6 +8,13 @@ import { loadGoogleWalletConfig } from "./google-wallet.service";
 import { createGooglePassLink, publicBaseUrl } from "./wallet-pass.service";
 import { solidColorPng } from "./png";
 import { zodMessage } from "../../utils/validation";
+import { readWalletCardToken, walletCardToken, walletCardView } from "./wallet-card";
+import { sendCardLink } from "./wallet-notify";
+import { SlidingWindowLimiter, envNumber } from "../../utils/rate-limit";
+import { clientIp, visitorCountry } from "../../utils/visitor-country";
+
+// تسجيل + "ابعتلي كارتي" بيبعت واتساب - حد لكل جهاز
+const joinLimiter = new SlidingWindowLimiter(envNumber("WALLET_JOINS_PER_10MIN", 10), 10 * 60_000);
 
 // راوتر عام بالكامل - العميل بينضم لبرنامج الولاء بنفسه من غير حساب،
 // بالظبط زي منطق الكتالوج والحجز العامين
@@ -33,7 +40,29 @@ publicWalletRouter.get("/:slug/settings", async (req, res) => {
   if (!tenant) return res.status(404).json({ error: "Loyalty program not found" });
 
   const settings = await getOrCreateWalletSettings(tenant.id);
-  res.json(settings);
+  // اسم المحل + بلد الزائر (كود الدولة في خانة الرقم يبدأ بيه)
+  res.json({ ...settings, businessName: tenant.name, country: visitorCountry(req, null) });
+});
+
+// صفحة "كارتي": الأختام + الهدية + الـ QR (اللينك نفسه هو الإثبات)
+publicWalletRouter.get("/:slug/card/:token", async (req, res) => {
+  const tenant = await findTenantBySlug(req.params.slug);
+  if (!tenant) return res.status(404).json({ error: "Loyalty program not found" });
+  const id = readWalletCardToken(req.params.token);
+  const card = id ? await walletCardView(tenant.id, id) : null;
+  if (!card) return res.status(404).json({ error: "We couldn't find this card", code: "CARD_NOT_FOUND" });
+  let googleWalletUrl: string | null = null;
+  const cfg = loadGoogleWalletConfig();
+  const customer = cfg ? await prisma.walletCustomer.findUnique({ where: { id: id! } }) : null;
+  if (cfg && customer) {
+    try {
+      googleWalletUrl = await createGooglePassLink({ cfg, baseUrl: publicBaseUrl(req), tenant: { id: tenant.id, name: tenant.name, slug: tenant.slug ?? req.params.slug }, customer });
+    } catch (e: any) {
+      console.error("[google-wallet] card page link:", e?.message ?? e);
+    }
+  }
+  res.set("Cache-Control", "no-store");
+  res.json({ ...card, googleWalletUrl });
 });
 
 const joinSchema = z.object({
@@ -42,6 +71,7 @@ const joinSchema = z.object({
 });
 
 publicWalletRouter.post("/:slug/join", async (req, res) => {
+  if (joinLimiter.hit(clientIp(req))) return res.status(429).json({ error: "Too many tries from this device — please wait a few minutes.", code: "RATE_LIMITED" });
   const tenant = await findTenantBySlug(req.params.slug);
   if (!tenant) return res.status(404).json({ error: "Loyalty program not found" });
 
@@ -50,7 +80,15 @@ publicWalletRouter.post("/:slug/join", async (req, res) => {
 
   // نفس الرقم متسجل قبل كده (حتى لو من غير كود الدولة)
   const already = await prisma.walletCustomer.findFirst({ where: { tenantId: tenant.id, ...walletPhoneMatch(parsed.data.phone) } });
-  if (already) return res.status(400).json({ error: "This phone number is already registered in the loyalty program" });
+  // مشترك قبل كده: مانطلّعش بياناته على الشاشة - بنبعتله لينك كارته على الواتساب بتاعه
+  if (already) {
+    const sent = await sendCardLink(tenant.id, already.id, { force: true }).catch(() => "failed" as const);
+    return res.status(409).json({
+      error: sent === "template" || sent === "text" ? "You're already a member — we sent your card link to your WhatsApp." : "You're already a member. Ask the staff to send you your card link.",
+      code: "ALREADY_MEMBER",
+      sentOnWhatsapp: sent === "template" || sent === "text",
+    });
+  }
 
   try {
     const customer = await prisma.walletCustomer.create({
@@ -84,7 +122,11 @@ publicWalletRouter.post("/:slug/join", async (req, res) => {
       tier: customer.tier,
       memberCode: customer.memberCode,
       googleWalletUrl,
+      // لينك "كارتي" الثابت (بيتحفظ على الموبايل + بيتبعت على الواتساب)
+      cardToken: walletCardToken(customer.id),
     });
+    // لينك الكارت على الواتساب (لو مفعّل) - مانستناهوش
+    void sendCardLink(tenant.id, customer.id).catch(() => {});
   } catch (err: any) {
     if (err.code === "P2002") {
       return res.status(400).json({ error: "This phone number is already registered in the loyalty program" });

@@ -1,0 +1,53 @@
+// رسايل الواتساب لكارت الولاء (2026-12-01): لينك الكارت (أول ما يشترك / لو نسيه)، ختم جديد، الهدية جاهزة.
+// القالب المعتمد من Meta الأول (بيوصل لأي حد)، وإلا نص عادي (بيوصل بس لو العميل كلّم التاجر آخر 24 ساعة).
+// best effort: أي فشل مايوقفش الختم ولا الاشتراك.
+import { prisma } from "../../config/db";
+import { renderTemplateBody, sendBookingTemplate, templateParams, type LoyaltyTemplatePurpose, type TemplateLang } from "../whatsapp/booking-templates";
+import { getOrCreateWhatsappSettings, recordWhatsappMessage, sendWhatsappTextMessage } from "../whatsapp/whatsapp.service";
+import { progressText, walletCardUrl } from "./wallet-card";
+
+export type LoyaltyNotifyResult = "template" | "text" | "failed" | "not_connected" | "off";
+
+const clean = (v: string, max = 200) => v.replace(/\s+/g, " ").trim().slice(0, max);
+
+async function context(tenantId: string) {
+  const [tenant, ws] = await Promise.all([
+    prisma.tenant.findUnique({ where: { id: tenantId }, select: { name: true, slug: true } }),
+    prisma.walletSettings.findUnique({ where: { tenantId }, select: { waNotify: true, waTemplateLang: true, engine: true, stampCount: true, rewardText: true } }),
+  ]);
+  return { tenant, ws, lang: (ws?.waTemplateLang === "ar" ? "ar" : "en") as TemplateLang };
+}
+
+async function send(tenantId: string, purpose: LoyaltyTemplatePurpose, lang: TemplateLang, customer: { name: string; phone: string }, values: Record<string, string>): Promise<LoyaltyNotifyResult> {
+  const wa = await getOrCreateWhatsappSettings(tenantId);
+  if (!(wa.isConnected && wa.metaAccessToken && wa.metaPhoneNumberId)) return "not_connected";
+  const viaTemplate = await sendBookingTemplate(tenantId, purpose, lang, customer.phone, values, customer.name);
+  if (viaTemplate) return viaTemplate.ok ? "template" : "failed";
+  const phone = customer.phone.replace(/[^\d]/g, "");
+  const body = renderTemplateBody(purpose, lang, templateParams(purpose, values));
+  const sent = await sendWhatsappTextMessage(wa.metaAccessToken, wa.metaPhoneNumberId, phone, body);
+  await recordWhatsappMessage({ tenantId, direction: "OUT", contactPhone: phone, contactName: customer.name, body, kind: "loyalty", waMessageId: sent.messageId, status: sent.ok ? "sent" : "failed", error: sent.ok ? null : sent.error });
+  return sent.ok ? "text" : "failed";
+}
+
+// لينك الكارت (أول اشتراك، أو العميل نسي كارته، أو الموظف داس "ابعت الكارت"). force = من التاجر حتى لو الرسايل التلقائية مقفولة
+export async function sendCardLink(tenantId: string, customerId: string, opts: { force?: boolean } = {}): Promise<LoyaltyNotifyResult> {
+  const { tenant, ws, lang } = await context(tenantId);
+  const customer = await prisma.walletCustomer.findFirst({ where: { id: customerId, tenantId } });
+  if (!tenant?.slug || !customer) return "failed";
+  if (!opts.force && ws && ws.waNotify === false) return "off";
+  return send(tenantId, "LOYALTY_CARD", lang, customer, { customer_name: clean(customer.name), business: clean(tenant.name), link: walletCardUrl(tenant.slug, customer.id) });
+}
+
+// بعد ختم: لو كسب هدية ← "هديتك جاهزة"، غير كده ← "ختم جديد X من Y"
+export async function notifyAfterStamp(tenantId: string, customerId: string, rewardsEarned: number): Promise<LoyaltyNotifyResult> {
+  const { tenant, ws, lang } = await context(tenantId);
+  if (!ws || ws.waNotify === false) return "off";
+  const customer = await prisma.walletCustomer.findFirst({ where: { id: customerId, tenantId } });
+  if (!tenant?.slug || !customer) return "failed";
+  const link = walletCardUrl(tenant.slug, customer.id);
+  if (rewardsEarned > 0) {
+    return send(tenantId, "LOYALTY_REWARD", lang, customer, { customer_name: clean(customer.name), business: clean(tenant.name), reward: clean(ws.rewardText), link });
+  }
+  return send(tenantId, "LOYALTY_STAMP", lang, customer, { customer_name: clean(customer.name), business: clean(tenant.name), progress: progressText(ws.engine, customer.balance, ws.stampCount, ws.rewardText, lang), link });
+}
