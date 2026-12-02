@@ -108,6 +108,12 @@ publicWebsiteRouter.get("/:slug/logo", async (req, res) => {
 publicWebsiteRouter.get("/:slug/cover", async (req, res) => {
   sendImage(req, res, await service.publicBrandImage(req.params.slug, "cover"));
 });
+publicWebsiteRouter.get("/:slug/og-image", async (req, res) => {
+  sendImage(req, res, await service.publicBrandImage(req.params.slug, "og"));
+});
+publicWebsiteRouter.get("/:slug/favicon", async (req, res) => {
+  sendImage(req, res, await service.publicBrandImage(req.params.slug, "favicon"));
+});
 publicWebsiteRouter.post("/:slug/inquiries", async (req, res) => {
   if (tooManyMessages(clientIp(req))) return res.status(429).json({ error: "Too many messages — please wait a few minutes.", code: "RATE_LIMITED" });
   const input = parse(publicInquirySchema, req.body);

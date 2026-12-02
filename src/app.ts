@@ -28,6 +28,7 @@ import { publicSeatsRouter, seatsRouter } from "./modules/seats/seat.routes";
 import { promoRouter, publicPromoRouter } from "./modules/promo/promo.routes";
 import { propertiesRouter, publicPropertiesRouter } from "./modules/properties/properties.routes";
 import { websiteRouter, publicWebsiteRouter } from "./modules/website/website.routes";
+import { websiteDomainRouter, publicWebsiteHostRouter } from "./modules/website/website-domains.routes";
 import { publicStoreRouter, storeRouter } from "./modules/store/store.routes";
 import { adminSmsRouter, smsRouter } from "./modules/sms/sms.routes";
 import { publicWaLoginRouter, waLoginRouter } from "./modules/wa-login/wa-login.routes";
@@ -88,17 +89,19 @@ const allowedOrigins = [...defaultOrigins, ...envOrigins];
 // فلازم يتركّب قبل الـ CORS العام
 app.use("/api/public/wa-login", express.json({ limit: "16kb" }), publicWaLoginRouter);
 
-app.use(
-  cors({
-    origin(origin, callback) {
-      // مفيش origin (زي نداءات Server-to-Server أو Postman) بنسمحلها -
-      // القيد هنا خاص بطلبات المتصفح بس
-      if (!origin || allowedOrigins.includes(origin)) return callback(null, true);
-      callback(new Error(`Origin ${origin} is not allowed by CORS`));
-    },
-    credentials: true,
-  })
-);
+// صفحات الموقع التعريفي العامة بتتفتح من دومينات العملاء (name.blue-field.co / دومينهم الخاص) - قراءة عامة
+// من غير كوكيز، فـ CORS مفتوح ليها بس (2026-12-02)
+const openCors = cors({ origin: true, credentials: false });
+const strictCors = cors({
+  origin(origin, callback) {
+    // مفيش origin (زي نداءات Server-to-Server أو Postman) بنسمحلها -
+    // القيد هنا خاص بطلبات المتصفح بس
+    if (!origin || allowedOrigins.includes(origin)) return callback(null, true);
+    callback(new Error(`Origin ${origin} is not allowed by CORS`));
+  },
+  credentials: true,
+});
+app.use((req, res, next) => (req.path.startsWith("/api/public/website/") ? openCors(req, res, next) : strictCors(req, res, next)));
 // حد أعلى مرفوع عشان يستوعب الصور المرفوعة كـ base64 (لوجو، صور أصناف، غلاف فئات...)
 // نسخة خام من الطلب - لازمة للتأكد من توقيع Meta على webhook الواتساب
 const keepRawBody = (req: unknown, _res: unknown, buf: Buffer) => {
@@ -147,7 +150,9 @@ app.use("/api/promo-codes", promoRouter);
 app.use("/api/public/promo", publicPromoRouter);
 app.use("/api/properties", propertiesRouter);
 app.use("/api/public/properties", publicPropertiesRouter);
+app.use("/api/website/domain", websiteDomainRouter);
 app.use("/api/website", websiteRouter);
+app.use("/api/public/website/by-host", publicWebsiteHostRouter);
 app.use("/api/public/website", publicWebsiteRouter);
 app.use("/api/store", storeRouter);
 app.use("/api/public/store", publicStoreRouter);

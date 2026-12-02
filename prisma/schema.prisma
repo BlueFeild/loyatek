@@ -3414,6 +3414,11 @@ model WebsiteSettings {
   coverDataUrl   String?   @db.Text
   seoTitle       String?
   seoDescription String?
+  // صورة المشاركة (واتساب/فيسبوك) + أيقونة التاب + أكواد التتبع
+  ogImageDataUrl String?   @db.Text
+  faviconDataUrl String?   @db.Text
+  gaId           String?
+  metaPixelId    String?
   // لغة الكلام الثابت في الموقع (en | ar)
   language       String    @default("en")
   // أول مرة اتحفظ (null = لسه ماعملش الخطوات الأولى)
@@ -3524,4 +3529,21 @@ model LinktreeLinkDailyClick {
   @@id([linkId, day])
   @@index([tenantId, day])
   @@map("linktree_link_daily_clicks")
+}
+
+// دومين الموقع التعريفي: اسم مجاني <sub>.blue-field.co و/أو دومين العميل نفسه (CNAME)
+model WebsiteDomain {
+  id               String    @id @default(uuid())
+  tenantId         String    @unique
+  subdomain        String?   @unique
+  customDomain     String?   @unique
+  // PENDING | ACTIVE | FAILED
+  customStatus     String    @default("PENDING")
+  customCheckedAt  DateTime?
+  customVerifiedAt DateTime?
+  customError      String?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  @@map("website_domains")
 }

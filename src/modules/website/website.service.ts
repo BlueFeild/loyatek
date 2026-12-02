@@ -56,7 +56,10 @@ export class WebsiteService {
     const data: Record<string, unknown> = { ...patch, savedAt: new Date() };
     if (patch.pageStyle) {
       const current = await this.repo.settings(tenantId);
-      data.pageStyle = { ...((current.pageStyle as object) ?? {}), ...patch.pageStyle };
+      const merged: Record<string, unknown> = { ...((current.pageStyle as object) ?? {}), ...patch.pageStyle };
+      // null = زي القالب -> نشيل المفتاح خالص
+      for (const k of Object.keys(merged)) if (merged[k] === null) delete merged[k];
+      data.pageStyle = merged;
     }
     return this.settingsView(await this.repo.updateSettings(tenantId, data));
   }
@@ -144,6 +147,10 @@ export class WebsiteService {
       seoDescription: settings.seoDescription,
       logoUrl: settings.logoDataUrl ? `${base}/logo?v=${v}` : null,
       coverUrl: settings.coverDataUrl ? `${base}/cover?v=${v}` : null,
+      ogImageUrl: settings.ogImageDataUrl ? `${base}/og-image?v=${v}` : null,
+      faviconUrl: settings.faviconDataUrl ? `${base}/favicon?v=${v}` : null,
+      gaId: settings.gaId,
+      metaPixelId: settings.metaPixelId,
       content,
       currency: money.currency,
       rate: rateFor(money.currency, money.rates),
@@ -156,9 +163,9 @@ export class WebsiteService {
     return this.photoBytes(tenant.id, id);
   }
 
-  async publicBrandImage(slug: string, kind: "logo" | "cover"): Promise<ImageBytes | null> {
+  async publicBrandImage(slug: string, kind: "logo" | "cover" | "og" | "favicon"): Promise<ImageBytes | null> {
     const { settings } = await this.liveSite(slug);
-    const dataUrl = kind === "logo" ? settings.logoDataUrl : settings.coverDataUrl;
+    const dataUrl = { logo: settings.logoDataUrl, cover: settings.coverDataUrl, og: settings.ogImageDataUrl, favicon: settings.faviconDataUrl }[kind];
     const img = decodeImageDataUrl(dataUrl);
     if (!img || !dataUrl) return null;
     return { ...img, etag: `"${kind}-${createHash("sha1").update(dataUrl).digest("hex").slice(0, 20)}"` };
@@ -216,6 +223,10 @@ export class WebsiteService {
       coverDataUrl: s.coverDataUrl,
       seoTitle: s.seoTitle,
       seoDescription: s.seoDescription,
+      ogImageDataUrl: s.ogImageDataUrl,
+      faviconDataUrl: s.faviconDataUrl,
+      gaId: s.gaId,
+      metaPixelId: s.metaPixelId,
       language: s.language,
       savedAt: s.savedAt,
       updatedAt: s.updatedAt,

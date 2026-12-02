@@ -5,8 +5,23 @@ import { imageDataUrl } from "../booking/page-design";
 
 // لازم تفضل نفس القائمة اللي في الفرونت (frontend/src/pages/website/websiteTypes.ts)
 // الأولانيين (lumiere…horizon) = قوالب كاملة بتصميم مختلف (زي Envato)؛ الباقي = الشكل القديم بألوان مختلفة
-export const WEBSITE_TEMPLATES = ["lumiere", "pulse", "noir", "bloom", "grid", "horizon", "bluefield", "mint", "blush", "sky", "sand", "lavender", "ocean", "mono"] as const;
-export const WEBSITE_FONTS = ["modern", "elegant", "rounded"] as const;
+export const WEBSITE_TEMPLATES = ["lumiere", "pulse", "noir", "bloom", "grid", "horizon", "lumen", "saffron", "bean", "atelier", "estate", "counsel", "frame", "forge", "scholar", "drive", "gala", "nova", "bluefield", "mint", "blush", "sky", "sand", "lavender", "ocean", "mono"] as const;
+export const WEBSITE_FONTS = ["modern", "elegant", "rounded", "classic", "bold", "mono"] as const;
+// تخصيص الشكل (عقد مشترك مع TemplateSite في الفرونت) - أي قيمة ناقصة = شكل القالب نفسه
+export const WEBSITE_CORNERS = ["sharp", "soft", "round"] as const;
+export const WEBSITE_BUTTONS = ["pill", "rounded", "square", "outline"] as const;
+export const WEBSITE_MODES = ["light", "dark", "auto"] as const;
+export const WEBSITE_SPACING = ["compact", "normal", "airy"] as const;
+// شكل كل قسم (variant) - ناقص = شكل القالب
+export const SECTION_VARIANTS = {
+  hero: ["split", "full", "center", "minimal"],
+  services: ["cards", "list", "grid"],
+  gallery: ["mosaic", "grid", "carousel"],
+  testimonials: ["cards", "single", "slider"],
+  team: ["cards", "round"],
+  pricing: ["cards", "table"],
+  about: ["left", "right", "stacked"],
+} as const;
 export const WEBSITE_LANGUAGES = ["en", "ar"] as const;
 
 // الأقسام بالترتيب الافتراضي. hero دايمًا أول واحد ودايمًا ظاهر
@@ -81,6 +96,18 @@ const heroSchema = z
 const contentSchemaRaw = z
   .object({
     sections: z.array(z.object({ id: z.enum(SECTION_IDS), on: z.boolean() }).strict()).max(20).default([]),
+    variants: z
+      .object({
+        hero: z.enum(SECTION_VARIANTS.hero).optional(),
+        services: z.enum(SECTION_VARIANTS.services).optional(),
+        gallery: z.enum(SECTION_VARIANTS.gallery).optional(),
+        testimonials: z.enum(SECTION_VARIANTS.testimonials).optional(),
+        team: z.enum(SECTION_VARIANTS.team).optional(),
+        pricing: z.enum(SECTION_VARIANTS.pricing).optional(),
+        about: z.enum(SECTION_VARIANTS.about).optional(),
+      })
+      .strict()
+      .default({}),
     hero: heroSchema,
     about: z.object({ heading: text(80).default(""), text: text(3000).default(""), photoId }).strict().default({}),
     services: z
@@ -298,12 +325,36 @@ export function keepKnownPhotos(c: WebsiteContent, known: Set<string>): WebsiteC
   };
 }
 
+// null = رجّع القيمة لشكل القالب (السيرفر بيشيل المفتاح)
 export const pageStyleSchema = z
   .object({
     accent: HEX.nullable().optional(),
-    font: z.enum(WEBSITE_FONTS).optional(),
+    font: z.enum(WEBSITE_FONTS).nullable().optional(),
+    corners: z.enum(WEBSITE_CORNERS).nullable().optional(),
+    buttons: z.enum(WEBSITE_BUTTONS).nullable().optional(),
+    mode: z.enum(WEBSITE_MODES).nullable().optional(),
+    animate: z.boolean().nullable().optional(),
+    waButton: z.boolean().nullable().optional(),
+    spacing: z.enum(WEBSITE_SPACING).nullable().optional(),
   })
   .strict();
+
+export const OG_IMAGE_MAX_CHARS = 1_400_000; // ~1 MB
+export const FAVICON_MAX_CHARS = 280_000; // ~200 KB
+// أيقونة التاب: PNG بس
+const faviconDataUrl = z
+  .string()
+  .max(FAVICON_MAX_CHARS, "The icon is too large — please choose an image under 200 KB")
+  .regex(/^data:image\/png;base64,[A-Za-z0-9+/=]+$/, "The icon must be a PNG image");
+// قيمة فاضية = نشيل الكود
+const optId = (re: RegExp, msg: string) =>
+  z
+    .string()
+    .max(40)
+    .transform((v) => v.trim().toUpperCase())
+    .refine((v) => v === "" || re.test(v), msg)
+    .transform((v) => v || null)
+    .nullable();
 
 const optText = (max: number) =>
   z
@@ -322,6 +373,10 @@ export const settingsSchema = z
     coverDataUrl: imageDataUrl(COVER_MAX_CHARS, "The cover photo").nullable(),
     seoTitle: optText(70),
     seoDescription: optText(170),
+    ogImageDataUrl: imageDataUrl(OG_IMAGE_MAX_CHARS, "The sharing photo").nullable(),
+    faviconDataUrl: faviconDataUrl.nullable(),
+    gaId: optId(/^G-[A-Z0-9]{4,12}$/, "Google Analytics ID looks like G-XXXXXXX"),
+    metaPixelId: optId(/^\d{6,20}$/, "Meta Pixel ID is a number (6 to 20 digits)"),
     language: z.enum(WEBSITE_LANGUAGES),
   })
   .partial()
