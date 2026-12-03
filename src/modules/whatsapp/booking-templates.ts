@@ -20,7 +20,9 @@ export const STORE_TEMPLATE_PURPOSES = ["STORE_ORDER_RECEIVED", "STORE_ORDER_SHI
 export type StoreTemplatePurpose = (typeof STORE_TEMPLATE_PURPOSES)[number];
 export const PROPERTY_TEMPLATE_PURPOSES = ["PROPERTY_NEW_ENQUIRY", "PROPERTY_NEW_VIEWING", "PROPERTY_VIEWING_CONFIRMED"] as const;
 export type PropertyTemplatePurpose = (typeof PROPERTY_TEMPLATE_PURPOSES)[number];
-export type ManagedTemplatePurpose = BookingTemplatePurpose | OrderTemplatePurpose | LoyaltyTemplatePurpose | StoreTemplatePurpose | PropertyTemplatePurpose;
+export const TICKET_TEMPLATE_PURPOSES = ["TICKET_CONFIRMED", "TICKET_REMINDER"] as const;
+export type TicketTemplatePurpose = (typeof TICKET_TEMPLATE_PURPOSES)[number];
+export type ManagedTemplatePurpose = BookingTemplatePurpose | OrderTemplatePurpose | LoyaltyTemplatePurpose | StoreTemplatePurpose | PropertyTemplatePurpose | TicketTemplatePurpose;
 export type TemplateLang = "en" | "ar";
 
 interface TemplateDef {
@@ -460,7 +462,73 @@ See you there!`,
   },
 };
 
-const MANAGED_TEMPLATES: Record<ManagedTemplatePurpose, TemplateDef> = { ...BOOKING_TEMPLATES, ...ORDER_TEMPLATES, ...LOYALTY_TEMPLATES, ...STORE_TEMPLATES, ...PROPERTY_TEMPLATES };
+// التذاكر والمقاعد (2026-12-03): التذكرة جاهزة + تذكير قبل العرض (لينك التذكرة في النص)
+export const TICKET_TEMPLATES: Record<TicketTemplatePurpose, TemplateDef> = {
+  TICKET_CONFIRMED: {
+    name: "bf_ticket_confirmed",
+    params: ["customer_name", "event", "date", "time", "seats", "link"],
+    body: {
+      en: `🎟️ Your tickets are confirmed
+
+Hi {{1}},
+Your booking for {{2}} is confirmed.
+
+📅 {{3}} at {{4}}
+💺 {{5}}
+
+Your ticket (show the QR code at the door):
+{{6}}
+
+See you there!`,
+      ar: `🎟️ تم تأكيد تذاكرك
+
+أهلًا {{1}}،
+تم تأكيد حجزك في {{2}}.
+
+📅 {{3}} - {{4}}
+💺 {{5}}
+
+تذكرتك (اعرض كود QR على الباب):
+{{6}}
+
+نشوفك هناك!`,
+    },
+    example: ["Fatima", "Spring Concert", "2026-12-20", "19:30", "A-5, A-6", "https://digital.blue-field.co/ticket/0A1B2C3D4E5F60718293"],
+  },
+  TICKET_REMINDER: {
+    name: "bf_ticket_reminder",
+    params: ["customer_name", "event", "date", "time", "seats", "link"],
+    body: {
+      en: `⏰ Event reminder
+
+Hi {{1}},
+This is a reminder for {{2}}.
+
+📅 {{3}} at {{4}}
+💺 {{5}}
+
+Your ticket:
+{{6}}
+
+See you soon!`,
+      ar: `⏰ تذكير بالفعالية
+
+أهلًا {{1}}،
+تذكير بموعد {{2}}.
+
+📅 {{3}} - {{4}}
+💺 {{5}}
+
+تذكرتك:
+{{6}}
+
+نشوفك قريب!`,
+    },
+    example: ["Fatima", "Spring Concert", "2026-12-20", "19:30", "A-5, A-6", "https://digital.blue-field.co/ticket/0A1B2C3D4E5F60718293"],
+  },
+};
+
+const MANAGED_TEMPLATES: Record<ManagedTemplatePurpose, TemplateDef> = { ...BOOKING_TEMPLATES, ...ORDER_TEMPLATES, ...LOYALTY_TEMPLATES, ...STORE_TEMPLATES, ...PROPERTY_TEMPLATES, ...TICKET_TEMPLATES };
 
 export function templateName(purpose: ManagedTemplatePurpose, lang: TemplateLang) {
   return `${MANAGED_TEMPLATES[purpose].name}_${lang}`;
@@ -490,6 +558,10 @@ export function ensurePropertyTemplates(tenantId: string, lang: TemplateLang) {
 
 export function ensureStoreTemplates(tenantId: string, lang: TemplateLang) {
   return ensureTemplates(tenantId, lang, STORE_TEMPLATE_PURPOSES);
+}
+
+export function ensureTicketTemplates(tenantId: string, lang: TemplateLang) {
+  return ensureTemplates(tenantId, lang, TICKET_TEMPLATE_PURPOSES);
 }
 
 export function ensureLoyaltyTemplates(tenantId: string, lang: TemplateLang) {

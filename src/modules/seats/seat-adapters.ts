@@ -5,6 +5,7 @@ import { getOrCreateWhatsappSettings, recordWhatsappMessage, sendWhatsappTextMes
 import { createNotification } from "../notifications/notifications.service";
 import { isValidEmail, sendEmail } from "../../utils/email";
 import { isValidTimeZone, utcToZonedParts } from "../../utils/timezone";
+import { sendTicketMessage, ticketMessageSettings } from "./ticket-notify";
 import type { SeatNotifier, SeatPayments, SeatSettingsReader, SeatTicketInfo } from "./seat-booking.service";
 
 // توصيل خدمة الكراسي بالدفع الموجود (نفس طرق دفع التاجر في الحجز والمنيو)
@@ -63,7 +64,7 @@ export class SeatTicketNotifier implements SeatNotifier {
   constructor(private readonly store: SeatSettingsStore) {}
 
   async confirmed(info: SeatTicketInfo) {
-    const [tz, brand] = await Promise.all([this.store.timezone(info.tenantId), this.store.brand(info.tenantId)]);
+    const [tz, brand] = await Promise.all([this.store.timezone(info.tenantId), this.msgLang(info.tenantId)]);
     const when = utcToZonedParts(info.startsAt, tz);
     const link = `${frontendBase()}/ticket/${info.ticketCode}`;
     const seats = info.seats.join(", ");
@@ -72,19 +73,21 @@ export class SeatTicketNotifier implements SeatNotifier {
       : `🎟️ Your tickets are ready, ${info.customerName}\n${info.title}\n📅 ${when.date} at ${when.time}\n💺 Seats: ${seats}${info.amountText ? `\n💳 ${info.amountText}` : ""}\nShow this at the door:\n${link}`;
 
     await createNotification({ tenantId: info.tenantId, type: "BOOKING_CONFIRMED", title: "New tickets booked", body: `${info.customerName} booked ${info.seats.length} seat(s) for ${info.title} (${seats})`, link: "/tickets" });
-    await this.send(info.tenantId, info.customerPhone, info.customerName, text);
+    // القالب المعتمد الأول، وإلا النص ده (24 ساعة بس)
+    await sendTicketMessage({ tenantId: info.tenantId, purpose: "TICKET_CONFIRMED", customerName: info.customerName, customerPhone: info.customerPhone, event: info.title, date: when.date, time: when.time, seats, ticketCode: info.ticketCode, fallbackText: text, force: info.force });
     await this.mail(info.customerEmail, `Your tickets — ${info.title}`, text);
   }
 
   async reminder(info: SeatTicketInfo) {
-    const [tz, brand] = await Promise.all([this.store.timezone(info.tenantId), this.store.brand(info.tenantId)]);
+    const [tz, brand] = await Promise.all([this.store.timezone(info.tenantId), this.msgLang(info.tenantId)]);
     const when = utcToZonedParts(info.startsAt, tz);
     const link = `${frontendBase()}/ticket/${info.ticketCode}`;
     const seats = info.seats.join(", ");
     const text = brand.lang === "ar"
       ? `⏰ تذكير يا ${info.customerName}: ${info.title}\n📅 ${when.date} - ${when.time}\n💺 ${seats}\nتذكرتك:\n${link}`
       : `⏰ Reminder, ${info.customerName}: ${info.title}\n📅 ${when.date} at ${when.time}\n💺 ${seats}\nYour ticket:\n${link}`;
-    const wa = await this.send(info.tenantId, info.customerPhone, info.customerName, text);
+    const r = await sendTicketMessage({ tenantId: info.tenantId, purpose: "TICKET_REMINDER", customerName: info.customerName, customerPhone: info.customerPhone, event: info.title, date: when.date, time: when.time, seats, ticketCode: info.ticketCode, fallbackText: text });
+    const wa = r === "template" || r === "text";
     const mail = await this.mail(info.customerEmail, `Reminder — ${info.title}`, text);
     return wa || mail;
   }
@@ -99,6 +102,11 @@ export class SeatTicketNotifier implements SeatNotifier {
     const wa = await this.send(info.tenantId, info.phone, info.name, text);
     const mail = await this.mail(info.email, `Seats available — ${info.title}`, text);
     return wa || mail;
+  }
+
+  // لغة الرسايل = لغة رسايل التذاكر (أو الحجز لو لسه مفيش إعدادات)
+  private async msgLang(tenantId: string) {
+    return { lang: (await ticketMessageSettings(tenantId)).lang };
   }
 
   // نص حر: Meta بتوصله بس لو العميل كلّم رقم الشركة في آخر 24 ساعة

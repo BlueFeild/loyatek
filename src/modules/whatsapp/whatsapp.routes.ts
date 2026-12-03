@@ -62,7 +62,7 @@ import { summarizeWhatsapp } from "./analytics";
 import { BOOKING_TEMPLATE_PURPOSES, LOYALTY_TEMPLATE_PURPOSES,
   STORE_TEMPLATE_PURPOSES,
   ensureStoreTemplates,
-  PROPERTY_TEMPLATE_PURPOSES,
+  PROPERTY_TEMPLATE_PURPOSES, TICKET_TEMPLATE_PURPOSES, ensureTicketTemplates,
   ensurePropertyTemplates, ORDER_TEMPLATE_PURPOSES, ensureBookingTemplates, ensureLoyaltyTemplates, ensureOrderTemplates, getApprovedBookingTemplate, type ManagedTemplatePurpose, type TemplateLang } from "./booking-templates";
 import { publicApiBaseUrl } from "../../utils/public-url";
 import { NUMBER_TAKEN_MESSAGE, phoneNumberTakenElsewhere } from "./number-ownership";
@@ -73,7 +73,7 @@ whatsappRouter.use(requireAuth);
 
 // واتساب CRM خدمة مدفوعة: قبل كده /api/whatsapp كله كان مفتوح لأي شركة (تدقيق أمني MSG-04).
 // المفتوح من غير اشتراك = ربط الرقم بس + رسايل الحجز/الطلبات (خدمات تانية بتستخدم نفس الربط)
-const WHATSAPP_CONNECTION_PATHS = ["/settings", "/verify", "/test-message", "/register-number", "/embedded-signup", "/disconnect", "/health", "/booking-templates", "/order-templates", "/loyalty-templates", "/store-templates", "/property-templates"];
+const WHATSAPP_CONNECTION_PATHS = ["/settings", "/verify", "/test-message", "/register-number", "/embedded-signup", "/disconnect", "/health", "/booking-templates", "/order-templates", "/loyalty-templates", "/store-templates", "/property-templates", "/ticket-templates"];
 const whatsappCrmGate = requireModule("whatsapp");
 whatsappRouter.use((req, res, next) => {
   if (WHATSAPP_CONNECTION_PATHS.some((p) => req.path === p || req.path.startsWith(p + "/"))) return next();
@@ -359,6 +359,7 @@ managedTemplateRoutes("/order-templates", ORDER_TEMPLATE_PURPOSES, ensureOrderTe
 managedTemplateRoutes("/loyalty-templates", LOYALTY_TEMPLATE_PURPOSES, ensureLoyaltyTemplates);
 managedTemplateRoutes("/store-templates", STORE_TEMPLATE_PURPOSES, ensureStoreTemplates);
 managedTemplateRoutes("/property-templates", PROPERTY_TEMPLATE_PURPOSES, ensurePropertyTemplates);
+managedTemplateRoutes("/ticket-templates", TICKET_TEMPLATE_PURPOSES, ensureTicketTemplates);
 
 // --- البوت: ردود تلقائية بالكلمات المفتاحية ---
 

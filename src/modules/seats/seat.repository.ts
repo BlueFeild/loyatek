@@ -42,7 +42,7 @@ export class SeatRepository {
   }
   // مواعيد تانية لنفس العرض
   seriesEvents(tenantId: string, seriesId: string) {
-    return this.db.seatEvent.findMany({ where: { tenantId, seriesId }, orderBy: { startsAt: "asc" }, select: { id: true, startsAt: true, status: true, layout: true } });
+    return this.db.seatEvent.findMany({ where: { tenantId, seriesId }, orderBy: { startsAt: "asc" }, select: { id: true, startsAt: true, status: true, layout: true, seating: true, ticketTypes: true } });
   }
   // كام كرسي محجوز في كل عرض (للمواعيد التانية وقائمة الانتظار)
   async takenCounts(eventIds: string[]) {
@@ -258,6 +258,11 @@ export class SeatRepository {
   }
   saveSettings(tenantId: string, data: Omit<Prisma.SeatSettingsUncheckedCreateInput, "tenantId">) {
     return this.db.seatSettings.upsert({ where: { tenantId }, create: { tenantId, ...data }, update: data });
+  }
+
+  // التذاكر الصالحة لعرض (لعدّاد الباب)
+  doorRows(tenantId: string, eventId: string) {
+    return this.db.seatOrder.findMany({ where: { tenantId, eventId, status: "CONFIRMED" }, select: { seatIds: true, checkedInAt: true } });
   }
 
   // تسجيل الدخول على الباب - مرة واحدة بس

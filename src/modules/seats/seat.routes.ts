@@ -16,6 +16,7 @@ import { datesInput, sellInput, settingsInput } from "./tickets-admin.service";
 import { bookingNeedsWaLogin } from "../wa-login/wa-login.routes";
 import { WaLoginService } from "../wa-login/wa-login.service";
 import { clientIp } from "../../utils/visitor-country";
+import { SlidingWindowLimiter, envNumber } from "../../utils/rate-limit";
 import { ValidationError } from "../../core/errors";
 import { payerView } from "../../utils/payer-view";
 
@@ -96,8 +97,14 @@ seatsRouter.delete("/waitlist/:id", editors, async (req, res) => {
 seatsRouter.post("/orders/:id/paid", door, async (req, res) => res.json(await svc().markPaid(req.auth!.tenantId, req.params.id)));
 seatsRouter.post("/orders/:id/cancel", editors, async (req, res) => res.json(await svc().cancelOrder(req.auth!.tenantId, req.params.id)));
 seatsRouter.post("/check-in", door, async (req, res) => {
-  const { code } = body(z.object({ code: z.string().trim().min(4).max(300) }), req);
-  res.json(await svc().checkIn(req.auth!.tenantId, code));
+  const { code, eventId } = body(z.object({ code: z.string().trim().min(1).max(300), eventId: z.string().trim().max(64).nullish() }), req);
+  res.json(await svc().checkIn(req.auth!.tenantId, code, eventId));
+});
+// عدّاد شاشة الباب
+seatsRouter.get("/events/:id/door", door, async (req, res) => {
+  const ev = await prisma.seatEvent.findFirst({ where: { id: req.params.id, tenantId: req.auth!.tenantId }, select: { id: true, title: true, startsAt: true, status: true } });
+  if (!ev) return res.status(404).json({ error: "Show not found.", code: "NOT_FOUND" });
+  res.json({ event: ev, counts: await svc().doorCounts(req.auth!.tenantId, ev.id) });
 });
 
 // ================= العميل (من غير حساب) =================
@@ -134,7 +141,26 @@ publicSeatsRouter.get("/tickets/:code", async (req, res) => {
   if (!tenant || !(await isModuleLive(tenant, "tickets"))) return res.status(404).json({ error: "Ticket not found" });
   const currency = isCurrencyCode(tenant.displayCurrency) ? tenant.displayCurrency : "USD";
   const { tenantId: _t, ...ticket } = t;
-  res.json({ ...ticket, business: await business(tenant.id), currency, rate: rateFor(currency, await getRates()) });
+  const manage = await container.ticketManage.extras(req.params.code);
+  res.json({ ...ticket, manage, business: await business(tenant.id), currency, rate: rateFor(currency, await getRates()) });
+});
+
+// العميل يلغي/يحوّل تذكرته (لو التاجر سامح) - حد لكل IP يمنع التخمين
+const ticketChangeLimiter = new SlidingWindowLimiter(envNumber("PUBLIC_TICKET_CHANGES_PER_10MIN", 10), 10 * 60_000);
+const transferInput = z.object({
+  name: z.string().trim().min(2).max(80),
+  phone: z.string().trim().min(6).max(30),
+  email: z.union([z.literal(""), z.string().trim().email().max(200)]).optional().nullable(),
+});
+publicSeatsRouter.post("/tickets/:code/cancel", async (req, res) => {
+  if (ticketChangeLimiter.hit(clientIp(req))) return res.status(429).json({ error: "Too many tries. Please wait a few minutes.", code: "RATE_LIMITED" });
+  res.json(await container.ticketManage.cancel(req.params.code));
+});
+publicSeatsRouter.post("/tickets/:code/transfer", async (req, res) => {
+  if (ticketChangeLimiter.hit(clientIp(req))) return res.status(429).json({ error: "Too many tries. Please wait a few minutes.", code: "RATE_LIMITED" });
+  const parsed = transferInput.safeParse(req.body ?? {});
+  if (!parsed.success) return res.status(400).json({ error: zodMessage(parsed.error) });
+  res.json(await container.ticketManage.transfer(req.params.code, parsed.data));
 });
 
 publicSeatsRouter.get("/:slug/events", async (req, res) => {
@@ -168,12 +194,14 @@ publicSeatsRouter.post("/:slug/events/:id/hold", async (req, res) => {
       seatIds: z.array(z.string().max(12)).max(50).default([]),
       // "اختارلي أحسن كراسي"
       best: z.object({ count: z.number().int().min(1).max(50), tierId: z.string().max(24).nullable().optional() }).optional(),
+      // دخول عام: العدد من كل نوع {typeId: n}
+      quantities: z.record(z.string().max(16), z.number().int().min(0).max(50)).optional(),
       replaceOrderId: z.string().uuid().optional(),
       replaceToken: z.string().max(80).optional(),
     }),
     req
   );
-  res.status(201).json(await svc().hold(tenant.id, req.params.id, input.seatIds, { orderId: input.replaceOrderId, token: input.replaceToken }, input.best));
+  res.status(201).json(await svc().hold(tenant.id, req.params.id, input.seatIds, { orderId: input.replaceOrderId, token: input.replaceToken }, input.best, input.quantities));
 });
 
 // قائمة الانتظار لعرض كامل

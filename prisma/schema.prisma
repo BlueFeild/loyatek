@@ -1005,6 +1005,13 @@ model SeatEvent {
   avoidSingleSeats Boolean    @default(true)
   // تذكير واتساب/إيميل قبل العرض بكام ساعة (null = مفيش)
   reminderHours    Int?       @default(24)
+  // SEATED = خريطة قاعة (القديم) | GENERAL = دخول عام: أنواع تذاكر بعدد من غير كراسي
+  seating          String     @default("SEATED")
+  // للدخول العام: [{id,name,priceUsd,quantity,maxPerOrder?,salesEndAt?}] (≤10)
+  ticketTypes      Json       @default("[]")
+  // عنوان المكان + لينك الخريطة (https) - بيظهروا في صفحة التذكرة
+  address          String?
+  mapUrl           String?
   createdAt        DateTime   @default(now())
   updatedAt        DateTime   @updatedAt
 
@@ -1134,6 +1141,13 @@ model SeatSettings {
   pageTemplate String   @default("bluefield")
   pageStyle    Json?
   coverDataUrl String?  @db.Text
+  // رسايل الواتساب للعميل (التذكرة + التذكير): القالب المعتمد أو نص حر، بلغة waTemplateLang
+  waNotify          Boolean @default(true)
+  waTemplateLang    String  @default("en")
+  // العميل يلغي تذكرته من صفحة التذكرة (لحد cancelHours قبل العرض) / يحوّلها لحد تاني
+  customerCanCancel Boolean @default(false)
+  cancelHours       Int     @default(24)
+  allowTransfer     Boolean @default(false)
   updatedAt    DateTime @updatedAt
 
   @@map("seat_settings")

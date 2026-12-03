@@ -8,6 +8,21 @@ import { earlyBirdActive, priceOrder, promoAppliesTo, promoProblem, type PromoRu
 import { bestAvailable, lonelySeatLeft, lonelySeatMessage } from "./seat-picking";
 import { checkAnswers, questionsSchema, readQuestions } from "./seat-questions";
 import { utcToZonedParts, zonedDateTimeToUtc } from "../../utils/timezone";
+import {
+  applyTicketTypeChanges,
+  catalogOf,
+  gaTypeOf,
+  isGaSeat,
+  pickGaSeats,
+  quantitiesProblem,
+  readTicketTypes,
+  remainingByType,
+  SEATING,
+  ticketsSummary,
+  ticketTypesSchema,
+  TicketTypesError,
+  type TicketCatalog,
+} from "./seat-catalog";
 
 // ---------- الواجهات اللي الخدمة محتاجاها (بتتوصل في container.ts) ----------
 export interface SeatPayments {
@@ -33,6 +48,8 @@ export interface SeatTicketInfo {
   customerEmail: string | null;
   ticketCode: string;
   amountText: string | null;
+  // يتبعت حتى لو رسايل الواتساب التلقائية مقفولة (تحويل التذكرة)
+  force?: boolean;
 }
 
 export interface SeatNotifier {
@@ -59,7 +76,11 @@ export const eventInput = z.object({
     .regex(/^data:image\/(png|jpeg|webp);base64,/, "Photo must be PNG, JPG or WebP")
     .nullable()
     .optional(),
-  venueId: z.string().uuid(),
+  // القاعة مطلوبة للعروض اللي بكراسي بس
+  venueId: z.string().uuid().optional(),
+  // SEATED = خريطة قاعة | GENERAL = دخول عام (أنواع تذاكر بعدد)
+  seating: z.enum(SEATING).default("SEATED"),
+  ticketTypes: ticketTypesSchema.optional(),
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   time: z.string().regex(/^\d{1,2}:\d{2}$/),
   status: z.enum(EVENT_STATUSES).default("DRAFT"),
@@ -73,8 +94,11 @@ export const eventInput = z.object({
   noticeRequired: z.boolean().optional(),
   avoidSingleSeats: z.boolean().optional(),
   reminderHours: z.number().int().min(1).max(72).nullable().optional(),
+  // عنوان المكان + لينك خريطة (https بس) - في صفحة التذكرة
+  address: z.string().trim().max(200).nullable().optional(),
+  mapUrl: z.union([z.literal(""), z.string().trim().max(500).url().regex(/^https:\/\//i,"Map link must start with https://")]).nullable().optional(),
 });
-export const eventPatch = eventInput.omit({ venueId: true }).partial().extend({ tiers: z.array(tierSchema).optional(), blocked: z.array(z.string().max(12)).max(1500).optional() });
+export const eventPatch = eventInput.omit({ venueId: true, seating: true }).partial().extend({ tiers: z.array(tierSchema).optional(), blocked: z.array(z.string().max(12)).max(1500).optional() });
 
 export const checkoutInput = z.object({
   holdToken: z.string().min(16).max(80),
@@ -120,25 +144,29 @@ export class SeatBookingService {
   async listEvents(tenantId: string) {
     const [events, stats, tz] = await Promise.all([this.repo.listEvents(tenantId), this.repo.eventStats(tenantId), this.settings.timezone(tenantId)]);
     return events.map((e) => {
-      const layout = readLayoutSafe(e.layout);
-      const capacity = layout ? allSeats(layout).filter((s) => !s.blocked).length : 0;
+      const capacity = catalogOf(e)?.capacity ?? 0;
       const { imageDataUrl: _i, layout: _l, ...rest } = e;
       return { ...rest, hasImage: Boolean(e.imageDataUrl), venueName: e.venue?.name ?? null, local: utcToZonedParts(e.startsAt, tz), capacity, ...(stats.get(e.id) ?? { sold: 0, pending: 0, revenue: 0, checkedIn: 0 }) };
     });
   }
 
   async createEvent(tenantId: string, input: z.infer<typeof eventInput>) {
-    const venue = await this.repo.findVenue(tenantId, input.venueId);
-    if (!venue) throw new NotFoundError("Hall not found");
+    const general = input.seating === "GENERAL";
+    // دخول عام: مفيش قاعة، الأنواع هي اللي بتحدد العدد والأسعار
+    if (general && !input.ticketTypes?.length) throw new ValidationError("Add at least one ticket type.");
+    const venue = general ? null : input.venueId ? await this.repo.findVenue(tenantId, input.venueId) : null;
+    if (!general && !venue) throw new NotFoundError("Hall not found");
     const startsAt = await this.startsAt(tenantId, input.date, input.time);
     return this.repo.createEvent({
       tenantId,
-      venueId: venue.id,
+      venueId: venue?.id ?? null,
+      seating: general ? "GENERAL" : "SEATED",
+      ticketTypes: general ? input.ticketTypes! : [],
+      layout: general ? {} : readLayout(venue!.layout),
       title: input.title,
       description: input.description || null,
       imageDataUrl: input.imageDataUrl || null,
       startsAt,
-      layout: readLayout(venue.layout),
       status: input.status,
       maxPerOrder: input.maxPerOrder,
       holdMinutes: input.holdMinutes,
@@ -154,6 +182,7 @@ export class SeatBookingService {
     if (input.questions !== undefined) data.questions = input.questions;
     if (input.notice !== undefined) data.notice = input.notice || null;
     for (const k of ["noticeRequired", "avoidSingleSeats", "reminderHours"] as const) if (input[k] !== undefined) data[k] = input[k];
+    for (const k of ["address", "mapUrl"] as const) if (input[k] !== undefined) data[k] = input[k] || null;
     return data;
   }
 
@@ -169,6 +198,22 @@ export class SeatBookingService {
       const cur = utcToZonedParts(event.startsAt, tz);
       data.startsAt = await this.startsAt(tenantId, input.date ?? cur.date, input.time ?? cur.time);
     }
+    if (input.ticketTypes) {
+      if (event.seating !== "GENERAL") throw new ValidationError("This show has a seat map — edit its price levels instead.");
+      await this.repo.releaseExpired(id, this.now());
+      const sold = new Map<string, number>();
+      for (const s of await this.repo.takenSeats(id)) {
+        const t = gaTypeOf(s);
+        if (t) sold.set(t, (sold.get(t) ?? 0) + 1);
+      }
+      try {
+        data.ticketTypes = applyTicketTypeChanges(readTicketTypes(event.ticketTypes), input.ticketTypes, sold);
+      } catch (e) {
+        if (e instanceof TicketTypesError) throw new ValidationError(e.message);
+        throw e;
+      }
+    }
+    if ((input.tiers || input.blocked) && event.seating === "GENERAL") throw new ValidationError("This show has no seat map.");
     if (input.tiers || input.blocked) {
       await this.repo.releaseExpired(id, this.now());
       const taken = new Set(await this.repo.takenSeats(id));
@@ -196,11 +241,32 @@ export class SeatBookingService {
     await this.repo.releaseExpired(id, this.now());
     const [reservations, orders, tz] = await Promise.all([this.repo.reservationsWithOrders(id), this.repo.listOrders(tenantId, id), this.settings.timezone(tenantId)]);
     const seats: Record<string, { status: string; orderId: string; name: string | null }> = {};
+    const general = event.seating === "GENERAL";
+    const types = general ? readTicketTypes(event.ticketTypes) : [];
+    // دخول عام: كام اتباع/مستني دفع/متمسك/دخل من كل نوع (بدل خريطة الكراسي)
+    const byType = new Map(types.map((t) => [t.id, { id: t.id, name: t.name, color: t.color, priceUsd: t.priceUsd, quantity: t.quantity, sold: 0, pending: 0, held: 0, checkedIn: 0 }]));
     for (const r of reservations) {
       const st = r.order.status === "CONFIRMED" ? (r.order.checkedInAt ? "in" : "sold") : r.order.status === "AWAITING_PAYMENT" ? "pending" : "held";
+      if (general) {
+        const b = byType.get(gaTypeOf(r.seatId) ?? "");
+        if (b) {
+          if (st === "in") { b.sold++; b.checkedIn++; } else if (st === "sold") b.sold++; else if (st === "pending") b.pending++; else b.held++;
+        }
+        continue;
+      }
       seats[r.seatId] = { status: st, orderId: r.order.id, name: r.order.customerName };
     }
-    return { ...event, venueName: event.venue?.name ?? null, local: utcToZonedParts(event.startsAt, tz), timezone: tz, seats, orders: orders.map(publicOrder) };
+    const cat = catalogOf(event);
+    return {
+      ...event,
+      venueName: event.venue?.name ?? null,
+      local: utcToZonedParts(event.startsAt, tz),
+      timezone: tz,
+      seats,
+      ticketTypes: types,
+      byType: general ? [...byType.values()].map((b) => ({ ...b, left: Math.max(0, b.quantity - b.sold - b.pending - b.held) })) : [],
+      orders: orders.map((o) => publicOrder(o, cat)),
+    };
   }
 
   // ================= العميل (صفحة عامة) =================
@@ -208,12 +274,13 @@ export class SeatBookingService {
     const [events, tz] = await Promise.all([this.repo.publicEvents(tenantId, this.now()), this.settings.timezone(tenantId)]);
     const taken = await this.repo.takenCounts(events.map((e) => e.id));
     return events.map((e) => {
-      const layout = readLayoutSafe(e.layout);
+      const cat = catalogOf(e);
       const eb = earlyBirdActive({ pct: e.earlyBirdPct, endsAt: e.earlyBirdEndsAt }, this.now());
-      const prices = layout ? layout.tiers.map((t) => t.price * (1 - eb / 100)) : [];
-      const capacity = layout ? allSeats(layout).filter((x) => !x.blocked).length : 0;
+      const prices = cat ? cat.tiers.map((t) => t.price * (1 - eb / 100)) : [];
+      const capacity = cat?.capacity ?? 0;
       return {
         id: e.id,
+        seating: e.seating,
         seriesId: e.seriesId,
         title: e.title,
         description: e.description,
@@ -233,12 +300,27 @@ export class SeatBookingService {
     if (event.status !== "ON_SALE") throw new NotFoundError("This show isn't on sale.");
     await this.repo.releaseExpired(id, this.now());
     const [taken, tz] = await Promise.all([this.repo.takenSeats(id), this.settings.timezone(tenantId)]);
-    const layout = readLayout(event.layout);
-    const capacity = allSeats(layout).filter((x) => !x.blocked).length;
+    const general = event.seating === "GENERAL";
+    const layout = general ? null : readLayout(event.layout);
+    const capacity = this.cat(event).capacity;
     const eb = earlyBirdActive({ pct: event.earlyBirdPct, endsAt: event.earlyBirdEndsAt }, this.now());
     const soldOut = taken.length >= capacity;
+    // دخول عام: كل نوع + الباقي منه (من غير أرقام التذاكر نفسها)
+    const types = general ? readTicketTypes(event.ticketTypes) : [];
+    const left = remainingByType(types, taken);
     return {
       id: event.id,
+      seating: event.seating,
+      ticketTypes: types.map((t) => ({
+        id: t.id,
+        name: t.name,
+        color: t.color,
+        priceUsd: t.priceUsd,
+        maxPerOrder: t.maxPerOrder ?? null,
+        salesEndAt: t.salesEndAt ?? null,
+        salesEnded: Boolean(t.salesEndAt && new Date(t.salesEndAt) <= this.now()),
+        left: left.get(t.id) ?? 0,
+      })),
       seriesId: event.seriesId,
       earlyBird: eb ? { pct: eb, endsAt: event.earlyBirdEndsAt, local: event.earlyBirdEndsAt ? utcToZonedParts(event.earlyBirdEndsAt, tz) : null } : null,
       questions: readQuestions(event.questions),
@@ -256,7 +338,7 @@ export class SeatBookingService {
       timezone: tz,
       venueName: event.venue?.name ?? null,
       layout,
-      taken,
+      taken: general ? [] : taken,
       maxPerOrder: event.maxPerOrder,
       holdMinutes: event.holdMinutes,
       past: event.startsAt <= this.now(),
@@ -265,10 +347,18 @@ export class SeatBookingService {
 
   // العميل اختار كراسي -> بتتحجز له مؤقتًا (holdMinutes) لحد ما يكمل بياناته
   // best = "اختارلي أحسن كراسي": عدد + فئة اختيارية بدل ما العميل يدوس على الخريطة
-  async hold(tenantId: string, eventId: string, seatIds: string[], replace?: { orderId?: string; token?: string }, best?: { count: number; tierId?: string | null }) {
+  async hold(
+    tenantId: string,
+    eventId: string,
+    seatIds: string[],
+    replace?: { orderId?: string; token?: string },
+    best?: { count: number; tierId?: string | null },
+    quantities?: Record<string, number>
+  ) {
     const event = await this.requireEvent(tenantId, eventId);
     if (event.status !== "ON_SALE") throw new AppError(409, "NOT_ON_SALE", "Tickets for this show aren't on sale right now.");
     if (event.startsAt <= this.now()) throw new AppError(409, "EVENT_STARTED", "This show has already started.");
+    if (event.seating === "GENERAL") return this.holdGeneral(event, quantities ?? {}, replace);
     const layout = readLayout(event.layout);
     await this.repo.releaseExpired(eventId, this.now());
     // الكراسي اللي العميل نفسه ماسكها دلوقتي (لو بيغيّر اختياره) مش محسوبة محجوزة
@@ -324,6 +414,49 @@ export class SeatBookingService {
     }
   }
 
+  // دخول عام: العميل اختار عدد من كل نوع -> نحجز له تذاكر بأرقام فاضية.
+  // لو حد تاني خد نفس الرقم في نفس اللحظة الـ unique بيرفض فبنعيد بأرقام تانية (لحد 6 مرات)،
+  // ولو الباقي مايكفيش = خلصت (عمرنا ما نبيع أكتر من العدد)
+  async holdGeneral(event: SeatEventRow, quantities: Record<string, number>, replace?: { orderId?: string; token?: string }) {
+    const types = readTicketTypes(event.ticketTypes);
+    if (!types.length) throw new ValidationError("This show has no tickets set up yet.");
+    const cat = this.cat(event);
+    await this.repo.releaseExpired(event.id, this.now());
+    const mine = replace?.orderId && replace.token ? await this.heldSeatsOf(event.tenantId, replace.orderId, replace.token) : [];
+    for (let attempt = 0; attempt < 6; attempt++) {
+      const takenNow = (await this.repo.takenSeats(event.id)).filter((id) => !mine.includes(id));
+      const problem = quantitiesProblem(types, quantities, remainingByType(types, takenNow), { maxPerOrder: event.maxPerOrder, now: this.now() });
+      if (problem) {
+        const soldOutNow = /sold out|are left/.test(problem);
+        throw Object.assign(new AppError(soldOutNow ? 409 : 400, soldOutNow ? "TICKETS_SOLD_OUT" : "VALIDATION_ERROR", problem), { details: { left: Object.fromEntries(remainingByType(types, takenNow)) } });
+      }
+      const ids = pickGaSeats(types, quantities, new Set(takenNow));
+      if (!ids) continue;
+      const price = priceOrder(cat, ids, { earlyBird: { pct: event.earlyBirdPct, endsAt: event.earlyBirdEndsAt }, now: this.now() });
+      const token = crypto.randomBytes(24).toString("hex");
+      try {
+        const order = await this.repo.createHold({
+          tenantId: event.tenantId,
+          eventId: event.id,
+          seatIds: ids,
+          amount: price.amount,
+          subtotal: price.subtotal,
+          discount: price.discount,
+          holdTokenHash: sha(token),
+          holdExpiresAt: new Date(this.now().getTime() + event.holdMinutes * 60000),
+          ticketCode: newTicketCode(),
+          replaceOrderId: replace?.orderId,
+          replaceTokenHash: replace?.token ? sha(replace.token) : undefined,
+        });
+        return { orderId: order.id, holdToken: token, expiresAt: order.holdExpiresAt, amount: price.amount, subtotal: price.subtotal, discount: price.discount, seats: order.seatIds, summary: ticketsSummary(cat, order.seatIds) };
+      } catch (err) {
+        if (!isUniqueViolation(err)) throw err;
+        // اتصادمنا مع حجز تاني: نجرب تاني بالأرقام اللي لسه فاضية
+      }
+    }
+    throw new AppError(409, "TICKETS_SOLD_OUT", "Lots of people are booking right now — please try again.");
+  }
+
   // العميل غيّر رأيه - الكراسي ترجع متاحة على طول
   async release(tenantId: string, orderId: string, token: string) {
     const order = await this.repo.findOrder(tenantId, orderId);
@@ -335,7 +468,7 @@ export class SeatBookingService {
   async previewPromo(tenantId: string, orderId: string, holdToken: string, code: string) {
     const { order, event } = await this.heldOrder(tenantId, orderId, holdToken);
     const promo = await this.validPromo(tenantId, event, order.seatIds, code);
-    const price = priceOrder(readLayout(event.layout), order.seatIds, { earlyBird: { pct: event.earlyBirdPct, endsAt: event.earlyBirdEndsAt }, promo, now: this.now() });
+    const price = priceOrder(this.cat(event), order.seatIds, { earlyBird: { pct: event.earlyBirdPct, endsAt: event.earlyBirdEndsAt }, promo, now: this.now() });
     return { code: promo.code, ...price };
   }
 
@@ -346,7 +479,7 @@ export class SeatBookingService {
     if (!checked.ok) throw new ValidationError(checked.error);
     // السعر بيتحسب تاني هنا (السعر المبكر ممكن يكون خلص + الكود)
     const promo = input.promoCode ? await this.validPromo(tenantId, event, order.seatIds, input.promoCode) : null;
-    const price = priceOrder(readLayout(event.layout), order.seatIds, { earlyBird: { pct: event.earlyBirdPct, endsAt: event.earlyBirdEndsAt }, promo, now: this.now() });
+    const price = priceOrder(this.cat(event), order.seatIds, { earlyBird: { pct: event.earlyBirdPct, endsAt: event.earlyBirdEndsAt }, promo, now: this.now() });
     if (promo && !(await this.repo.claimPromo(promo.id))) throw new ValidationError("This code has been fully used.");
     const amount = price.amount;
     const paymentOn = amount > 0;
@@ -396,9 +529,9 @@ export class SeatBookingService {
 
     if (confirmedNow) {
       await this.notifyConfirmed(updated);
-      return { order: publicOrder(updated), paymentUrl: null, paymentInstructions: instructions };
+      return { order: publicOrder(updated, this.cat(event)), paymentUrl: null, paymentInstructions: instructions };
     }
-    if (method!.type === "BANK_TRANSFER") return { order: publicOrder(updated), paymentUrl: null, paymentInstructions: instructions };
+    if (method!.type === "BANK_TRANSFER") return { order: publicOrder(updated, this.cat(event)), paymentUrl: null, paymentInstructions: instructions };
 
     const started = await this.payments.start(tenantId, method!, {
       amount: pay!.amount,
@@ -413,7 +546,7 @@ export class SeatBookingService {
       throw new AppError(502, "PAYMENT_START_FAILED", started.error || "The payment page didn't open — please try again.");
     }
     const withPay = await this.repo.transition(order.id, {}, { myFatoorahInvoiceId: started.invoiceId ?? null, myFatoorahPaymentUrl: started.paymentUrl ?? null });
-    return { order: publicOrder(withPay ?? updated), paymentUrl: started.paymentUrl ?? null, paymentInstructions: null };
+    return { order: publicOrder(withPay ?? updated, this.cat(event)), paymentUrl: started.paymentUrl ?? null, paymentInstructions: null };
   }
 
   // رجوع العميل من صفحة الدفع (أو webhook SkipCash): بنسأل البوابة نفسها (مش بنصدق الرابط)
@@ -460,15 +593,40 @@ export class SeatBookingService {
   }
 
   // الكشف على الباب بالكود (من الـ QR أو كتابة)
-  async checkIn(tenantId: string, rawCode: string) {
+  // reason = كود ثابت لشاشة الباب: OK | NOT_FOUND | OTHER_EVENT | CANCELLED | EVENT_CANCELLED | UNPAID | ALREADY_USED
+  // eventId (اختياري) = العرض اللي الباب شغال عليه: تذكرة عرض تاني تترفض من غير ما تتسجّل
+  async checkIn(tenantId: string, rawCode: string, eventId?: string | null) {
     const code = rawCode.replace(/^.*\/ticket\//, "").replace(/[^0-9a-f]/gi, "").toUpperCase();
     const order = code ? await this.repo.findOrderByTicket(code) : null;
-    if (!order || order.tenantId !== tenantId) throw new NotFoundError("No ticket with this code.");
-    const info = { order: publicOrder(order), event: { id: order.event.id, title: order.event.title, startsAt: order.event.startsAt } };
-    if (order.status !== "CONFIRMED") throw Object.assign(new AppError(409, "TICKET_NOT_VALID", order.status === "AWAITING_PAYMENT" ? "This ticket isn't paid yet." : "This ticket was cancelled."), { details: info });
-    if (order.checkedInAt) throw Object.assign(new AppError(409, "ALREADY_CHECKED_IN", "This ticket was already used."), { details: info });
-    if (!(await this.repo.checkIn(tenantId, code, this.now()))) throw Object.assign(new AppError(409, "ALREADY_CHECKED_IN", "This ticket was already used."), { details: info });
-    return { ...info, order: { ...info.order, checkedInAt: this.now() }, unpaid: order.paymentStatus === "AWAITING_PAYMENT" };
+    if (!order || order.tenantId !== tenantId) throw Object.assign(new NotFoundError("No ticket with this code."), { details: { reason: "NOT_FOUND" } });
+    const info = { order: publicOrder(order, catalogOf(order.event)), event: { id: order.event.id, seating: order.event.seating, title: order.event.title, startsAt: order.event.startsAt } };
+    const fail = (status: number, codeName: string, reason: string, msg: string) =>
+      Object.assign(new AppError(status, codeName, msg), { details: { ...info, reason, checkedInAt: order.checkedInAt } });
+    if (eventId && order.eventId !== eventId) throw fail(409, "OTHER_EVENT", "OTHER_EVENT", "This ticket is for another show.");
+    if (order.event.status === "CANCELLED") throw fail(409, "TICKET_NOT_VALID", "EVENT_CANCELLED", "This show was cancelled.");
+    if (order.status !== "CONFIRMED") {
+      const unpaid = order.status === "AWAITING_PAYMENT";
+      throw fail(409, "TICKET_NOT_VALID", unpaid ? "UNPAID" : "CANCELLED", unpaid ? "This ticket isn't paid yet." : "This ticket was cancelled.");
+    }
+    if (order.checkedInAt) throw fail(409, "ALREADY_CHECKED_IN", "ALREADY_USED", "This ticket was already used.");
+    const at = this.now();
+    if (!(await this.repo.checkIn(tenantId, code, at))) {
+      const again = await this.repo.findOrderByTicket(code);
+      throw Object.assign(new AppError(409, "ALREADY_CHECKED_IN", "This ticket was already used."), { details: { ...info, reason: "ALREADY_USED", checkedInAt: again?.checkedInAt ?? null } });
+    }
+    return { ...info, reason: "OK", order: { ...info.order, checkedInAt: at }, unpaid: order.paymentStatus === "AWAITING_PAYMENT", counts: await this.doorCounts(tenantId, order.eventId) };
+  }
+
+  // عدّاد الباب: كام واحد دخل من كام (بالكراسي)
+  async doorCounts(tenantId: string, eventId: string) {
+    const rows = await this.repo.doorRows(tenantId, eventId);
+    let admitted = 0, total = 0;
+    for (const r of rows) {
+      const n = r.seatIds.length || 1;
+      total += n;
+      if (r.checkedInAt) admitted += n;
+    }
+    return { admitted, total };
   }
 
   // ================= التذكرة العامة =================
@@ -477,9 +635,8 @@ export class SeatBookingService {
     const order = code.length === 20 ? await this.repo.findOrderByTicket(code) : null;
     if (!order || !["CONFIRMED", "AWAITING_PAYMENT"].includes(order.status)) return null;
     const tz = await this.settings.timezone(order.tenantId);
-    const layout = readLayoutSafe(order.event.layout);
-    const tierOf = new Map(layout ? allSeats(layout).map((s) => [s.id, s.tier]) : []);
-    const tiers = new Map(layout ? layout.tiers.map((t) => [t.id, t]) : []);
+    const cat = catalogOf(order.event);
+    const tiers = new Map((cat?.tiers ?? []).map((t) => [t.id, t]));
     return {
       tenantId: order.tenantId,
       code: order.ticketCode,
@@ -490,7 +647,10 @@ export class SeatBookingService {
       checkedInAt: order.checkedInAt,
       amount: Number(order.amount),
       reference: shortReference(order.id),
-      seats: order.seatIds.map((id) => ({ id, label: seatLabel(id), tier: tiers.get(tierOf.get(id) ?? "")?.name ?? null, color: tiers.get(tierOf.get(id) ?? "")?.color ?? null })),
+      seats: order.seatIds.map((id) => ({ id, label: cat ? cat.label(id) : seatLabel(id), tier: tiers.get(cat?.tierOf(id) ?? "")?.name ?? null, color: tiers.get(cat?.tierOf(id) ?? "")?.color ?? null })),
+      // دخول عام: "VIP ×2" بدل أرقام الكراسي
+      seating: order.event.seating,
+      summary: ticketsSummary(cat, order.seatIds),
       event: { title: order.event.title, startsAt: order.event.startsAt, local: utcToZonedParts(order.event.startsAt, tz), timezone: tz, venueName: order.event.venue?.name ?? null, imageDataUrl: order.event.imageDataUrl, cancelled: order.event.status === "CANCELLED" },
     };
   }
@@ -548,16 +708,14 @@ export class SeatBookingService {
 
   // ---------- مساعدات ----------
   private freeSeats(event: SeatEventRow, taken: number) {
-    const layout = readLayoutSafe(event.layout);
-    return layout ? allSeats(layout).filter((x) => !x.blocked).length - taken : 0;
+    return (catalogOf(event)?.capacity ?? 0) - taken;
   }
   private async otherDates(event: SeatEventRow, tz: string) {
     if (!event.seriesId) return [];
     const list = (await this.repo.seriesEvents(event.tenantId, event.seriesId)).filter((e) => e.id !== event.id && e.status === "ON_SALE" && e.startsAt > this.now());
     const taken = await this.repo.takenCounts(list.map((e) => e.id));
     return list.map((e) => {
-      const layout = readLayoutSafe(e.layout);
-      const cap = layout ? allSeats(layout).filter((x) => !x.blocked).length : 0;
+      const cap = catalogOf(e)?.capacity ?? 0;
       return { id: e.id, startsAt: e.startsAt, local: utcToZonedParts(e.startsAt, tz), soldOut: cap > 0 && (taken.get(e.id) ?? 0) >= cap };
     });
   }
@@ -583,21 +741,27 @@ export class SeatBookingService {
     const sameSeries = promo.eventId && event.seriesId && (await this.repo.findEvent(tenantId, promo.eventId))?.seriesId === event.seriesId;
     const problem = promoProblem(sameSeries ? { ...promo, eventId: event.id } : promo, event.id, this.now());
     if (problem) throw new AppError(422, "PROMO_INVALID", problem);
-    if (!promoAppliesTo(readLayout(event.layout), seatIds, promo)) throw new AppError(422, "PROMO_INVALID", "This code isn't for the seats you picked.");
+    if (!promoAppliesTo(this.cat(event), seatIds, promo)) throw new AppError(422, "PROMO_INVALID", "This code isn't for the seats you picked.");
     return promo;
   }
-  ticketInfo(order: SeatOrderRow, event: { title: string; startsAt: Date }, amountText: string | null): SeatTicketInfo {
+  ticketInfo(order: SeatOrderRow, event: { title: string; startsAt: Date; seating?: string; layout?: unknown; ticketTypes?: unknown }, amountText: string | null): SeatTicketInfo {
     return {
       tenantId: order.tenantId,
       title: event.title,
       startsAt: event.startsAt,
-      seats: order.seatIds.map(seatLabel),
+      seats: event.seating === "GENERAL" ? ticketsSummary(catalogOf({ seating: "GENERAL", layout: null, ticketTypes: event.ticketTypes }), order.seatIds) : order.seatIds.map(seatLabel),
       customerName: order.customerName ?? "",
       customerPhone: order.customerPhone ?? "",
       customerEmail: order.customerEmail,
       ticketCode: order.ticketCode,
       amountText,
     };
+  }
+  // كتالوج التذاكر للعرض (شكل بايظ = خطأ واضح)
+  cat(event: { seating?: string | null; layout: unknown; ticketTypes?: unknown }): TicketCatalog {
+    const c = catalogOf(event);
+    if (!c) throw new ValidationError(event.seating === "GENERAL" ? "This show has no tickets set up yet." : "This hall layout is damaged — please edit the hall again.");
+    return c;
   }
   private async startsAt(tenantId: string, date: string, time: string) {
     const at = zonedDateTimeToUtc(date, time, await this.settings.timezone(tenantId));
@@ -640,7 +804,7 @@ export function isUniqueViolation(err: unknown) {
 }
 
 // اللي بيرجع للعميل/التاجر (من غير hash التوكن)
-export function publicOrder(o: SeatOrderRow) {
+export function publicOrder(o: SeatOrderRow, cat?: TicketCatalog | null) {
   const { holdTokenHash: _h, myFatoorahPaymentUrl: _u, ...rest } = o;
-  return { ...rest, amount: Number(o.amount), subtotal: Number(o.subtotal), discount: Number(o.discount), reference: shortReference(o.id), seatLabels: o.seatIds.map(seatLabel) };
+  return { ...rest, amount: Number(o.amount), subtotal: Number(o.subtotal), discount: Number(o.discount), reference: shortReference(o.id), seatLabels: o.seatIds.map((id) => (cat ? cat.label(id) : isGaSeat(id) ? gaTypeOf(id) ?? id : seatLabel(id))) };
 }

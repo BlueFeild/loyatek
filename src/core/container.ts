@@ -3,6 +3,7 @@ import { SeatRepository } from "../modules/seats/seat.repository";
 import { SeatBookingService } from "../modules/seats/seat-booking.service";
 import { SeatSettingsStore, SeatTicketNotifier, TenantSeatPayments } from "../modules/seats/seat-adapters";
 import { TicketsAdminService } from "../modules/seats/tickets-admin.service";
+import { TicketManageService } from "../modules/seats/ticket-manage";
 import { CreditRepository } from "../modules/credits/credit.repository";
 import { CreditService } from "../modules/credits/credit.service";
 import { TrialCreditsService } from "../modules/credits/trial-credits";
@@ -183,6 +184,8 @@ export const container = {
   // التذاكر والمقاعد (مسرح / VIP) - خدمة tickets
   seats,
   seatSettings,
+  // صفحة "تذكرتي": العميل يلغي/يحوّل تذكرته
+  ticketManage: new TicketManageService(seatRepository, seatSettings, (tenantId, eventId) => seats.notifyWaitlist(tenantId, eventId)),
   ticketsAdmin: new TicketsAdminService(seatRepository, seats, seatSettings, new TenantSeatPayments()),
   // بوابة الدفع SkipCash (اشتراكات المنصة + حسابات التجار) - المفاتيح من Railway / متشفّرة في الداتابيز
   skipcash: new SkipCashService(new HttpSkipCashApi(), new PrismaSkipCashCredentialStore(prisma), publicApiBaseUrl),

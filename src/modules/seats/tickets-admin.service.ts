@@ -7,6 +7,7 @@ import { shortReference } from "../payment-settings/payment-methods";
 import { allSeats, priceSeats, readLayout, seatLabel, SeatLayoutError } from "./seat-layout";
 import { priceOrder, promoInput } from "./seat-pricing";
 import { readQuestions } from "./seat-questions";
+import { catalogOf, ticketsSummary, pickGaSeats, quantitiesProblem, readTicketTypes, remainingByType } from "./seat-catalog";
 import { isUniqueViolation, publicOrder, readLayoutSafe, type SeatBookingService, type SeatPayments } from "./seat-booking.service";
 import type { SeatRepository } from "./seat.repository";
 import type { SeatSettingsStore } from "./seat-adapters";
@@ -27,10 +28,18 @@ export const settingsInput = z.object({
   pageTemplate: z.enum(BOOKING_TEMPLATES).optional(),
   pageStyle: pageStyleSchema.nullable().optional(),
   coverDataUrl: imageDataUrl(COVER_MAX_CHARS, "The cover photo").nullable().optional(),
+  // رسايل الواتساب + اللي العميل يقدر يعمله في صفحة تذكرته
+  waNotify: z.boolean().optional(),
+  waTemplateLang: z.enum(["en", "ar"]).optional(),
+  customerCanCancel: z.boolean().optional(),
+  cancelHours: z.number().int().min(0).max(720).optional(),
+  allowTransfer: z.boolean().optional(),
 });
 
 export const sellInput = z.object({
-  seatIds: z.array(z.string().max(12)).min(1).max(100),
+  // بكراسي: أرقام الكراسي. دخول عام: العدد من كل نوع {typeId: n}
+  seatIds: z.array(z.string().max(12)).max(100).default([]),
+  quantities: z.record(z.string().max(16), z.number().int().min(0).max(100)).optional(),
   // SALE = بيع على الباب (اتدفع)، COMP = تذكرة مجانية (VIP/راعي/ضيف)
   kind: z.enum(["SALE", "COMP"]),
   customerName: z.string().trim().min(2).max(80),
@@ -68,6 +77,11 @@ export class TicketsAdminService {
       pageTemplate: own?.pageTemplate ?? "bluefield",
       pageStyle: own?.pageStyle ?? null,
       coverDataUrl: own?.coverDataUrl ?? null,
+      waNotify: own?.waNotify ?? true,
+      waTemplateLang: own?.waTemplateLang ?? brand.lang,
+      customerCanCancel: own?.customerCanCancel ?? false,
+      cancelHours: own?.cancelHours ?? 24,
+      allowTransfer: own?.allowTransfer ?? false,
       effective: { ...brand, timezone: tz },
     };
   }
@@ -114,8 +128,10 @@ export class TicketsAdminService {
   async sell(tenantId: string, eventId: string, input: z.infer<typeof sellInput>) {
     const event = await this.seats.requireEvent(tenantId, eventId);
     if (event.status === "CANCELLED") throw new AppError(409, "EVENT_CANCELLED", "This show is cancelled.");
+    if (event.seating === "GENERAL") return this.sellGeneral(tenantId, event, input);
     const layout = readLayout(event.layout);
     let ids: string[];
+    if (!input.seatIds.length) throw new ValidationError("Please pick at least one seat.");
     try {
       ids = priceSeats(layout, input.seatIds).seats.map((s) => s.id);
     } catch (e) {
@@ -123,6 +139,38 @@ export class TicketsAdminService {
       throw e;
     }
     await this.repo.releaseExpired(eventId, this.now());
+    return this.createDirectOrder(tenantId, event, ids, input, layout);
+  }
+
+  // دخول عام على الباب: نفس فكرة الحجز الأونلاين (أرقام فاضية + إعادة لو اتصادمنا)، من غير حد أقصى للطلب
+  private async sellGeneral(tenantId: string, event: Awaited<ReturnType<SeatBookingService["requireEvent"]>>, input: z.infer<typeof sellInput>) {
+    const types = readTicketTypes(event.ticketTypes);
+    const quantities = input.quantities ?? {};
+    await this.repo.releaseExpired(event.id, this.now());
+    for (let attempt = 0; attempt < 6; attempt++) {
+      const taken = await this.repo.takenSeats(event.id);
+      const problem = quantitiesProblem(types, quantities, remainingByType(types, taken), { maxPerOrder: 100, now: this.now(), ignoreSalesEnd: true });
+      if (problem) throw new AppError(/sold out|are left/.test(problem) ? 409 : 400, /sold out|are left/.test(problem) ? "TICKETS_SOLD_OUT" : "VALIDATION_ERROR", problem);
+      const ids = pickGaSeats(types, quantities, new Set(taken));
+      if (!ids) continue;
+      try {
+        return await this.createDirectOrder(tenantId, event, ids, input, this.seats.cat(event), true);
+      } catch (e) {
+        if (!(e instanceof AppError && e.code === "SEATS_TAKEN")) throw e;
+      }
+    }
+    throw new AppError(409, "TICKETS_SOLD_OUT", "These tickets were just booked — please try again.");
+  }
+
+  private async createDirectOrder(
+    tenantId: string,
+    event: Awaited<ReturnType<SeatBookingService["requireEvent"]>>,
+    ids: string[],
+    input: z.infer<typeof sellInput>,
+    layout: Parameters<typeof priceOrder>[0],
+    general = false
+  ) {
+    const eventId = event.id;
     const price = priceOrder(layout, ids, { earlyBird: { pct: event.earlyBirdPct, endsAt: event.earlyBirdEndsAt }, now: this.now() });
     const comp = input.kind === "COMP";
     const amount = comp ? 0 : price.amount;
@@ -144,10 +192,10 @@ export class TicketsAdminService {
         ticketCode: crypto.randomBytes(10).toString("hex").toUpperCase(),
       });
       if (input.sendTicket && (order.customerPhone || order.customerEmail)) await this.seats.notifyConfirmed(order);
-      return publicOrder(order);
+      return publicOrder(order, catalogOf(event));
     } catch (e) {
       if (isUniqueViolation(e)) {
-        throw Object.assign(new AppError(409, "SEATS_TAKEN", "One of these seats was just booked — please pick again."), { details: { taken: await this.repo.takenSeats(eventId) } });
+        throw Object.assign(new AppError(409, "SEATS_TAKEN", "One of these seats was just booked — please pick again."), { details: { taken: general ? [] : await this.repo.takenSeats(eventId) } });
       }
       throw e;
     }
@@ -167,7 +215,7 @@ export class TicketsAdminService {
       if (!at) throw new ValidationError("Please enter a valid date and time.");
       if (existing.has(at.getTime())) continue; // نفس الميعاد موجود
       existing.add(at.getTime());
-      const layout = readLayout(src.layout);
+      const layout = src.seating === "GENERAL" ? {} : readLayout(src.layout);
       created.push(
         await this.repo.createEvent({
           tenantId,
@@ -177,6 +225,8 @@ export class TicketsAdminService {
           imageDataUrl: src.imageDataUrl,
           startsAt: at,
           layout,
+          seating: src.seating,
+          ticketTypes: src.seating === "GENERAL" ? readTicketTypes(src.ticketTypes) : [],
           status: src.status,
           maxPerOrder: src.maxPerOrder,
           holdMinutes: src.holdMinutes,
@@ -209,13 +259,14 @@ export class TicketsAdminService {
   // ================= التقرير =================
   async report(tenantId: string, eventId: string) {
     const event = await this.seats.requireEvent(tenantId, eventId);
-    const layout = readLayoutSafe(event.layout);
+    const cat = catalogOf(event);
     const [orders, tz, waitlist] = await Promise.all([this.repo.listOrders(tenantId, eventId), this.store.timezone(tenantId), this.repo.listWaitlist(tenantId, eventId)]);
-    const tierOf = new Map(layout ? allSeats(layout).map((s) => [s.id, s.tier]) : []);
-    const priceOf = new Map(layout ? layout.tiers.map((t) => [t.id, t.price]) : []);
-    const capacity = layout ? allSeats(layout).filter((s) => !s.blocked).length : 0;
+    // (بيشتغل للكراسي وللدخول العام: الفئة = نوع التذكرة)
+    const tierOf = { get: (id: string) => cat?.tierOf(id) };
+    const priceOf = new Map((cat?.tiers ?? []).map((t) => [t.id, t.price]));
+    const capacity = cat?.capacity ?? 0;
 
-    const tiers = new Map((layout?.tiers ?? []).map((t) => [t.id, { id: t.id, name: t.name, color: t.color, seats: allSeats(layout!).filter((s) => s.tier === t.id && !s.blocked).length, sold: 0, pending: 0, comp: 0, revenue: 0 }]));
+    const tiers = new Map((cat?.tiers ?? []).map((t) => [t.id, { id: t.id, name: t.name, color: t.color, seats: t.capacity, sold: 0, pending: 0, comp: 0, revenue: 0 }]));
     const channels = Object.fromEntries(CHANNELS.map((c) => [c, { orders: 0, seats: 0, revenue: 0 }])) as Record<string, { orders: number; seats: number; revenue: number }>;
     const methods = new Map<string, { orders: number; revenue: number }>();
     const promos = new Map<string, { code: string; orders: number; discount: number }>();
@@ -261,7 +312,7 @@ export class TicketsAdminService {
     }
     const r6 = (v: number) => Math.round(v * 1e6) / 1e6;
     return {
-      event: { id: event.id, title: event.title, local: utcToZonedParts(event.startsAt, tz), status: event.status },
+      event: { id: event.id, title: event.title, local: utcToZonedParts(event.startsAt, tz), status: event.status, seating: event.seating },
       capacity, sold, pending, checkedIn, cancelled,
       free: Math.max(0, capacity - sold - pending),
       revenue: r6(revenue), discount: r6(discount), awaitingMoney: r6(awaitingMoney),
@@ -278,9 +329,9 @@ export class TicketsAdminService {
   async ordersCsv(tenantId: string, eventId: string) {
     const event = await this.seats.requireEvent(tenantId, eventId);
     const [orders, tz] = await Promise.all([this.repo.listOrders(tenantId, eventId), this.store.timezone(tenantId)]);
-    const layout = readLayoutSafe(event.layout);
-    const tierOf = new Map(layout ? allSeats(layout).map((s) => [s.id, s.tier]) : []);
-    const tierName = new Map((layout?.tiers ?? []).map((t) => [t.id, t.name]));
+    const cat = catalogOf(event);
+    const tierOf = { get: (id: string) => cat?.tierOf(id) };
+    const tierName = new Map((cat?.tiers ?? []).map((t) => [t.id, t.name]));
     const questions = readQuestions(event.questions);
     const header = ["Reference", "Name", "Phone", "Email", "Seats", "Levels", "Channel", "Status", "Payment", "Method", "Currency", "Full price", "Discount", "Paid amount", "Promo code", "Note", ...questions.map((q) => q.label), "Checked in", "Booked at"];
     const lines = [header];
@@ -291,7 +342,7 @@ export class TicketsAdminService {
       const inAt = o.checkedInAt ? utcToZonedParts(o.checkedInAt, tz) : null;
       lines.push([
         shortReference(o.id), o.customerName ?? "", o.customerPhone ?? "", o.customerEmail ?? "",
-        o.seatIds.map(seatLabel).join(" "),
+        cat?.general ? ticketsSummary(cat, o.seatIds).join(", ") : o.seatIds.map(seatLabel).join(" "),
         Array.from(new Set(o.seatIds.map((id) => tierName.get(tierOf.get(id) ?? "") ?? ""))).join(" / "),
         o.channel, o.status, o.paymentStatus, o.paymentMethodLabel ?? "", amt.currency,
         String(full.amount), String(disc.amount), String(amt.amount), o.promoCode ?? "", o.note ?? "",

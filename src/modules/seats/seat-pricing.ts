@@ -1,5 +1,9 @@
 import { z } from "zod";
-import { allSeats, seatLabel, type SeatLayout } from "./seat-layout";
+import { seatLabel, type SeatLayout } from "./seat-layout";
+import { catalogFromLayout, type TicketCatalog } from "./seat-catalog";
+
+// (بيشتغل على شكل قاعة أو "كتالوج" تذاكر الدخول العام)
+const asCatalog = (l: SeatLayout | TicketCatalog): TicketCatalog => ("tierOf" in l ? l : catalogFromLayout(l));
 
 // حساب سعر التذاكر (منطق نقي - متغطي باختبارات): سعر مبكر + كود خصم.
 // كل الأرقام بالدولار. subtotal = السعر الكامل، amount = اللي العميل هيدفعه.
@@ -69,16 +73,17 @@ export interface PricedOrder {
 }
 
 // السعر النهائي لمجموعة كراسي: (السعر - السعر المبكر) - الكود
-export function priceOrder(layout: SeatLayout, seatIds: string[], opts: { earlyBird?: EarlyBird; promo?: PromoRule | null; now: Date }): PricedOrder {
-  const tierOf = new Map(allSeats(layout).map((s) => [s.id, s.tier]));
-  const price = new Map(layout.tiers.map((t) => [t.id, t.price]));
+export function priceOrder(layout: SeatLayout | TicketCatalog, seatIds: string[], opts: { earlyBird?: EarlyBird; promo?: PromoRule | null; now: Date }): PricedOrder {
+  const cat = asCatalog(layout);
+  const tierOf = { get: (id: string) => cat.tierOf(id) };
+  const price = new Map(cat.tiers.map((t) => [t.id, t.price]));
   const eb = opts.earlyBird ? earlyBirdActive(opts.earlyBird, opts.now) : 0;
   let subtotal = 0;
   let afterEarly = 0;
   let eligible = 0;
   for (const id of seatIds) {
     const tier = tierOf.get(id);
-    if (!tier) throw new Error(`Seat ${seatLabel(id)} doesn't exist.`);
+    if (!tier) throw new Error(`Seat ${seatLabel(id)} doesn't exist.`.replace("Seat " + seatLabel(id), cat.general ? "This ticket" : "Seat " + seatLabel(id)));
     const full = price.get(tier) ?? 0;
     const p = full * (1 - eb / 100);
     subtotal += full;
@@ -94,8 +99,8 @@ export function priceOrder(layout: SeatLayout, seatIds: string[], opts: { earlyB
 }
 
 // الكود بيخص الكراسي دي أصلًا؟
-export function promoAppliesTo(layout: SeatLayout, seatIds: string[], promo: PromoRule): boolean {
+export function promoAppliesTo(layout: SeatLayout | TicketCatalog, seatIds: string[], promo: PromoRule): boolean {
   if (promo.tierIds.length === 0) return true;
-  const tierOf = new Map(allSeats(layout).map((s) => [s.id, s.tier]));
-  return seatIds.some((id) => promo.tierIds.includes(tierOf.get(id) ?? ""));
+  const cat = asCatalog(layout);
+  return seatIds.some((id) => promo.tierIds.includes(cat.tierOf(id) ?? ""));
 }
