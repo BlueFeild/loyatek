@@ -5,6 +5,7 @@ import { prisma } from "../../config/db";
 import { renderTemplateBody, sendBookingTemplate, templateParams, type LoyaltyTemplatePurpose, type TemplateLang } from "../whatsapp/booking-templates";
 import { getOrCreateWhatsappSettings, recordWhatsappMessage, sendWhatsappTextMessage } from "../whatsapp/whatsapp.service";
 import { progressText, walletCardUrl } from "./wallet-card";
+import { sendAutoSms } from "../sms/sms-auto";
 
 export type LoyaltyNotifyResult = "template" | "text" | "failed" | "not_connected" | "off";
 
@@ -35,8 +36,11 @@ export async function sendCardLink(tenantId: string, customerId: string, opts: {
   const { tenant, ws, lang } = await context(tenantId);
   const customer = await prisma.walletCustomer.findFirst({ where: { id: customerId, tenantId } });
   if (!tenant?.slug || !customer) return "failed";
-  if (!opts.force && ws && ws.waNotify === false) return "off";
-  return send(tenantId, "LOYALTY_CARD", lang, customer, { customer_name: clean(customer.name), business: clean(tenant.name), link: walletCardUrl(tenant.slug, customer.id) });
+  const link = walletCardUrl(tenant.slug, customer.id);
+  const r = !opts.force && ws && ws.waNotify === false ? "off" : await send(tenantId, "LOYALTY_CARD", lang, customer, { customer_name: clean(customer.name), business: clean(tenant.name), link }).catch(() => "failed" as const);
+  // SMS تلقائي بلينك الكارت (لو التاجر مفعّله). من زرار التاجر = مرة كمان، تلقائي = مرة واحدة للعميل
+  await sendAutoSms(tenantId, "wallet_card", customer.phone, { name: clean(customer.name), business: clean(tenant.name), link }, { whatsappDelivered: r === "template" || r === "text", ref: opts.force ? null : customer.id });
+  return r;
 }
 
 // بعد ختم: لو كسب هدية ← "هديتك جاهزة"، غير كده ← "ختم جديد X من Y"

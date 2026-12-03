@@ -25,7 +25,8 @@ function shortError(text: string): string {
 export class TwilioSmsProvider implements SmsProvider {
   readonly name = "twilio";
   constructor(
-    private readonly cfg: { accountSid: string; authToken: string; from?: string; messagingServiceSid?: string; baseUrl?: string }
+    // statusCallbackUrl = Twilio بيبلّغنا بالتوصيل هنا (DELIVERED / FAILED)
+    private readonly cfg: { accountSid: string; authToken: string; from?: string; messagingServiceSid?: string; baseUrl?: string; statusCallbackUrl?: string }
   ) {}
 
   async send({ to, body, sender }: SmsSendInput): Promise<SmsSendResult> {
@@ -33,6 +34,7 @@ export class TwilioSmsProvider implements SmsProvider {
     const form = new URLSearchParams({ To: `+${to}`, Body: body });
     if (this.cfg.messagingServiceSid) form.set("MessagingServiceSid", this.cfg.messagingServiceSid);
     else form.set("From", sender || this.cfg.from || "");
+    if (this.cfg.statusCallbackUrl) form.set("StatusCallback", this.cfg.statusCallbackUrl);
     try {
       const res = await fetch(`${base}/2010-04-01/Accounts/${encodeURIComponent(this.cfg.accountSid)}/Messages.json`, {
         method: "POST",
@@ -54,6 +56,23 @@ export class TwilioSmsProvider implements SmsProvider {
   }
 }
 
+// عنوان الـ webhooks العام اللي Twilio بينادي عليه (نفس العنوان بالظبط بيدخل في التوقيع)
+export function twilioWebhookBase(env: NodeJS.ProcessEnv = process.env): string {
+  const own = env.TWILIO_WEBHOOK_BASE_URL?.trim().replace(/\/+$/, "");
+  if (own) return own;
+  const configured = env.PUBLIC_API_BASE_URL?.trim().replace(/\/+$/, "");
+  if (configured) return configured;
+  const railway = env.RAILWAY_PUBLIC_DOMAIN?.trim();
+  return railway ? `https://${railway}` : `http://localhost:${env.PORT || 4000}`;
+}
+export function twilioStatusUrl(env: NodeJS.ProcessEnv = process.env) {
+  return `${twilioWebhookBase(env)}/api/public/sms/twilio/status`;
+}
+export function twilioInboundUrl(env: NodeJS.ProcessEnv = process.env) {
+  return `${twilioWebhookBase(env)}/api/public/sms/twilio/inbound`;
+}
+
+// TODO: تقارير توصيل Infobip (notifyUrl) لسه مش معمولة - Twilio بس دلوقتي
 // Infobip: POST {base}/sms/2/text/advanced بهيدر "App <key>"
 export class InfobipSmsProvider implements SmsProvider {
   readonly name = "infobip";
@@ -117,7 +136,7 @@ export function providerFromEnv(env: NodeJS.ProcessEnv = process.env): SmsProvid
     const from = env.TWILIO_FROM?.trim();
     const messagingServiceSid = env.TWILIO_MESSAGING_SERVICE_SID?.trim();
     if (!accountSid || !authToken || (!from && !messagingServiceSid)) return null;
-    return new TwilioSmsProvider({ accountSid, authToken, from, messagingServiceSid, baseUrl: env.TWILIO_BASE_URL?.trim() });
+    return new TwilioSmsProvider({ accountSid, authToken, from, messagingServiceSid, baseUrl: env.TWILIO_BASE_URL?.trim(), statusCallbackUrl: twilioStatusUrl(env) });
   }
   if (kind === "infobip") {
     const baseUrl = env.INFOBIP_BASE_URL?.trim();

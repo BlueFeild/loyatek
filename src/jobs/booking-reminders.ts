@@ -4,6 +4,7 @@ import { isValidTimeZone, zonedDateHourToUtc } from "../utils/timezone";
 import { confirmsOnOrder } from "../modules/payment-settings/payment-methods";
 import { getApprovedBookingTemplate, sendBookingTemplate, type TemplateLang } from "../modules/whatsapp/booking-templates";
 import { isShuttingDown } from "../utils/shutdown";
+import { sendAutoSms, smsAutoService } from "../modules/sms/sms-auto";
 
 // تذكير واتساب تلقائي قبل الميعاد (افتراضيًا 24 ساعة) بالقالب المعتمد
 // BOOKING_REMINDER. بيشتغل كل 5 دقايق جوه السيرفر. كل حجز بياخد تذكير
@@ -33,7 +34,9 @@ export async function runBookingReminders(now: Date = new Date()) {
     const tz = isValidTimeZone(settings.timezone) ? settings.timezone : "Asia/Qatar";
     const lang: TemplateLang = settings.waTemplateLang === "ar" ? "ar" : "en";
     // من غير قالب تذكير معتمد مانلمسش الحجوزات خالص (عشان تتبعت أول ما يتعتمد)
-    if (!(await getApprovedBookingTemplate(settings.tenantId, "BOOKING_REMINDER", lang))) continue;
+    // (إلا لو التاجر مفعّل تذكير SMS - ساعتها الـ SMS بيتبعت لوحده)
+    const hasTemplate = !!(await getApprovedBookingTemplate(settings.tenantId, "BOOKING_REMINDER", lang));
+    if (!hasTemplate && !(await smsReminderOn(settings.tenantId))) continue;
     // الحجوزات من امبارح لحد بعد (ساعات التذكير + يومين) - نطاق صغير بس
     const from = new Date(now.getTime() - 24 * 3600 * 1000);
     const to = new Date(now.getTime() + (settings.reminderHoursBefore + 48) * 3600 * 1000);
@@ -55,7 +58,7 @@ export async function runBookingReminders(now: Date = new Date()) {
       // حجز الإرسال (عشان لو فيه نسختين من السيرفر مايتبعتش مرتين)
       const claimed = await prisma.booking.updateMany({ where: { id: b.id, reminderSentAt: null }, data: { reminderSentAt: now } });
       if (claimed.count !== 1 || decision === "skip") continue;
-      const result = await sendBookingTemplate(
+      const result = !hasTemplate ? null : await sendBookingTemplate(
         settings.tenantId,
         "BOOKING_REMINDER",
         lang,
@@ -63,11 +66,24 @@ export async function runBookingReminders(now: Date = new Date()) {
         { name: b.customerName, business: settings.brandName, resource: b.resource.name, services: (b.services ?? []).join(", ") || "Appointment", date: formatCalendarDate(b.date), time: `${String(b.hour).padStart(2, "0")}:${String(b.minute ?? 0).padStart(2, "0")}` },
         b.customerName
       );
-      if (result?.ok) sent++;
-      else failed++;
+      if (hasTemplate) {
+        if (result?.ok) sent++;
+        else failed++;
+      }
+      // SMS تلقائي (دايمًا أو بس لو الواتساب ماوصلش) - مابيوقفش أي حاجة
+      await sendAutoSms(settings.tenantId, "booking_reminder", b.customerPhone, { name: b.customerName, business: settings.brandName, date: formatCalendarDate(b.date), time: `${String(b.hour).padStart(2, "0")}:${String(b.minute ?? 0).padStart(2, "0")}` }, { whatsappDelivered: !!result?.ok, ref: b.id });
     }
   }
   return { sent, failed };
+}
+
+async function smsReminderOn(tenantId: string) {
+  try {
+    const v = await smsAutoService.view(tenantId);
+    return v.events.some((e) => e.event === "booking_reminder" && e.enabled);
+  } catch {
+    return false;
+  }
 }
 
 let timer: NodeJS.Timeout | null = null;

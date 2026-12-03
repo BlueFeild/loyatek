@@ -34,6 +34,8 @@ interface Audience {
 // خدمة الـ SMS: الرصيد (خصم قبل الإرسال واسترجاع لو فشل)، رسالة واحدة، حملات (دلوقتي/مجدولة)
 export class SmsService {
   private readonly running = new Map<string, Promise<void>>();
+  // الروابط المختصرة (sms-links.ts): بيتوصّل في sms.module.ts - null في التيستات
+  linkRenderer: ((campaignId: string) => Promise<((body: string, phone: string) => string) | null>) | null = null;
   private readonly limits: typeof SMS_LIMITS;
 
   constructor(
@@ -81,6 +83,8 @@ export class SmsService {
     if (!body) throw new ValidationError("Please write the message.");
     if (body.length > SMS_BODY_MAX) throw new ValidationError(`The message is too long (max ${SMS_BODY_MAX} characters).`);
     const { segments } = countSegments(body);
+    // العميل بعت STOP قبل كده = مانبعتلوش (ومانخصمش حاجة)
+    if (await this.store.smsOptedOut?.(tenantId, to)) throw new AppError(409, "SMS_OPTED_OUT", "This customer replied STOP, so they don't get SMS from you anymore.");
 
     const id = randomUUID();
     if (!(await this.store.spend(tenantId, segments, { reason: "SEND", refId: id, userId, note: "Single SMS" }))) {
@@ -248,6 +252,10 @@ export class SmsService {
       campaign: this.view(c),
       sent: sent.length,
       failed: messages.filter((m) => m.status === "FAILED").length,
+      // تقرير التوصيل من المزوّد (Twilio): وصلت فعلًا للتليفون
+      delivered: messages.filter((m) => m.status === "DELIVERED").length,
+      // اتبعتت واتخصمت، بس شبكة الموبايل ماوصّلتهاش (Twilio قال undelivered) - دي مابترجعش للرصيد
+      undelivered: (messages as { status: string; errorCode?: string | null }[]).filter((m) => m.status === "FAILED" && m.errorCode).length,
       queued: messages.filter((m) => m.status === "QUEUED").length,
       segments: sent.reduce((s, m) => s + m.segments, 0),
       messages,
@@ -308,6 +316,7 @@ export class SmsService {
     }
     // تنظيف + بدون تكرار + (لو الحملة اتبعتت قبل كده وفشلت) من غير اللي وصلتهم خلاص
     const sent = c.status === "DRAFT" ? new Set<string>() : await this.store.sentPhonesForCampaign(c.id);
+    const shorten = this.linkRenderer ? await this.linkRenderer(c.id) : null;
     const seen = new Set<string>();
     const recipients: Audience["recipients"] = [];
     let alreadySent = 0;
@@ -319,7 +328,8 @@ export class SmsService {
         alreadySent++;
         continue;
       }
-      const body = renderSmsBody(c.body, r.name ?? "");
+      const plain = renderSmsBody(c.body, r.name ?? "");
+      const body = shorten ? shorten(plain, phone) : plain;
       recipients.push({ phone, name: r.name ?? "", body, segments: Math.max(1, countSegments(body).segments) });
     }
     return { recipients, skippedOptedOut, alreadySent, totalSegments: recipients.reduce((s, r) => s + r.segments, 0) };

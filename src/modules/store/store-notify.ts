@@ -6,6 +6,7 @@ import { formatUsdAs, getTenantMoney } from "../../utils/money";
 import { frontendBaseUrl } from "../booking/booking-manage-link";
 import { renderTemplateBody, sendBookingTemplate, templateParams, type StoreTemplatePurpose, type TemplateLang } from "../whatsapp/booking-templates";
 import { getOrCreateWhatsappSettings, recordWhatsappMessage, sendWhatsappTextMessage } from "../whatsapp/whatsapp.service";
+import { sendAutoSms } from "../sms/sms-auto";
 
 export type StoreNotifyResult = "template" | "text" | "failed" | "not_connected" | "off" | "already";
 type Kind = "received" | "shipped" | "delivered";
@@ -97,6 +98,19 @@ export function onOrderPlaced(tenantId: string, orderId: string) {
 }
 
 export function onOrderStatus(tenantId: string, orderId: string, status: string) {
-  if (status === "SHIPPED") void notifyCustomer(tenantId, orderId, "shipped").catch(() => {});
+  if (status === "SHIPPED") {
+    void notifyCustomer(tenantId, orderId, "shipped")
+      .catch(() => "failed" as const)
+      .then((r) => smsShipped(tenantId, orderId, r === "template" || r === "text" || r === "already"))
+      .catch(() => {});
+  }
   if (status === "DELIVERED") void notifyCustomer(tenantId, orderId, "delivered").catch(() => {});
+}
+
+// SMS تلقائي "طلبك اتشحن" (لو التاجر مفعّله) - بعد محاولة الواتساب
+async function smsShipped(tenantId: string, orderId: string, whatsappDelivered: boolean) {
+  const { tenant, business } = await context(tenantId);
+  const o = await prisma.storeOrder.findFirst({ where: { id: orderId, tenantId }, select: { id: true, number: true, customerName: true, customerPhone: true, trackingUrl: true } });
+  if (!o || !tenant?.slug) return;
+  await sendAutoSms(tenantId, "store_shipped", o.customerPhone, { name: o.customerName, business, number: String(o.number), link: o.trackingUrl || storeOrderUrl(tenant.slug, o.id) }, { whatsappDelivered, ref: o.id });
 }

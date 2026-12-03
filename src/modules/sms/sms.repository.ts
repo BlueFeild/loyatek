@@ -2,9 +2,10 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "../../config/db";
 import type { Recipient } from "./sms-text";
 import { openTenantIds } from "../../utils/account-access";
+import { isSmsOptedOut, smsOptedOutSet } from "./sms-opt-out";
 
 // كل كلام قاعدة البيانات لخدمة الـ SMS هنا بس (الخدمة بتكلّم الواجهة SmsStore)
-export type CreditReason = "GRANT" | "SEND" | "REFUND" | "SUBSCRIPTION" | "TRIAL";
+export type CreditReason = "GRANT" | "SEND" | "REFUND" | "SUBSCRIPTION" | "TRIAL" | "PACK";
 export interface LedgerEntry {
   reason: CreditReason;
   refId?: string | null;
@@ -94,6 +95,8 @@ export interface SmsStore {
 
   audienceByTags(tenantId: string, tags: string[], match: "any" | "all"): Promise<{ recipients: Recipient[]; optedOut: number }>;
   optedOutPhones(tenantId: string, phones: string[]): Promise<Set<string>>;
+  // العميل بعت STOP على SMS (اختياري في الاختبارات)
+  smsOptedOut?(tenantId: string, phone: string): Promise<boolean>;
   tagCounts(tenantId: string): Promise<{ tags: { tag: string; count: number }[]; contacts: number; optedOut: number }>;
 }
 
@@ -185,7 +188,7 @@ export class PrismaSmsStore implements SmsStore {
         orderBy: { createdAt: "desc" },
         skip: (q.page - 1) * q.pageSize,
         take: q.pageSize,
-        select: { id: true, campaignId: true, to: true, body: true, segments: true, status: true, error: true, createdAt: true },
+        select: { id: true, campaignId: true, to: true, body: true, segments: true, status: true, error: true, errorCode: true, deliveredAt: true, createdAt: true },
       }),
       prisma.smsMessage.count({ where }),
     ]);
@@ -206,7 +209,7 @@ export class PrismaSmsStore implements SmsStore {
       where: { tenantId, campaignId },
       orderBy: { createdAt: "asc" },
       take,
-      select: { id: true, to: true, segments: true, status: true, error: true, createdAt: true },
+      select: { id: true, to: true, segments: true, status: true, error: true, errorCode: true, deliveredAt: true, createdAt: true },
     });
   }
 
@@ -312,13 +315,23 @@ export class PrismaSmsStore implements SmsStore {
       }),
       prisma.whatsappContact.count({ where: { tenantId, optedOut: true, tags: tagFilter } }),
     ]);
-    return { recipients: rows.map((r) => ({ phone: r.phone, name: r.name ?? "" })), optedOut };
+    // + اللي بعتوا STOP على SMS
+    const smsOut = await smsOptedOutSet(tenantId, rows.map((r) => r.phone));
+    const kept = rows.filter((r) => !smsOut.has(r.phone));
+    return { recipients: kept.map((r) => ({ phone: r.phone, name: r.name ?? "" })), optedOut: optedOut + (rows.length - kept.length) };
+  }
+
+  smsOptedOut(tenantId: string, phone: string) {
+    return isSmsOptedOut(tenantId, phone);
   }
 
   async optedOutPhones(tenantId: string, phones: string[]) {
     if (phones.length === 0) return new Set<string>();
     const rows = await prisma.whatsappContact.findMany({ where: { tenantId, optedOut: true, phone: { in: phones } }, select: { phone: true } });
-    return new Set(rows.map((r) => r.phone));
+    const out = new Set(rows.map((r) => r.phone));
+    // + اللي بعتوا STOP على SMS
+    for (const p of await smsOptedOutSet(tenantId, phones)) out.add(p);
+    return out;
   }
 
   async tagCounts(tenantId: string) {

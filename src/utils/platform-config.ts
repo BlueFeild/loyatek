@@ -1,4 +1,5 @@
 import { prisma } from "../config/db";
+import { readSmsPacks, type SmsPack } from "../modules/sms/sms-packs";
 import { normalizeModules } from "./modules";
 import { EXTRA_COMPANY_BASE_MONTHLY_PRICE, MODULE_PRICES, YEARLY_DISCOUNT, type Pricing } from "../modules/checkout/pricing";
 import { isModuleActive, isTrialActive } from "./modules";
@@ -42,6 +43,8 @@ export interface PlatformConfig {
   // حماية فلوس الإعلانات (تمويل البوست): أقصى ميزانية يومية بالدولار وأقصى مدة بالأيام
   adsMaxDailyBudgetUsd: number;
   adsMaxDays: number;
+  // باقات رسايل SMS الإضافية (السعر بالدولار)
+  smsPacks: SmsPack[];
   discounts: DiscountRule[];
   regions: PricingRegion[];
 }
@@ -124,6 +127,7 @@ export async function getPlatformConfig(): Promise<PlatformConfig> {
     aiYearlyCredits: row?.aiYearlyCredits ?? AI_MODULE_MONTHLY_CREDITS * 12,
     adsMaxDailyBudgetUsd: row?.adsMaxDailyBudgetUsd ?? 100,
     adsMaxDays: row?.adsMaxDays ?? 30,
+    smsPacks: readSmsPacks((row as { smsPacks?: unknown } | null)?.smsPacks),
     discounts: readDiscounts(row?.moduleDiscounts),
     regions: readRegions(row?.pricingRegions),
   };
@@ -244,4 +248,20 @@ export async function isModuleLive(
 export async function newTrialExpiry(): Promise<Date | null> {
   const days = (await getPlatformConfig()).defaultTrialDays;
   return days > 0 ? new Date(Date.now() + days * 24 * 60 * 60 * 1000) : null;
+}
+
+// باقات رسايل SMS بعملة الدولة (نفس طريقة تحويل أسعار الخدمات) - المصدر الوحيد لسعر الباقة
+export async function getSmsPackPricing(countryRaw?: string | null) {
+  const config = await getPlatformConfig();
+  const p = await getRegionalPricing(countryRaw);
+  const rates = await getRates();
+  return {
+    country: p.country,
+    currency: p.currency,
+    usdRate: p.usdRate,
+    packs: config.smsPacks.map((pk) => ({
+      ...pk,
+      price: p.currency === "USD" ? pk.priceUsd : roundNice(payableAmount(pk.priceUsd, p.currency, rates)),
+    })),
+  };
 }

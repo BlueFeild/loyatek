@@ -10,3 +10,9 @@ export function smsProvider(): SmsProvider | null {
 }
 
 export const smsService = new SmsService(new PrismaSmsStore(), smsProvider);
+
+// الروابط المختصرة: كل حملة ليها لينكات مختصرة بتتبدّل لكل رقم وقت التجهيز
+import { prisma } from "../../config/db";
+import { SmsLinkService } from "./sms-links";
+export const smsLinks = new SmsLinkService(prisma);
+smsService.linkRenderer = (campaignId) => smsLinks.rendererFor(campaignId);

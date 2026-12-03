@@ -1,4 +1,5 @@
 import { Prisma } from "@prisma/client";
+import { sendAutoSmsLater } from "../sms/sms-auto";
 import { answersText, resolveAnswers } from "./booking-questions";
 const DbNull = Prisma.DbNull;
 import { prisma } from "../../config/db";
@@ -215,6 +216,8 @@ async function runBookingConfirmationSideEffects(
   } catch {
     // فشل الإرسال ميوقفش نجاح الحجز نفسه - ده feature إضافي مش أساسي
   }
+  // SMS تلقائي (لو التاجر مفعّله): دايمًا أو بس لو الواتساب ماوصلش
+  sendAutoSmsLater(tenantId, "booking_confirmed", booking.customerPhone, { name: booking.customerName, business: vars.business, date: vars.date, time: vars.time, link: vars.manage_link === "—" ? "" : vars.manage_link }, { whatsappDelivered: whatsappConfirmationSent, ref: booking.id });
 
   // إيميلات (لو Resend متظبط في Railway): للتاجر بكل حجز، وللعميل لو كتب إيميله
   try {

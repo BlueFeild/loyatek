@@ -4,7 +4,8 @@ import { prisma } from "../../config/db";
 import { requireAuth, requireRole } from "../../middleware/auth";
 import { checkoutProvider, moneyForProvider, startSubscriptionPayment, validCheckoutPhone } from "./order-payment";
 import { modulesOrderAmount, extraCompanyAmount } from "./pricing";
-import { getRegionalPricing, pricingForCycle } from "../../utils/platform-config";
+import { getRegionalPricing, getSmsPackPricing, isModuleLive, pricingForCycle } from "../../utils/platform-config";
+import { findPack } from "../sms/sms-packs";
 import { visitorCountry } from "../../utils/visitor-country";
 import { ALL_MODULES, normalizeModules } from "../../utils/modules";
 
@@ -103,6 +104,45 @@ checkoutRouter.post("/extra-company-orders", requireRole("OWNER"), async (req, r
       orderType: "EXTRA_COMPANY",
       extraCompanyName: name,
       extraCompanyIndustry: industry,
+      paymentProvider: provider,
+    },
+  });
+  const started = await startSubscriptionPayment(order, { userId: req.auth!.userId, phone });
+  res.status(started.paymentUrl ? 201 : 200).json(started);
+});
+
+// شراء باقة رسايل SMS إضافية (2026-12-03): السعر من السيرفر بس (platform_settings.smsPacks)،
+// الرصيد بيتضاف مرة واحدة لما الدفع يتأكد (activateSubscriptionOrder)
+const smsPackOrderSchema = z.object({
+  packId: z.string().trim().min(1).max(20),
+  country: z.string().regex(/^[A-Za-z]{2}$/).optional(),
+  phone: z.string().trim().max(30).optional(),
+});
+checkoutRouter.post("/sms-pack-orders", requireRole("OWNER", "ADMIN"), async (req, res) => {
+  const parsed = smsPackOrderSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Please choose a pack." });
+  const { packId, country, phone } = parsed.data;
+  const tenant = await prisma.tenant.findUnique({ where: { id: req.auth!.tenantId } });
+  if (!tenant) return res.status(404).json({ error: "Tenant not found" });
+  // من غير خدمة الـ SMS الرصيد مالوش لازمة
+  if (!(await isModuleLive(tenant, "sms"))) return res.status(409).json({ error: "Subscribe to the SMS service first, then you can buy more messages.", code: "SMS_NOT_SUBSCRIBED" });
+  const { provider } = checkoutProvider();
+  if (provider === "SKIPCASH" && !validCheckoutPhone(phone)) return res.status(400).json(PHONE_REQUIRED);
+  const pricing = await getSmsPackPricing(visitorCountry(req, country).country);
+  const pack = findPack(pricing.packs, packId);
+  if (!pack) return res.status(400).json({ error: "This pack isn't available anymore — please refresh the page.", code: "UNKNOWN_PACK" });
+  const p = pricing.packs.find((x) => x.id === pack.id)!;
+  const money = await moneyForProvider({ ...orderMoney(p.price, pricing), amountUsd: pack.priceUsd }, provider);
+  const order = await prisma.subscriptionOrder.create({
+    data: {
+      tenantId: tenant.id,
+      selectedModules: [],
+      billingCycle: "monthly",
+      ...money,
+      country: pricing.country,
+      orderType: "SMS_PACK",
+      smsPackId: pack.id,
+      smsPackMessages: pack.messages,
       paymentProvider: provider,
     },
   });

@@ -4,6 +4,7 @@
 import { prisma } from "../../config/db";
 import { sendBookingTemplate, type TemplateLang, type TicketTemplatePurpose } from "../whatsapp/booking-templates";
 import { getOrCreateWhatsappSettings, recordWhatsappMessage, sendWhatsappTextMessage } from "../whatsapp/whatsapp.service";
+import { sendAutoSms } from "../sms/sms-auto";
 
 export type TicketNotifyResult = "template" | "text" | "failed" | "not_connected" | "off";
 
@@ -37,7 +38,20 @@ export interface TicketMessage {
   force?: boolean;
 }
 
+// الواتساب الأول، وبعده SMS تلقائي لو التاجر مفعّله (دايمًا أو بس لو الواتساب ماوصلش)
 export async function sendTicketMessage(m: TicketMessage): Promise<TicketNotifyResult> {
+  const r = await sendTicketWhatsapp(m);
+  await sendAutoSms(
+    m.tenantId,
+    m.purpose === "TICKET_REMINDER" ? "ticket_reminder" : "ticket_confirmed",
+    m.customerPhone,
+    { name: m.customerName, event: m.event, date: m.date, time: m.time, seats: m.seats, link: ticketUrl(m.ticketCode) },
+    { whatsappDelivered: r === "template" || r === "text", ref: m.ticketCode }
+  );
+  return r;
+}
+
+async function sendTicketWhatsapp(m: TicketMessage): Promise<TicketNotifyResult> {
   try {
     const settings = await ticketMessageSettings(m.tenantId);
     if (!settings.on && !m.force) return "off";

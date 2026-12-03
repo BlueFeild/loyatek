@@ -6,6 +6,7 @@ import { checkPlatformInvoice } from "./myfatoorah";
 import { container } from "../../core/container";
 import { grantIncludedAiCredits } from "../ai/ai-subscription";
 import { grantIncludedSms } from "../sms/sms-subscription";
+import { grantSmsPack } from "../sms/sms-packs";
 import { getPlatformConfig } from "../../utils/platform-config";
 import { zeroOnUniqueClash } from "../../utils/prisma-errors";
 
@@ -43,6 +44,19 @@ export async function activateSubscriptionOrder(orderId: string) {
     }
     await createNotification({ tenantId: order.tenantId, type: "SUBSCRIPTION_ACTIVATED", title: "Your new company is ready", body: `${newTenant.name} has been created and its services are active.`, link: "/dashboard" }).catch(() => {});
     return { ok: true as const, createdTenantId: newTenant.id, createdTenantName: newTenant.name };
+  }
+
+  // باقة رسايل SMS: القفل + الرصيد في transaction واحدة (مرة واحدة بس لكل طلب)
+  if (order.orderType === "SMS_PACK") {
+    const messages = order.smsPackMessages ?? 0;
+    const added = await prisma.$transaction(async (tx: any) => {
+      const claimed = await tx.subscriptionOrder.updateMany({ where: { id: order.id, status: { in: ["PENDING", "PAID"] } }, data: { status: "ACTIVATED" } });
+      if (claimed.count === 0) return null;
+      return grantSmsPack(tx, order.tenantId, messages, order.id);
+    });
+    if (added === null) return { ok: true as const, alreadyActive: true };
+    await createNotification({ tenantId: order.tenantId, type: "SUBSCRIPTION_ACTIVATED", title: "Your SMS messages were added", body: `${messages} SMS were added to your balance. Thank you!`, link: "/sms" }).catch(() => {});
+    return { ok: true as const, smsAdded: added };
   }
 
   const tenant = order.tenant;

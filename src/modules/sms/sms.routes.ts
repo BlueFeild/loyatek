@@ -5,11 +5,16 @@ import { requireModule } from "../../middleware/module-access";
 import { zodMessage } from "../../utils/validation";
 import { ValidationError } from "../../core/errors";
 import { smsService } from "./sms.module";
+import { smsAutoRouter } from "./sms-auto.routes";
 import { SMS_BODY_MAX } from "./sms-text";
+import { getSmsPackPricing } from "../../utils/platform-config";
+import { visitorCountry } from "../../utils/visitor-country";
 
 // رسايل SMS - الراوترات بس (تحقق zod)، المنطق كله في SmsService
 export const smsRouter = Router();
 smsRouter.use(requireAuth, requireModule("sms"));
+// رسايل تلقائية من الخدمات التانية (2026-12-03)
+smsRouter.use("/auto", smsAutoRouter);
 const canSend = requireRole("OWNER", "ADMIN", "MANAGER");
 
 function parse<S extends z.ZodTypeAny>(schema: S, body: unknown): z.output<S> {
@@ -20,6 +25,11 @@ function parse<S extends z.ZodTypeAny>(schema: S, body: unknown): z.output<S> {
 
 smsRouter.get("/overview", async (req, res) => {
   res.json(await smsService.overview(req.auth!.tenantId));
+});
+
+// باقات الرسايل الإضافية بعملة الدولة (الشراء نفسه من /api/checkout/sms-pack-orders)
+smsRouter.get("/packs", async (req, res) => {
+  res.json(await getSmsPackPricing(visitorCountry(req, req.query.country).country));
 });
 
 smsRouter.get("/settings", async (req, res) => {

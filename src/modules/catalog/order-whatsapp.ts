@@ -4,6 +4,7 @@ import { shortReference } from "../payment-settings/payment-methods";
 import { renderTemplateBody, sendBookingTemplate, templateParams, type TemplateLang } from "../whatsapp/booking-templates";
 import { getOrCreateWhatsappSettings, recordWhatsappMessage, sendWhatsappTextMessage } from "../whatsapp/whatsapp.service";
 import type { OrderReadyNotifier, ReadyNotifyResult, ReadyOrder } from "./order-ready.types";
+import { sendAutoSms } from "../sms/sms-auto";
 
 // Meta بترفض سطور جديدة أو مسافات كتير جوه متغيرات القالب
 export function templateValue(value: string, max = 200) {
@@ -51,7 +52,16 @@ export async function sendOrderReceivedTemplate(
 }
 
 export class WhatsappOrderReadyNotifier implements OrderReadyNotifier {
+  // الواتساب الأول، وبعده SMS تلقائي لو التاجر مفعّله (دايمًا أو بس لو الواتساب ماوصلش)
   async send(order: ReadyOrder): Promise<ReadyNotifyResult> {
+    const result = await this.sendWhatsapp(order).catch((err): ReadyNotifyResult => ({ state: "failed", error: err instanceof Error ? err.message : "Couldn't send the WhatsApp message" }));
+    const { business } = await orderMessageContext(order.tenantId).catch(() => ({ business: "" }));
+    const num = (order as ReadyOrder & { orderNumber?: number | null }).orderNumber;
+    await sendAutoSms(order.tenantId, "order_ready", order.customerPhone, { name: order.customerName, business, number: num ? `#${num}` : shortReference(order.id) }, { whatsappDelivered: result.state === "template" || result.state === "text", ref: order.id });
+    return result;
+  }
+
+  private async sendWhatsapp(order: ReadyOrder): Promise<ReadyNotifyResult> {
     const wa = await getOrCreateWhatsappSettings(order.tenantId);
     if (!(wa.isConnected && wa.metaAccessToken && wa.metaPhoneNumberId)) return { state: "not_connected" };
 

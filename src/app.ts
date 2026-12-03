@@ -31,6 +31,8 @@ import { websiteRouter, publicWebsiteRouter } from "./modules/website/website.ro
 import { websiteDomainRouter, publicWebsiteHostRouter } from "./modules/website/website-domains.routes";
 import { publicStoreRouter, storeRouter } from "./modules/store/store.routes";
 import { adminSmsRouter, smsRouter } from "./modules/sms/sms.routes";
+import { shortLinkRouter, smsOffersRouter } from "./modules/sms/sms-offers.routes";
+import { publicSmsTwilioRouter } from "./modules/sms/sms-webhooks.routes";
 import { publicWaLoginRouter, waLoginRouter } from "./modules/wa-login/wa-login.routes";
 import { platformWhatsappWebhookRouter, publicWhatsappWebhookRouter } from "./modules/whatsapp/webhook";
 import { adminExchangeRatesRouter, publicExchangeRatesRouter } from "./modules/exchange-rates/exchange-rates.routes";
@@ -156,8 +158,14 @@ app.use("/api/public/website/by-host", publicWebsiteHostRouter);
 app.use("/api/public/website", publicWebsiteRouter);
 app.use("/api/store", storeRouter);
 app.use("/api/public/store", publicStoreRouter);
+// "ابعت عرض" + الروابط المختصرة (قبل /api/sms عشان راوتر الـ SMS العام ميمسكهاش الأول)
+app.use("/api/sms/offers", smsOffersRouter);
 app.use("/api/sms", smsRouter);
+// لينكات الـ SMS المختصرة: /s/<code>/<rk> ← اللينك الأصلي (https بس)
+app.use("/s", shortLinkRouter);
 app.use("/api/super-admin/sms", adminSmsRouter);
+// Twilio: تقارير توصيل الـ SMS + STOP/START (موقّعة بـ TWILIO_AUTH_TOKEN)
+app.use("/api/public/sms/twilio", publicSmsTwilioRouter);
 app.use("/api/wa-login", waLoginRouter);
 // Meta بتبعت رسايل الواتساب الجاية هنا (موقّعة بالـ App Secret بتاع التاجر)
 app.use("/api/public/whatsapp/webhook", publicWhatsappWebhookRouter);
