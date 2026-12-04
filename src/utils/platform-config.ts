@@ -1,5 +1,6 @@
 import { prisma } from "../config/db";
 import { readSmsPacks, type SmsPack } from "../modules/sms/sms-packs";
+import { readAiCreditPacks, type AiCreditPack } from "../modules/ai/ai-credit-packs";
 import { normalizeModules } from "./modules";
 import { EXTRA_COMPANY_BASE_MONTHLY_PRICE, MODULE_PRICES, YEARLY_DISCOUNT, type Pricing } from "../modules/checkout/pricing";
 import { isModuleActive, isTrialActive } from "./modules";
@@ -45,6 +46,8 @@ export interface PlatformConfig {
   adsMaxDays: number;
   // باقات رسايل SMS الإضافية (السعر بالدولار)
   smsPacks: SmsPack[];
+  // باقات نقاط الذكاء الاصطناعي الإضافية (السعر بالدولار)
+  aiCreditPacks: AiCreditPack[];
   discounts: DiscountRule[];
   regions: PricingRegion[];
 }
@@ -128,6 +131,7 @@ export async function getPlatformConfig(): Promise<PlatformConfig> {
     adsMaxDailyBudgetUsd: row?.adsMaxDailyBudgetUsd ?? 100,
     adsMaxDays: row?.adsMaxDays ?? 30,
     smsPacks: readSmsPacks((row as { smsPacks?: unknown } | null)?.smsPacks),
+    aiCreditPacks: readAiCreditPacks((row as { aiCreditPacks?: unknown } | null)?.aiCreditPacks),
     discounts: readDiscounts(row?.moduleDiscounts),
     regions: readRegions(row?.pricingRegions),
   };
@@ -260,6 +264,22 @@ export async function getSmsPackPricing(countryRaw?: string | null) {
     currency: p.currency,
     usdRate: p.usdRate,
     packs: config.smsPacks.map((pk) => ({
+      ...pk,
+      price: p.currency === "USD" ? pk.priceUsd : roundNice(payableAmount(pk.priceUsd, p.currency, rates)),
+    })),
+  };
+}
+
+// باقات نقاط الذكاء الاصطناعي بعملة الدولة (نفس طريقة باقات الـ SMS) - المصدر الوحيد لسعر الباقة
+export async function getAiCreditPackPricing(countryRaw?: string | null) {
+  const config = await getPlatformConfig();
+  const p = await getRegionalPricing(countryRaw);
+  const rates = await getRates();
+  return {
+    country: p.country,
+    currency: p.currency,
+    usdRate: p.usdRate,
+    packs: config.aiCreditPacks.map((pk) => ({
       ...pk,
       price: p.currency === "USD" ? pk.priceUsd : roundNice(payableAmount(pk.priceUsd, p.currency, rates)),
     })),

@@ -7,6 +7,8 @@ import { GeminiCopyGenerator } from "./gemini-copy-generator";
 import { GeminiAccountAuditor, GeminiImageGenerator, GeminiVideoGenerator } from "./gemini-media-providers";
 import type { AccountAuditor, ImageGenerator, VideoGenerator } from "./media-types";
 import type { AgentResponder } from "./agent-types";
+import type { IdeaGenerator } from "./ideas-types";
+import { AnthropicIdeaGenerator, FakeIdeaGenerator, GeminiIdeaGenerator } from "./idea-generators";
 import { AnthropicAgentResponder, FakeAgentResponder, GeminiAgentResponder } from "./agent-responders";
 
 export interface AiProviders {
@@ -16,6 +18,8 @@ export interface AiProviders {
   auditor: AccountAuditor | null;
   // موظف واتساب الذكي (نفس مزوّد الكتابة)
   agent: AgentResponder | null;
+  // أفكار الأسبوع (نفس مزوّد الكتابة)
+  ideas: IdeaGenerator | null;
 }
 
 // اختيار المزوّدين من Railway Variables:
@@ -25,7 +29,7 @@ export interface AiProviders {
 export function makeAiProviders(env: NodeJS.ProcessEnv = process.env): AiProviders {
   const provider = (env.AI_PROVIDER ?? "").trim().toLowerCase();
   if (provider === "fake") {
-    return { copy: new FakeCopyGenerator(), image: new FakeImageGenerator(), video: new FakeVideoGenerator(), auditor: new FakeAccountAuditor(), agent: new FakeAgentResponder() };
+    return { copy: new FakeCopyGenerator(), image: new FakeImageGenerator(), video: new FakeVideoGenerator(), auditor: new FakeAccountAuditor(), agent: new FakeAgentResponder(), ideas: new FakeIdeaGenerator() };
   }
   const hasClaude = Boolean(env.ANTHROPIC_API_KEY?.trim());
   const hasGemini = Boolean(env.GEMINI_API_KEY?.trim());
@@ -37,6 +41,7 @@ export function makeAiProviders(env: NodeJS.ProcessEnv = process.env): AiProvide
     image: hasGemini ? new GeminiImageGenerator() : null,
     video: hasGemini ? new GeminiVideoGenerator() : null,
     agent: textProvider === "anthropic" ? new AnthropicAgentResponder() : textProvider === "gemini" ? new GeminiAgentResponder() : null,
+    ideas: textProvider === "anthropic" ? new AnthropicIdeaGenerator() : textProvider === "gemini" ? new GeminiIdeaGenerator() : null,
   };
 }
 

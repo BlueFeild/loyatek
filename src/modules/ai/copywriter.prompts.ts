@@ -35,6 +35,8 @@ const PLATFORM_KINDS: CopyBrief["kind"][] = ["caption", "ad", "hashtags"];
 export function buildCopyPrompt(brief: CopyBrief, business: BusinessContext): string {
   return [
     `Business: ${business.name} (industry: ${business.industry.toLowerCase()}).`,
+    business.brand ? `About the business:
+${business.brand}` : "",
     `Write ${brief.variants} variant(s) of ${KIND_GUIDE[brief.kind]}`,
     `Language: ${DIALECT_GUIDE[brief.dialect]}`,
     `Tone: ${brief.tone}.`,

@@ -7,6 +7,7 @@ import { container } from "../../core/container";
 import { grantIncludedAiCredits } from "../ai/ai-subscription";
 import { grantIncludedSms } from "../sms/sms-subscription";
 import { grantSmsPack } from "../sms/sms-packs";
+import { grantAiCreditPack } from "../ai/ai-credit-packs";
 import { getPlatformConfig } from "../../utils/platform-config";
 import { zeroOnUniqueClash } from "../../utils/prisma-errors";
 
@@ -57,6 +58,19 @@ export async function activateSubscriptionOrder(orderId: string) {
     if (added === null) return { ok: true as const, alreadyActive: true };
     await createNotification({ tenantId: order.tenantId, type: "SUBSCRIPTION_ACTIVATED", title: "Your SMS messages were added", body: `${messages} SMS were added to your balance. Thank you!`, link: "/sms" }).catch(() => {});
     return { ok: true as const, smsAdded: added };
+  }
+
+  // باقة نقاط ذكاء اصطناعي: القفل + النقاط في transaction واحدة (مرة واحدة بس لكل طلب)
+  if (order.orderType === "AI_CREDITS") {
+    const credits = order.aiCreditPackCredits ?? 0;
+    const added = await prisma.$transaction(async (tx: any) => {
+      const claimed = await tx.subscriptionOrder.updateMany({ where: { id: order.id, status: { in: ["PENDING", "PAID"] } }, data: { status: "ACTIVATED" } });
+      if (claimed.count === 0) return null;
+      return grantAiCreditPack(container.creditLedger, tx, order.tenantId, credits, order.id);
+    });
+    if (added === null) return { ok: true as const, alreadyActive: true };
+    await createNotification({ tenantId: order.tenantId, type: "SUBSCRIPTION_ACTIVATED", title: "Your AI credits were added", body: `${credits} credits were added to your balance. Thank you!`, link: "/ai-studio" }).catch(() => {});
+    return { ok: true as const, creditsAdded: added };
   }
 
   const tenant = order.tenant;

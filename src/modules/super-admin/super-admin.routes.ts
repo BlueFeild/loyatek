@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { smsPacksSchema } from "../sms/sms-packs";
+import { aiCreditPacksSchema } from "../ai/ai-credit-packs";
 import { z } from "zod";
 import bcrypt from "bcryptjs";
 import { prisma } from "../../config/db";
@@ -239,6 +240,8 @@ const platformConfigSchema = z.object({
   adsMaxDays: z.number().int().min(1).max(365).optional(),
   // باقات رسايل SMS الإضافية (اللستة كلها) - [] = يرجع للافتراضي
   smsPacks: smsPacksSchema.optional(),
+  // باقات نقاط الذكاء الاصطناعي الإضافية (اللستة كلها) - [] = يرجع للافتراضي
+  aiCreditPacks: aiCreditPacksSchema.optional(),
   // قواعد الخصم (اللستة كلها بتتبعت مرة واحدة): خدمات (فاضية = الكل) + نسبة +
   // شهري/سنوي/الاتنين + دول (فاضية = كل الدول) + تاريخ انتهاء. الشكل القديم
   // { erp: { pct, endsAt } } لسه مقبول (خصم لخدمة على الشهري والسنوي لكل الدول)
@@ -297,6 +300,7 @@ superAdminRouter.patch("/platform-config", async (req, res) => {
       ...(d.aiYearlyCredits !== undefined ? { aiYearlyCredits: d.aiYearlyCredits } : {}),
       ...(d.adsMaxDailyBudgetUsd !== undefined ? { adsMaxDailyBudgetUsd: d.adsMaxDailyBudgetUsd } : {}),
       ...(d.adsMaxDays !== undefined ? { adsMaxDays: d.adsMaxDays } : {}),
+      ...(d.aiCreditPacks !== undefined ? { aiCreditPacks: d.aiCreditPacks.map((p) => ({ id: p.id.toLowerCase(), credits: p.credits, priceUsd: p.priceUsd })) } : {}),
       ...(d.smsPacks !== undefined ? { smsPacks: d.smsPacks.map((p) => ({ id: p.id.toLowerCase(), messages: p.messages, priceUsd: p.priceUsd })) } : {}),
       ...(d.discounts
         ? {

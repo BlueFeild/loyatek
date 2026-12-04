@@ -4,6 +4,7 @@ export const AI_COSTS = {
   image: 3, // صورة واحدة
   video: 20, // فيديو قصير
   agent: 1, // رد واحد من موظف واتساب الذكي
+  ideas: 1, // 7 أفكار للأسبوع (المجموعة كلها)
 } as const;
 
 export type AiTool = keyof typeof AI_COSTS;

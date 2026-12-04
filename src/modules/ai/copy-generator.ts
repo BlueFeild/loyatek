@@ -23,6 +23,8 @@ export type CopyBrief = z.infer<typeof copyBriefSchema>;
 export interface BusinessContext {
   name: string;
   industry: string;
+  // "نشاطك التجاري" + الأسعار الحقيقية (brand-profile.ts buildBrandContext) - اختياري
+  brand?: string;
 }
 
 export const copyResultSchema = z.object({

@@ -3,6 +3,8 @@ import { z } from "zod";
 import { requireAuth, requireSuperAdmin } from "../../middleware/auth";
 import { container } from "../../core/container";
 import { zodMessage } from "../../utils/validation";
+import { getAiCreditPackPricing } from "../../utils/platform-config";
+import { visitorCountry } from "../../utils/visitor-country";
 
 const { creditService } = container;
 
@@ -14,6 +16,11 @@ creditsRouter.get("/", async (req, res) => {
   const tenantId = req.auth!.tenantId;
   const [balance, history] = await Promise.all([creditService.getBalance(tenantId), creditService.history(tenantId)]);
   res.json({ ...balance, history });
+});
+
+// باقات النقاط الإضافية بعملة الدولة (الدولة من الـ IP) - الشراء من /api/checkout/ai-credit-orders
+creditsRouter.get("/packs", async (req, res) => {
+  res.json(await getAiCreditPackPricing(visitorCountry(req, req.query.country).country));
 });
 
 // السوبر أدمن: إضافة/خصم نقاط لأي شركة (هدية، تعويض، باقة اتدفعت برّه)

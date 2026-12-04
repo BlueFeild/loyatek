@@ -10,6 +10,9 @@ import { TrialCreditsService } from "../modules/credits/trial-credits";
 import { AiGenerationRepository } from "../modules/ai/ai-generation.repository";
 import { AiAssetRepository } from "../modules/ai/ai-asset.repository";
 import { PrismaBusinessProfileReader } from "../modules/ai/business-profile.repository";
+import { BrandProfileService } from "../modules/ai/brand-profile.service";
+import { PrismaBrandProfileStore } from "../modules/ai/brand-profile.repository";
+import { IdeasService } from "../modules/ai/ideas.service";
 import { makeAiProviders } from "../modules/ai/ai-providers.factory";
 import { CopywriterService } from "../modules/ai/copywriter.service";
 import { ImageStudioService } from "../modules/ai/image-studio.service";
@@ -76,7 +79,9 @@ const creditRepository = new CreditRepository(prisma);
 const creditService = new CreditService(creditRepository);
 const generations = new AiGenerationRepository(prisma);
 const assets = new AiAssetRepository(prisma);
-const profiles = new PrismaBusinessProfileReader(prisma);
+// "نشاطك التجاري" (2026-12-04): بيدخل كسياق في الكتابة/الصور/الفيديو/الأفكار
+const brandProfileService = new BrandProfileService(new PrismaBrandProfileStore(prisma));
+const profiles = new PrismaBusinessProfileReader(prisma, brandProfileService);
 const providers = makeAiProviders();
 const socialStore = new PrismaSocialRepository(prisma);
 const metaSocial = new MetaSocialGateway();
@@ -147,6 +152,8 @@ export const container = {
   trialCreditsService: new TrialCreditsService(creditService, async () => (await getPlatformConfig()).defaultTrialCredits),
   aiAssets: assets,
   copywriterService: new CopywriterService(providers.copy, creditService, generations, profiles),
+  ideasService: new IdeasService(providers.ideas, creditService, generations, profiles),
+  brandProfileService,
   imageStudioService: new ImageStudioService(providers.image, creditService, generations, assets, profiles),
   videoStudioService: new VideoStudioService(providers.video, creditService, generations, assets, profiles),
   accountAuditService: new AccountAuditService(providers.auditor, new PrismaAuditPlan(prisma), generations, profiles),

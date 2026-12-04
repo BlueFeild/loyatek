@@ -26,6 +26,8 @@ const STYLES: Record<ImageBrief["style"], string> = {
 export function buildImagePrompt(brief: ImageBrief, business: BusinessContext): string {
   const parts = [
     `Create a marketing image for "${business.name}" (${business.industry.toLowerCase()}), a business in Qatar.`,
+    business.brand ? `About the business (for context only; never write prices or text in the image):
+${business.brand}` : "",
     `Style: ${STYLES[brief.style]}.`,
     SCENES[brief.scene] ? `Setting: ${SCENES[brief.scene]}.` : "",
     brief.productImage
@@ -42,9 +44,13 @@ export function buildVideoPrompt(prompt: string, business: BusinessContext, anim
     animatingImage
       ? `Animate this image into a short, smooth marketing video for "${business.name}", a business in Qatar. Keep the product exactly as it is.`
       : `A short marketing video for "${business.name}" (${business.industry.toLowerCase()}), a business in Qatar.`,
+    business.brand ? `About the business (context only):
+${business.brand}` : "",
     prompt,
     "Smooth cinematic camera movement, respectful of Gulf culture, no on-screen text, no other brands' logos.",
-  ].join("\n");
+  ]
+    .filter(Boolean)
+    .join("\n");
 }
 
 export const AUDIT_SYSTEM = `You are a senior social media strategist for businesses in Qatar and the Gulf.

@@ -8,8 +8,12 @@ import { copyBriefSchema } from "./copy-generator";
 import { AI_COSTS, AI_LIMITS } from "./ai-pricing";
 import { auditInputSchema, imageBriefSchema, videoBriefSchema } from "./media-types";
 import { assetEtag, planAssetResponse } from "./asset-http";
+import { brandProfileInputSchema } from "./brand-profile";
+import { ideasRequestSchema } from "./ideas-types";
+import { aiLibraryRouter } from "./ai-library.routes";
+import { ownMediaRouter } from "./own-media.routes";
 
-const { copywriterService, imageStudioService, videoStudioService, accountAuditService, aiAssets } = container;
+const { copywriterService, imageStudioService, videoStudioService, accountAuditService, aiAssets, ideasService, brandProfileService } = container;
 
 // استوديو الذكاء الاصطناعي - الـ controller بيستقبل ويتأكد من البيانات بس، والمنطق في الخدمات
 export const aiRouter = Router();
@@ -22,10 +26,40 @@ const canSpend = requireRole("OWNER", "ADMIN", "MANAGER");
 // الأدوات المتاحة وسعر كل واحدة (الشاشة بتقرا من هنا)
 aiRouter.get("/tools", (_req, res) => {
   res.json({
+    ideas: { available: ideasService.isAvailable, cost: AI_COSTS.ideas },
     copy: { available: copywriterService.isAvailable, cost: AI_COSTS.copy },
     image: { available: imageStudioService.isAvailable, cost: AI_COSTS.image },
     video: { available: videoStudioService.isAvailable, cost: AI_COSTS.video, pollMs: AI_LIMITS.videoPollMs },
   });
+});
+
+// ---------- بوستر من صورة المنتج + فيديو من صوري (بيتعملوا في المتصفح، مجانًا) ----------
+aiRouter.use("/own", ownMediaRouter);
+
+// ---------- المكتبة (كل اللي اتعمل) ----------
+aiRouter.use("/library", aiLibraryRouter);
+
+// ---------- "نشاطك التجاري" (سياق الذكاء الاصطناعي) ----------
+// الكل يشوف، والتعديل للمالك/الأدمن/المدير
+aiRouter.get("/brand-profile", async (req, res) => {
+  res.json(await brandProfileService.get(req.auth!.tenantId));
+});
+
+aiRouter.put("/brand-profile", canSpend, async (req, res) => {
+  const parsed = brandProfileInputSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: zodMessage(parsed.error) });
+  res.json({ saved: true, profile: await brandProfileService.save(req.auth!.tenantId, parsed.data) });
+});
+
+// ---------- أفكار الأسبوع (7 أفكار بنقطة) ----------
+aiRouter.get("/ideas", async (req, res) => {
+  res.json({ available: ideasService.isAvailable, cost: AI_COSTS.ideas, history: await ideasService.history(req.auth!.tenantId) });
+});
+
+aiRouter.post("/ideas", canSpend, async (req, res) => {
+  const parsed = ideasRequestSchema.safeParse(req.body ?? {});
+  if (!parsed.success) return res.status(400).json({ error: zodMessage(parsed.error) });
+  res.json(await ideasService.weekly(req.auth!.tenantId, req.auth!.userId, parsed.data));
 });
 
 // ---------- الكاتب الذكي ----------

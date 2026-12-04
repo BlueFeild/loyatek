@@ -4,7 +4,7 @@ import { prisma } from "../../config/db";
 import { requireAuth, requireRole } from "../../middleware/auth";
 import { checkoutProvider, moneyForProvider, startSubscriptionPayment, validCheckoutPhone } from "./order-payment";
 import { modulesOrderAmount, extraCompanyAmount } from "./pricing";
-import { getRegionalPricing, getSmsPackPricing, isModuleLive, pricingForCycle } from "../../utils/platform-config";
+import { getAiCreditPackPricing, getRegionalPricing, getSmsPackPricing, isModuleLive, pricingForCycle } from "../../utils/platform-config";
 import { findPack } from "../sms/sms-packs";
 import { visitorCountry } from "../../utils/visitor-country";
 import { ALL_MODULES, normalizeModules } from "../../utils/modules";
@@ -143,6 +143,44 @@ checkoutRouter.post("/sms-pack-orders", requireRole("OWNER", "ADMIN"), async (re
       orderType: "SMS_PACK",
       smsPackId: pack.id,
       smsPackMessages: pack.messages,
+      paymentProvider: provider,
+    },
+  });
+  const started = await startSubscriptionPayment(order, { userId: req.auth!.userId, phone });
+  res.status(started.paymentUrl ? 201 : 200).json(started);
+});
+
+// شراء باقة نقاط ذكاء اصطناعي إضافية (2026-12-04): نفس فكرة باقات الـ SMS بالظبط -
+// السعر من السيرفر بس (platform_settings.aiCreditPacks)، والنقاط بتتضاف مرة واحدة لما الدفع يتأكد
+const aiCreditOrderSchema = z.object({
+  packId: z.string().trim().min(1).max(20),
+  country: z.string().regex(/^[A-Za-z]{2}$/).optional(),
+  phone: z.string().trim().max(30).optional(),
+});
+checkoutRouter.post("/ai-credit-orders", requireRole("OWNER", "ADMIN"), async (req, res) => {
+  const parsed = aiCreditOrderSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Please choose a pack." });
+  const { packId, country, phone } = parsed.data;
+  const tenant = await prisma.tenant.findUnique({ where: { id: req.auth!.tenantId } });
+  if (!tenant) return res.status(404).json({ error: "Tenant not found" });
+  if (tenant.isPlatformOwner) return res.status(409).json({ error: "Your account already has unlimited credits.", code: "UNLIMITED_CREDITS" });
+  if (!(await isModuleLive(tenant, "ai"))) return res.status(409).json({ error: "Subscribe to AI Studio first, then you can buy more credits.", code: "AI_NOT_SUBSCRIBED" });
+  const { provider } = checkoutProvider();
+  if (provider === "SKIPCASH" && !validCheckoutPhone(phone)) return res.status(400).json(PHONE_REQUIRED);
+  const pricing = await getAiCreditPackPricing(visitorCountry(req, country).country);
+  const pack = pricing.packs.find((x) => x.id === String(packId).toLowerCase());
+  if (!pack) return res.status(400).json({ error: "This pack isn't available anymore — please refresh the page.", code: "UNKNOWN_PACK" });
+  const money = await moneyForProvider({ ...orderMoney(pack.price, pricing), amountUsd: pack.priceUsd }, provider);
+  const order = await prisma.subscriptionOrder.create({
+    data: {
+      tenantId: tenant.id,
+      selectedModules: [],
+      billingCycle: "monthly",
+      ...money,
+      country: pricing.country,
+      orderType: "AI_CREDITS",
+      aiCreditPackId: pack.id,
+      aiCreditPackCredits: pack.credits,
       paymentProvider: provider,
     },
   });

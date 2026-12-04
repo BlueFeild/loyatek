@@ -1788,12 +1788,35 @@ model AiGeneration {
   status      String    @default("DONE")
   error       String?
   finishedAt  DateTime?
+  // ⭐ في مكتبة استوديو الذكاء الاصطناعي
+  favorite    Boolean   @default(false)
   createdAt   DateTime  @default(now())
   assets      AiAsset[]
 
   @@index([tenantId, createdAt])
   @@index([tenantId, tool, createdAt])
+  @@index([tenantId, favorite])
   @@map("ai_generations")
+}
+
+// "نشاطك التجاري" في استوديو الذكاء الاصطناعي: بيتبعت للذكاء الاصطناعي كسياق في الكتابة/الصور/الفيديو/الأفكار
+// (صف واحد لكل شركة؛ لو مش موجود بنملا الشاشة من إعدادات الحجز/المنيو/المتجر)
+model AiBrandProfile {
+  id          String   @id @default(uuid())
+  tenantId    String   @unique
+  name        String
+  about       String   @default("") @db.Text
+  tone        String   @default("friendly")
+  dialect     String   @default("qatari")
+  logoDataUrl String?  @db.Text
+  // ["#0284c7", ...] لحد 4 ألوان
+  colors      Json     @default("[]")
+  // {website, booking, menu, store, instagram}
+  links       Json     @default("{}")
+  updatedAt   DateTime @updatedAt
+  createdAt   DateTime @default(now())
+
+  @@map("ai_brand_profiles")
 }
 
 // الصور والفيديوهات اللي الذكاء الاصطناعي عملها (بتتعرض بعد تسجيل الدخول بس)
@@ -1917,6 +1940,8 @@ model PlatformSettings {
   adsMaxDays            Int      @default(30)
   // باقات رسايل SMS الإضافية [{ id, messages, priceUsd }] - فاضية = الافتراضي في modules/sms/sms-packs.ts
   smsPacks              Json     @default("[]")
+  // باقات نقاط الذكاء الاصطناعي الإضافية [{ id, credits, priceUsd }] - فاضية = الافتراضي في modules/ai/ai-credit-packs.ts
+  aiCreditPacks         Json     @default("[]")
   updatedAt             DateTime @updatedAt
 
   @@map("platform_settings")
@@ -1953,6 +1978,9 @@ model SubscriptionOrder {
   // orderType "SMS_PACK": الباقة اللي اتشرت وعدد رسايلها وقت الطلب
   smsPackId            String?
   smsPackMessages      Int?
+  // orderType "AI_CREDITS": باقة نقاط الذكاء الاصطناعي وعدد نقاطها وقت الطلب
+  aiCreditPackId       String?
+  aiCreditPackCredits  Int?
   myFatoorahInvoiceId  String?
   myFatoorahPaymentId  String?
   myFatoorahPaymentUrl String?                 @db.Text
