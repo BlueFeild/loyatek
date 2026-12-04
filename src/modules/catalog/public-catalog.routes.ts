@@ -17,6 +17,7 @@ const menuOrderLimiter = new SlidingWindowLimiter(envNumber("MENU_ORDERS_PER_10M
 import { publicMenuItem } from "./menu-pricing";
 import { payerView } from "../../utils/payer-view";
 import { promoCodes } from "../promo/promo.wiring";
+import { assertWaLogin, needsWaLogin } from "../wa-login/wa-login-pages";
 
 // راوتر عام بالكامل - مفيهوش requireAuth خالص، لأن العميل اللي بيسكان
 // الـ QR على الترابيزة معندوش حساب ولا هيسجّل دخول. العزل هنا بيتم عن
@@ -49,7 +50,7 @@ publicCatalogRouter.get("/:slug/settings", async (req, res) => {
   const currency = isCurrencyCode(tenant.displayCurrency) ? tenant.displayCurrency : "USD";
   // فيه أكواد خصم شغالة؟ → شاشة الطلب تعرض خانة "عندك كود خصم؟"
   const promoCodesOn = await promoCodes.hasLive(tenant.id, "menu");
-  res.json({ ...publicSettings, openingHours, openState, brandNameFromTenant: tenant.name, paymentMethods, currency, rate: rateFor(currency, rates), promoCodes: promoCodesOn });
+  res.json({ ...publicSettings, openingHours, openState, brandNameFromTenant: tenant.name, paymentMethods, currency, rate: rateFor(currency, rates), promoCodes: promoCodesOn, whatsappLogin: { required: await needsWaLogin(tenant, "menu") } });
 });
 
 publicCatalogRouter.get("/:slug/categories", async (req, res) => {
@@ -80,6 +81,8 @@ const createOrderSchema = z.object({
   note: z.string().trim().max(200).optional(),
   // كود خصم (اختياري) - بيتحقق منه السيرفر
   promoCode: z.string().trim().max(40).optional(),
+  // توكن تأكيد رقم الواتساب (لو التاجر طالبه على المنيو)
+  waLoginToken: z.string().max(2000).optional(),
 });
 
 // العميل الحقيقي بيبعت الطلب من هنا - بدون أي توكن، السعر بيتاخد من
@@ -97,6 +100,8 @@ publicCatalogRouter.post("/:slug/orders", async (req, res) => {
 
   const parsed = createOrderSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: zodMessage(parsed.error) });
+  // التاجر طالب تأكيد رقم الواتساب: لازم توكن سليم لنفس الرقم
+  await assertWaLogin(tenant, "menu", parsed.data.waLoginToken, parsed.data.customerPhone);
   if (parsed.data.mode === "DINE_IN") {
     const cs = await getOrCreateCatalogSettings(tenant.id);
     if (cs.tableNames.length > 0 && !parsed.data.tableLabel) return res.status(400).json({ error: "Please choose your table number first." });
@@ -108,10 +113,11 @@ publicCatalogRouter.post("/:slug/orders", async (req, res) => {
 
   try {
     const frontendBase = process.env.FRONTEND_BASE_URL || "http://localhost:5173";
+    const { waLoginToken: _wa, ...orderInput } = parsed.data;
     const order = await createOrder({
       tenantId: tenant.id,
       branchId: branch.id,
-      ...parsed.data,
+      ...orderInput,
       enforceOpenHours: true,
       redirectionUrlBase: `${frontendBase}/menu/${req.params.slug}`,
     });

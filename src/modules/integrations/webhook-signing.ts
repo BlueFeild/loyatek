@@ -12,6 +12,7 @@ export const WEBHOOK_EVENTS = [
   "social.message.received",
   "post.published",
   "post.failed",
+  "customer.verified",
 ] as const;
 export type WebhookEvent = (typeof WEBHOOK_EVENTS)[number];
 

@@ -2796,9 +2796,13 @@ model WaLoginSettings {
   enabled          Boolean  @default(false)
   // صفحة الحجز تطلب تأكيد الرقم قبل الحجز
   requireOnBooking Boolean  @default(false)
+  // الصفحات العامة اللي بتطلب كود الواتساب: booking, menu, store, tickets, wallet, properties
+  requirePages     String[] @default([])
   // مواقع التاجر نفسه المسموح لها تستخدم الخدمة (https://example.com)
   siteOrigins      String[] @default([])
   templateLang     String   @default("en")
+  // لو الواتساب ماوصلش: نبعت الكود SMS من رصيد الـ SMS
+  smsFallback      Boolean  @default(false)
   updatedAt        DateTime @default(now()) @updatedAt
 
   @@map("wa_login_settings")
@@ -2816,11 +2820,25 @@ model WaLoginCode {
   ip        String?
   // booking | site | test | api
   source    String    @default("api")
+  // whatsapp | sms (اتبعت إزاي فعلًا)
+  channel   String    @default("whatsapp")
   createdAt DateTime  @default(now())
 
   @@index([tenantId, phone, createdAt])
   @@index([tenantId, ip, createdAt])
   @@map("wa_login_codes")
+}
+
+// أرقام ممنوعة من طلب كود الدخول بالواتساب (لكل شركة)
+model WaLoginBlock {
+  id        String   @id @default(uuid())
+  tenantId  String
+  phone     String
+  reason    String?
+  createdAt DateTime @default(now())
+
+  @@unique([tenantId, phone])
+  @@map("wa_login_blocks")
 }
 
 // ردود جاهزة للفريق في Team Inbox (اكتب / واختار)

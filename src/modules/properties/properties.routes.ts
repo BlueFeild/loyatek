@@ -1,3 +1,4 @@
+import { assertWaLoginBySlug, needsWaLoginBySlug } from "../wa-login/wa-login-pages";
 import { Router, type Request, type Response } from "express";
 import { z, type ZodTypeAny } from "zod";
 import { requireAuth, requireRole } from "../../middleware/auth";
@@ -139,7 +140,8 @@ function tooManyInquiries(ip: string) {
 }
 
 publicPropertiesRouter.get("/:slug", async (req, res) => {
-  res.json(await service.publicPage(req.params.slug));
+  const page = await service.publicPage(req.params.slug);
+  res.json({ ...page, whatsappLogin: { required: await needsWaLoginBySlug(req.params.slug, "properties") } });
 });
 // زيارة الصفحة بتتحسب مرة واحدة لكل جهاز كل 30 دقيقة (الريفريش مايزوّدش الرقم)
 const viewSeen = new Map<string, number>();
@@ -153,7 +155,8 @@ function countView(key: string) {
 }
 publicPropertiesRouter.get("/:slug/listings/:id", async (req, res) => {
   const listingId = id(req);
-  res.json(await service.publicListing(req.params.slug, listingId, { countView: countView(`${clientIp(req)}:${listingId}`) }));
+  const listing = await service.publicListing(req.params.slug, listingId, { countView: countView(`${clientIp(req)}:${listingId}`) });
+  res.json({ ...listing, whatsappLogin: { required: await needsWaLoginBySlug(req.params.slug, "properties") } });
 });
 publicPropertiesRouter.get("/:slug/listings/:id/viewing-slots", async (req, res) => {
   res.json(await service.publicViewingSlots(req.params.slug, id(req)));
@@ -178,6 +181,8 @@ publicPropertiesRouter.post("/:slug/inquiries", async (req, res) => {
   const input = parse(publicInquirySchema, req.body);
   // فخ الروبوتات: الخانة دي مخفية عن الناس، لو اتملت نرد "تمام" ومانحفظش حاجة
   if (input.website && input.website.trim()) return res.status(201).json({ ok: true });
+  // التاجر طالب تأكيد رقم الواتساب قبل الاستفسار
+  await assertWaLoginBySlug(req.params.slug, "properties", (req.body as { waLoginToken?: unknown })?.waLoginToken, input.phone);
   await service.createInquiry(req.params.slug, input);
   res.status(201).json({ ok: true });
 });

@@ -1,16 +1,17 @@
 import type { PrismaClient } from "@prisma/client";
-import type { StoredCode, WaLoginSettingsView, WaLoginSource, WaLoginStore } from "./wa-login.types";
+import type { StoredCode, WaLoginChannel, WaLoginSettingsView, WaLoginSource, WaLoginStore } from "./wa-login.types";
 
 // Prisma بس - مفيش منطق هنا
 export class PrismaWaLoginStore implements WaLoginStore {
   constructor(private readonly db: PrismaClient) {}
 
-  private view(row: { enabled: boolean; requireOnBooking: boolean; siteOrigins: string[]; templateLang: string } | null): WaLoginSettingsView {
+  private view(row: { enabled: boolean; requireOnBooking: boolean; siteOrigins: string[]; templateLang: string; smsFallback?: boolean } | null): WaLoginSettingsView {
     return {
       enabled: row?.enabled ?? false,
       requireOnBooking: row?.requireOnBooking ?? false,
       siteOrigins: row?.siteOrigins ?? [],
       templateLang: row?.templateLang === "ar" ? "ar" : "en",
+      smsFallback: row?.smsFallback ?? false,
     };
   }
 
@@ -27,7 +28,7 @@ export class PrismaWaLoginStore implements WaLoginStore {
     return this.db.waLoginCode.count({ where: { tenantId, createdAt: { gte: since }, ...(by.phone ? { phone: by.phone } : {}), ...(by.ip ? { ip: by.ip } : {}) } });
   }
 
-  async createCode(row: { tenantId: string; phone: string; codeHash: string; expiresAt: Date; ip: string | null; source: WaLoginSource }) {
+  async createCode(row: { tenantId: string; phone: string; codeHash: string; expiresAt: Date; ip: string | null; source: WaLoginSource; channel?: WaLoginChannel }) {
     return (await this.db.waLoginCode.create({ data: row, select: { id: true } })).id;
   }
 
@@ -59,5 +60,44 @@ export class PrismaWaLoginStore implements WaLoginStore {
       this.db.waLoginCode.count({ where: { tenantId, createdAt: { gte: since }, usedAt: { not: null }, source: { not: "test" } } }),
     ]);
     return { sent, verified };
+  }
+
+  // ---------- SMS + التقرير + الأرقام الممنوعة ----------
+  async setChannel(id: string, channel: WaLoginChannel) {
+    await this.db.waLoginCode.updateMany({ where: { id }, data: { channel } });
+  }
+
+  async isBlocked(tenantId: string, phone: string) {
+    return (await this.db.waLoginBlock.count({ where: { tenantId, phone } })) > 0;
+  }
+
+  attemptsSince(tenantId: string, since: Date) {
+    return this.db.waLoginCode.findMany({
+      where: { tenantId, createdAt: { gte: since } },
+      orderBy: { createdAt: "desc" },
+      take: 20000,
+      select: { id: true, phone: true, source: true, channel: true, createdAt: true, usedAt: true },
+    });
+  }
+
+  listBlocks(tenantId: string) {
+    return this.db.waLoginBlock.findMany({ where: { tenantId }, orderBy: { createdAt: "desc" }, take: 500, select: { id: true, phone: true, reason: true, createdAt: true } });
+  }
+
+  addBlock(tenantId: string, phone: string, reason: string | null) {
+    return this.db.waLoginBlock.upsert({
+      where: { tenantId_phone: { tenantId, phone } },
+      create: { tenantId, phone, reason },
+      update: { reason },
+      select: { id: true, phone: true, reason: true, createdAt: true },
+    });
+  }
+
+  async removeBlock(tenantId: string, id: string) {
+    return (await this.db.waLoginBlock.deleteMany({ where: { tenantId, id } })).count === 1;
+  }
+
+  async phoneOfAttempt(tenantId: string, codeId: string) {
+    return (await this.db.waLoginCode.findFirst({ where: { tenantId, id: codeId }, select: { phone: true } }))?.phone ?? null;
   }
 }

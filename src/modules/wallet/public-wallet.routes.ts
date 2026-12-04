@@ -12,6 +12,7 @@ import { readWalletCardToken, walletCardToken, walletCardView } from "./wallet-c
 import { sendCardLink } from "./wallet-notify";
 import { SlidingWindowLimiter, envNumber } from "../../utils/rate-limit";
 import { clientIp, visitorCountry } from "../../utils/visitor-country";
+import { assertWaLogin, needsWaLogin } from "../wa-login/wa-login-pages";
 
 // تسجيل + "ابعتلي كارتي" بيبعت واتساب - حد لكل جهاز
 const joinLimiter = new SlidingWindowLimiter(envNumber("WALLET_JOINS_PER_10MIN", 10), 10 * 60_000);
@@ -41,7 +42,7 @@ publicWalletRouter.get("/:slug/settings", async (req, res) => {
 
   const settings = await getOrCreateWalletSettings(tenant.id);
   // اسم المحل + بلد الزائر (كود الدولة في خانة الرقم يبدأ بيه)
-  res.json({ ...settings, businessName: tenant.name, country: visitorCountry(req, null) });
+  res.json({ ...settings, businessName: tenant.name, country: visitorCountry(req, null), whatsappLogin: { required: await needsWaLogin(tenant, "wallet") } });
 });
 
 // صفحة "كارتي": الأختام + الهدية + الـ QR (اللينك نفسه هو الإثبات)
@@ -68,6 +69,7 @@ publicWalletRouter.get("/:slug/card/:token", async (req, res) => {
 const joinSchema = z.object({
   name: z.string().min(2),
   phone: z.string().min(4),
+  waLoginToken: z.string().max(2000).optional(),
 });
 
 publicWalletRouter.post("/:slug/join", async (req, res) => {
@@ -77,6 +79,9 @@ publicWalletRouter.post("/:slug/join", async (req, res) => {
 
   const parsed = joinSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: zodMessage(parsed.error) });
+
+  // التاجر طالب تأكيد رقم الواتساب قبل الاشتراك
+  await assertWaLogin(tenant, "wallet", parsed.data.waLoginToken, parsed.data.phone);
 
   // نفس الرقم متسجل قبل كده (حتى لو من غير كود الدولة)
   const already = await prisma.walletCustomer.findFirst({ where: { tenantId: tenant.id, ...walletPhoneMatch(parsed.data.phone) } });

@@ -13,7 +13,7 @@ import { checkoutInput, eventInput, eventPatch, venueInput } from "./seat-bookin
 import { sampleLayout } from "./seat-layout";
 import { promoInput } from "./seat-pricing";
 import { datesInput, sellInput, settingsInput } from "./tickets-admin.service";
-import { bookingNeedsWaLogin } from "../wa-login/wa-login.routes";
+import { needsWaLogin } from "../wa-login/wa-login-pages";
 import { WaLoginService } from "../wa-login/wa-login.service";
 import { clientIp } from "../../utils/visitor-country";
 import { SlidingWindowLimiter, envNumber } from "../../utils/rate-limit";
@@ -181,7 +181,7 @@ publicSeatsRouter.get("/:slug/events/:id", async (req, res) => {
     currency,
     rate: rateFor(currency, await getRates()),
     paymentMethods: publicPaymentMethods(await getTenantPaymentMethods(tenant.id)),
-    whatsappLogin: { required: await bookingNeedsWaLogin(tenant) },
+    whatsappLogin: { required: await needsWaLogin(tenant, "tickets") },
   });
 });
 
@@ -235,7 +235,7 @@ publicSeatsRouter.post("/:slug/orders/:id/checkout", async (req, res) => {
   if (!tenant) return res.status(404).json({ error: "Page not found" });
   const input = body(checkoutInput.extend({ waLoginToken: z.string().max(2000).optional() }), req);
   // التاجر طالب تأكيد رقم الواتساب: لازم توكن سليم لنفس الرقم
-  if (await bookingNeedsWaLogin(tenant)) {
+  if (await needsWaLogin(tenant, "tickets")) {
     const verified = container.waLogin.readToken(tenant.id, input.waLoginToken);
     if (!verified || !WaLoginService.samePhone(verified, input.customerPhone)) {
       return res.status(401).json({ error: "Please confirm your WhatsApp number with the code first.", code: "WA_LOGIN_REQUIRED" });

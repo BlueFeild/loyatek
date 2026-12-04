@@ -7,7 +7,15 @@ import { isModuleLive } from "../../utils/platform-config";
 import { container } from "../../core/container";
 import { getOrCreateWhatsappSettings } from "../whatsapp/whatsapp.service";
 import { clientIp as visitorIp } from "../../utils/visitor-country";
+import { PAGE_MODULE, WA_LOGIN_PAGES, needsWaLogin, requiredPages, saveRequiredPages, syncBookingFlag } from "./wa-login-pages";
 import { loginTemplateStatus, submitLoginTemplate } from "./wa-login.gateway";
+import { emitEvent } from "../integrations/events";
+import { buildWaLoginReport, WaLoginService } from "./wa-login.service";
+import { ledgerSmsOtpSender } from "./wa-login.sms";
+import { countryForPhone } from "../whatsapp/meta-rates";
+
+// C: بديل الـ SMS لكود الدخول
+container.waLogin.smsSender = ledgerSmsOtpSender();
 
 // ---------- التاجر (جوه السيستم) ----------
 export const waLoginRouter = Router();
@@ -20,6 +28,7 @@ const settingsSchema = z
     requireOnBooking: z.boolean().optional(),
     siteOrigins: z.array(ORIGIN).max(10).optional(),
     templateLang: z.enum(["en", "ar"]).optional(),
+    smsFallback: z.boolean().optional(),
   })
   .strict();
 
@@ -32,15 +41,48 @@ waLoginRouter.get("/", async (req, res) => {
   ]);
   const template = await loginTemplateStatus(tenantId, settings.templateLang);
   const usage = await container.waLoginStore.usage(tenantId, new Date(Date.now() - 30 * 24 * 3600 * 1000));
-  res.json({ settings, whatsappConnected: Boolean(wa.isConnected), whatsappNumber: wa.displayPhoneNumber ?? null, template, usage, slug: tenant?.slug ?? "" });
+  // خطوة "جرّب على موبايلك" في قايمة التجهيز: فيه كود تجريبي وصل فعلًا؟ (الكود اللي ماوصلش بيتمسح)
+  const lastTest = await prisma.waLoginCode.findFirst({ where: { tenantId, source: "test" }, orderBy: { createdAt: "desc" }, select: { createdAt: true } });
+  res.json({
+    settings,
+    whatsappConnected: Boolean(wa.isConnected),
+    whatsappNumber: wa.displayPhoneNumber ?? null,
+    template,
+    usage,
+    test: { sent: Boolean(lastTest), at: lastTest?.createdAt ?? null },
+    slug: tenant?.slug ?? "",
+  });
 });
 
 waLoginRouter.patch("/", requireRole("OWNER", "ADMIN", "MANAGER"), async (req, res) => {
   const parsed = settingsSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0]?.message ?? "Invalid settings" });
   const data = { ...parsed.data, ...(parsed.data.siteOrigins ? { siteOrigins: Array.from(new Set(parsed.data.siteOrigins)) } : {}) };
-  res.json(await container.waLoginStore.saveSettings(req.auth!.tenantId, data));
+  const saved = await container.waLoginStore.saveSettings(req.auth!.tenantId, data);
+  // B: الفرونت القديم بيبعت requireOnBooking بس → نزامن قايمة الصفحات
+  if (parsed.data.requireOnBooking !== undefined) await syncBookingFlag(req.auth!.tenantId, parsed.data.requireOnBooking);
+  res.json(saved);
 });
+
+// B: الصفحات اللي بتطلب كود (سويتش لكل صفحة؛ الصفحة اللي الشركة مش مشتركة فيها مقفولة)
+waLoginRouter.get("/pages", async (req, res) => {
+  res.json(await pagesView(req.auth!.tenantId));
+});
+
+waLoginRouter.put("/pages", requireRole("OWNER", "ADMIN", "MANAGER"), async (req, res) => {
+  const parsed = z.object({ pages: z.array(z.enum(WA_LOGIN_PAGES)).max(WA_LOGIN_PAGES.length) }).strict().safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Pick pages from the list." });
+  await saveRequiredPages(req.auth!.tenantId, parsed.data.pages);
+  res.json(await pagesView(req.auth!.tenantId));
+});
+
+async function pagesView(tenantId: string) {
+  const [tenant, pages] = await Promise.all([prisma.tenant.findUnique({ where: { id: tenantId } }), requiredPages(tenantId)]);
+  const list = await Promise.all(
+    WA_LOGIN_PAGES.map(async (id) => ({ id, required: pages.includes(id), subscribed: tenant ? await isModuleLive(tenant, PAGE_MODULE[id]) : false }))
+  );
+  return { pages: list };
+}
 
 waLoginRouter.post("/template", requireRole("OWNER", "ADMIN"), async (req, res) => {
   const settings = await container.waLoginStore.settings(req.auth!.tenantId);
@@ -52,6 +94,51 @@ waLoginRouter.post("/template", requireRole("OWNER", "ADMIN"), async (req, res) 
 });
 
 // كود تجريبي على رقم التاجر نفسه (بيشتغل حتى لو الخدمة لسه مقفولة)
+// ---------- C: التقرير + الأرقام الممنوعة ----------
+waLoginRouter.get("/report", async (req, res) => {
+  const days = String(req.query.days) === "30" ? 30 : 7;
+  const tenantId = req.auth!.tenantId;
+  const now = new Date();
+  const since = new Date(now.getTime() - days * 86400000);
+  since.setUTCHours(0, 0, 0, 0);
+  const [rows, rates] = await Promise.all([container.waLoginStore.attemptsSince(tenantId, since), container.metaRatesService.estimator()]);
+  res.json(
+    buildWaLoginReport(rows, {
+      days,
+      now,
+      rateFor: (phone) => {
+        const country = countryForPhone(phone);
+        return { country, rate: rates.rateFor(country, "authentication") };
+      },
+    })
+  );
+});
+
+const blockManagers = requireRole("OWNER", "ADMIN", "MANAGER");
+waLoginRouter.get("/blocks", blockManagers, async (req, res) => {
+  res.json({ items: await container.waLoginStore.listBlocks(req.auth!.tenantId) });
+});
+const blockSchema = z.object({ phone: z.string().min(6).max(32).optional(), attemptId: z.string().uuid().optional(), reason: z.string().trim().max(200).optional() });
+waLoginRouter.post("/blocks", blockManagers, async (req, res) => {
+  const parsed = blockSchema.safeParse(req.body);
+  if (!parsed.success || (!parsed.data.phone && !parsed.data.attemptId)) return res.status(400).json({ error: "Enter the number to block." });
+  const tenantId = req.auth!.tenantId;
+  let phone: string | null;
+  if (parsed.data.attemptId) {
+    // من التقرير: الرقم بتاع المحاولة دي (في نفس الشركة بس)
+    phone = await container.waLoginStore.phoneOfAttempt(tenantId, parsed.data.attemptId);
+    if (!phone) return res.status(404).json({ error: "Not found" });
+  } else {
+    phone = WaLoginService.normalizePhone(parsed.data.phone!);
+  }
+  res.status(201).json(await container.waLoginStore.addBlock(tenantId, phone, parsed.data.reason || null));
+});
+waLoginRouter.delete("/blocks/:id", blockManagers, async (req, res) => {
+  const ok = await container.waLoginStore.removeBlock(req.auth!.tenantId, req.params.id);
+  if (!ok) return res.status(404).json({ error: "Not found" });
+  res.json({ ok: true });
+});
+
 waLoginRouter.post("/test", requireRole("OWNER", "ADMIN", "MANAGER"), async (req, res) => {
   const phone = String(req.body?.phone ?? "");
   res.json(await container.waLogin.start({ tenantId: req.auth!.tenantId, phone, ip: clientIp(req), source: "test" }));
@@ -102,8 +189,8 @@ publicWaLoginRouter.use("/:slug", async (req: Request, res: Response, next: Next
   next();
 });
 
-const startSchema = z.object({ phone: z.string().min(6).max(32), source: z.enum(["booking", "site"]).optional() });
-const verifySchema = z.object({ phone: z.string().min(6).max(32), code: z.string().min(4).max(12) });
+const startSchema = z.object({ phone: z.string().min(6).max(32), source: z.enum(["booking", "site", "menu", "store", "tickets", "wallet", "properties"]).optional() });
+const verifySchema = z.object({ phone: z.string().min(6).max(32), code: z.string().min(4).max(12), source: z.string().trim().max(32).optional() });
 
 publicWaLoginRouter.post("/:slug/start", async (req, res) => {
   const tenant = await liveTenant(req.params.slug);
@@ -118,7 +205,11 @@ publicWaLoginRouter.post("/:slug/verify", async (req, res) => {
   if (!tenant) return res.status(404).json({ error: "WhatsApp login isn't available for this business." });
   const parsed = verifySchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Enter the code from WhatsApp." });
-  res.json(await container.waLogin.verify({ tenantId: tenant.id, phone: parsed.data.phone, code: parsed.data.code }));
+  const result = await container.waLogin.verify({ tenantId: tenant.id, phone: parsed.data.phone, code: parsed.data.code });
+  // حدث للـ webhook بتاع التاجر (Zapier / السيستم بتاعه): عميل أكّد رقمه
+  const source = /^[a-z_-]{1,32}$/.test(parsed.data.source ?? "") ? parsed.data.source! : "site";
+  emitEvent(tenant.id, "customer.verified", { phone: "+" + result.phone, at: new Date().toISOString(), source });
+  res.json(result);
 });
 
 // موقع التاجر يتأكد من التوكن على السيرفر بتاعه
@@ -132,8 +223,8 @@ publicWaLoginRouter.get("/:slug/me", async (req, res) => {
 });
 
 // صفحة الحجز: هل التاجر طالب تأكيد الرقم؟
+// (القديم - بقى بيقرا قايمة الصفحات)
 export async function bookingNeedsWaLogin(tenant: Parameters<typeof isModuleLive>[0] & { id: string }) {
-  if (!(await isModuleLive(tenant, "walogin"))) return false;
-  const s = await container.waLoginStore.settings(tenant.id);
-  return s.enabled && s.requireOnBooking;
+  return needsWaLogin(tenant, "booking");
 }
+export { needsWaLogin };

@@ -1,3 +1,4 @@
+import { assertWaLoginBySlug, needsWaLoginBySlug } from "../wa-login/wa-login-pages";
 import express, { Router, type Request, type Response } from "express";
 import { z } from "zod";
 import { requireAuth, requireRole } from "../../middleware/auth";
@@ -205,7 +206,10 @@ publicStoreRouter.get("/:slug/term/:id/image", (req, res) => sendImage(req, res,
 publicStoreRouter.get("/:slug/logo", (req, res) => sendImage(req, res, "logo"));
 publicStoreRouter.get("/:slug/cover", (req, res) => sendImage(req, res, "cover"));
 
-publicStoreRouter.get("/:slug", async (req, res) => res.json(await svc.shop(req.params.slug)));
+publicStoreRouter.get("/:slug", async (req, res) => {
+  const shop = await svc.shop(req.params.slug);
+  res.json({ ...shop, whatsappLogin: { required: await needsWaLoginBySlug(req.params.slug, "store") } });
+});
 
 const listQuery = z.object({
   category: z.string().max(100).optional(),
@@ -247,7 +251,9 @@ publicStoreRouter.get("/:slug/products/:id", async (req, res) => {
 publicStoreRouter.post("/:slug/quote", async (req, res) => res.json(await svc.quote(req.params.slug, body(quoteInput, req))));
 publicStoreRouter.post("/:slug/orders", async (req, res) => {
   if (tooManyOrders(clientIp(req))) return res.status(429).json({ error: "Too many orders from this device — please wait a few minutes.", code: "RATE_LIMITED" });
-  const input = body(checkoutInput, req);
+  const input = body(checkoutInput.extend({ waLoginToken: z.string().max(2000).optional() }), req);
+  // التاجر طالب تأكيد رقم الواتساب: لازم توكن سليم لنفس الرقم
+  await assertWaLoginBySlug(req.params.slug, "store", input.waLoginToken, input.customerPhone);
   const frontendBase = process.env.FRONTEND_BASE_URL || "http://localhost:5173";
   res.status(201).json(await svc.placeOrder(req.params.slug, input, frontendBase));
 });
