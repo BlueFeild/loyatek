@@ -1,5 +1,6 @@
 import { Prisma, PrismaClient } from "@prisma/client";
 import type { DiscoveredAccount, PostOptions, SocialPlatform } from "./social-types";
+import { markNeedsReconnectOnce } from "./social-health.repository";
 
 // اللي خدمات النشر محتاجاه من التخزين (Prisma هنا، ونسخة في الذاكرة للاختبارات)
 
@@ -227,6 +228,11 @@ export class PrismaSocialRepository implements SocialStore {
   }
 
   async markAccount(id: string, status: string, lastError: string | null) {
+    // اتقطع: الحالة بتتغيّر مرة واحدة + إشعار واحد للتاجر (شاشة الربط 2026-12-05)
+    if (status === "NEEDS_RECONNECT") {
+      await markNeedsReconnectOnce(this.db, id, lastError);
+      return;
+    }
     await this.db.socialAccount.update({ where: { id }, data: { status, lastError } });
   }
 

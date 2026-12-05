@@ -19,6 +19,8 @@ export interface AdTargeting {
   ageMin: number;
   ageMax: number;
   gender: AdGender;
+  // "متابعيني وناس شبههم": Meta بتوسّع الجمهور لوحدها (Advantage+ audience) من اللي بيتفاعلوا مع الصفحة
+  similar?: boolean;
 }
 
 export const AD_LIMITS = {

@@ -4,6 +4,7 @@ import { AD_LIMITS, statusFromMeta, toMinorUnits, type AdObjective, type AdsPlat
 import type { AdCampaignRow, AdsStore } from "./ads.repository";
 import { SocialPlatformError } from "./social-types";
 import { decryptToken, encryptToken } from "./token-crypto";
+import { adResults, presetDailies, presetDaily, type BudgetPreset } from "./ads-presets";
 
 // حدود الإعلانات من السوبر أدمن (platform_settings)
 export interface AdsLimits {
@@ -25,7 +26,9 @@ export interface BoostInput {
   targetId: string;
   adAccountId: string;
   objective: AdObjective;
-  dailyBudget: number;
+  // يا رقم بإيده (Custom) يا اختيار جاهز (صغير / متوسط / كبير) - السيرفر بيحسبه بنفسه
+  dailyBudget?: number;
+  budgetPreset?: BudgetPreset;
   days: number;
   startAt?: Date;
   targeting: AdTargeting;
@@ -101,6 +104,7 @@ export class SocialAdsService {
     const [limits, rates] = await Promise.all([this.opts.limits(), this.opts.rates()]);
     const rate = rateFor(currency, rates);
     return {
+      rate,
       min: Math.ceil(AD_LIMITS.minDailyUsd * rate * 100) / 100,
       max: Math.floor(limits.maxDailyBudgetUsd * rate * 100) / 100,
       maxDays: limits.maxDays,
@@ -120,7 +124,7 @@ export class SocialAdsService {
     for (const a of accounts) {
       const supported = a.currency === "USD" || isCurrencyCode(a.currency);
       const range = supported ? await this.budgetRange(a.currency) : null;
-      out.push({ ...a, supported, minDaily: range?.min ?? null, maxDaily: range?.max ?? null, maxDays: range?.maxDays ?? null });
+      out.push({ ...a, supported, minDaily: range?.min ?? null, maxDaily: range?.max ?? null, maxDays: range?.maxDays ?? null, presets: range ? presetDailies(range.rate, range) : null });
     }
     return out;
   }
@@ -161,7 +165,8 @@ export class SocialAdsService {
     // حماية الفلوس: الحد الأدنى والأقصى + المدة + المبلغ اللي اتأكد
     const range = await this.budgetRange(adAccount.currency);
     if (days < 1 || days > range.maxDays) throw new ValidationError(`An ad can run between 1 and ${range.maxDays} days.`);
-    const daily = round2(input.dailyBudget);
+    if (input.dailyBudget === undefined && !input.budgetPreset) throw new ValidationError("Choose a daily budget.");
+    const daily = input.budgetPreset ? presetDaily(input.budgetPreset, range.rate, range) : round2(input.dailyBudget!);
     if (daily < range.min) throw new ValidationError(`The daily budget must be at least ${range.min} ${adAccount.currency}.`);
     if (daily > range.max) throw new ValidationError(`The daily budget can't be more than ${range.max} ${adAccount.currency} (platform limit).`);
     const total = round2(daily * days);
@@ -254,10 +259,12 @@ export class SocialAdsService {
     }
   }
 
-  private view(c: AdCampaignRow) {
+  private view(c: AdCampaignRow, rates?: Rates) {
     const days = Math.max(1, Math.round((c.endAt.getTime() - c.startAt.getTime()) / DAY_MS));
     const { tenantId: _t, metaAdSetId: _s, ...rest } = c;
-    return { ...rest, days, maxTotal: round2(c.dailyBudget * days) };
+    // النتيجة بكلام عادي (صرف / وصل / رسايل أو ضغطات / تكلفة الواحدة) + بالدولار عشان تتعرض بعملة الشركة
+    const results = rates ? adResults(c, rateFor(c.currency, rates)) : null;
+    return { ...rest, days, maxTotal: round2(c.dailyBudget * days), results };
   }
 
   async list(tenantId: string) {
@@ -266,14 +273,15 @@ export class SocialAdsService {
     // أول 10 بس بيتحدّثوا في الطلب الواحد (الباقي في المرة الجاية)
     const fresh = await Promise.all(rows.map((r, i) => (i < 10 ? this.refresh(r, token, false) : r)));
     const chats = await this.store.adChats(tenantId, fresh.filter((r) => r.objective === "WHATSAPP" && r.metaAdId).map((r) => r.metaAdId!));
-    return { campaigns: fresh.map((r) => ({ ...this.view(r), inboxChats: r.metaAdId ? chats.get(r.metaAdId) ?? 0 : 0 })), overview: await this.overview(tenantId) };
+    const rates = await this.opts.rates();
+    return { campaigns: fresh.map((r) => ({ ...this.view(r, rates), inboxChats: r.metaAdId ? chats.get(r.metaAdId) ?? 0 : 0 })), overview: await this.overview(tenantId) };
   }
 
   async get(tenantId: string, id: string) {
     const c = await this.store.getCampaign(tenantId, id);
     if (!c) throw new NotFoundError("Ad not found");
     const fresh = await this.refresh(c, await this.tokenOrNull(tenantId), true);
-    return { ...this.view(fresh), events: await this.store.events(tenantId, id) };
+    return { ...this.view(fresh, await this.opts.rates()), events: await this.store.events(tenantId, id) };
   }
 
   private async mustGet(tenantId: string, id: string) {

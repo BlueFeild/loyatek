@@ -37,8 +37,8 @@ function targetingFor(t: AdTargeting, platform: BoostSpec["platform"]) {
     age_max: t.ageMax,
     ...(t.gender === "men" ? { genders: [1] } : t.gender === "women" ? { genders: [2] } : {}),
     publisher_platforms: [platform === "INSTAGRAM" ? "instagram" : "facebook"],
-    // الجمهور اللي التاجر اختاره بالظبط (من غير ما Meta توسّعه لوحدها)
-    targeting_automation: { advantage_audience: 0 },
+    // الجمهور اللي التاجر اختاره بالظبط، إلا لو اختار "متابعيني وناس شبههم" ← Meta توسّعه (Advantage+ audience)
+    targeting_automation: { advantage_audience: t.similar ? 1 : 0 },
   };
 }
 

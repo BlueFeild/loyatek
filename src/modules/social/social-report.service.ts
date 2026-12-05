@@ -97,6 +97,13 @@ export function previousMonth(now: Date): string {
   return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
 }
 
+// أرقام البوستات (وصول/تفاعل) في التقرير الشهري - بتتوصّل من social-growth.wiring
+export type ReportPostNumbers = (tenantId: string, month: string) => Promise<unknown>;
+let postNumbersSource: ReportPostNumbers | null = null;
+export function setReportPostNumbers(fn: ReportPostNumbers | null) {
+  postNumbersSource = fn;
+}
+
 export class SocialReportService {
   constructor(
     private readonly store: ReportStore,
@@ -159,6 +166,7 @@ export class SocialReportService {
       accounts: rows.accounts,
       generatedAt: this.now(),
       ...buildReport(rows),
+      postNumbers: postNumbersSource ? await postNumbersSource(tenantId, month).catch(() => null) : null,
     };
   }
 

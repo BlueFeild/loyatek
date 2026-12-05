@@ -2387,6 +2387,8 @@ enum NotificationType {
   SUBSCRIPTION_ACTIVATED
   SUPPORT_REPLY
   WHATSAPP_MESSAGE
+  SOCIAL_MESSAGE
+  SOCIAL_ACCOUNT
 }
 
 model Notification {
@@ -2516,12 +2518,15 @@ model SocialPost {
   approvalNote      String?
   approvalBy        String?
   approvalAt        DateTime?
+  // "خطط أسبوعي": أول يوم في الأسبوع اللي البوست اتعمل له (YYYY-MM-DD) - الخطة بتتعمل مرة واحدة للأسبوع
+  planWeek          String?
   createdAt         DateTime           @default(now())
   updatedAt         DateTime           @updatedAt
   targets           SocialPostTarget[]
 
   @@index([status, scheduledAt])
   @@index([tenantId, createdAt])
+  @@index([tenantId, planWeek])
   @@map("social_posts")
 }
 
@@ -2541,6 +2546,30 @@ model SocialPostTarget {
   @@unique([postId, accountId])
   @@index([accountId])
   @@map("social_post_targets")
+}
+
+// أرقام البوست بعد ما نزل (وصول/لايكات/كومنتات/مشاركات/حفظ/مشاهدات) - من Meta وتيك توك، بتتحدّث كل 6 ساعات لحد 30 يوم.
+// available = false لو المنصة رفضت (صلاحية ناقصة) - بنقول "مش متاحة" مش خطأ
+model SocialPostInsight {
+  id          String   @id @default(uuid())
+  tenantId    String
+  targetId    String   @unique
+  postId      String
+  accountId   String
+  platform    String
+  reach       Int?
+  impressions Int?
+  likes       Int?
+  comments    Int?
+  shares      Int?
+  saves       Int?
+  videoViews  Int?
+  available   Boolean  @default(true)
+  reason      String?
+  fetchedAt   DateTime @default(now())
+
+  @@index([tenantId, fetchedAt])
+  @@map("social_post_insights")
 }
 
 // أتمتة التعليقات: حد كتب كومنت فيه كلمة معيّنة ← رسالة خاصة تلقائي (Private Reply) + رد على التعليق اختياري.
@@ -2605,6 +2634,37 @@ model SocialMessage {
   @@index([tenantId, createdAt])
   @@index([accountId, threadKey, createdAt])
   @@map("social_messages")
+}
+
+// صندوق السوشيال: حالة المحادثة (open | done) + مين ماسكها. صف بيتعمل أول ما حد يغيّر حاجة (2027-01-02)
+model SocialThread {
+  id               String    @id @default(uuid())
+  tenantId         String
+  accountId        String
+  kind             String // COMMENT | DM
+  threadKey        String
+  status           String    @default("open")
+  assignedToUserId String?
+  doneAt           DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @default(now()) @updatedAt
+
+  @@unique([accountId, kind, threadKey])
+  @@index([tenantId, assignedToUserId])
+  @@map("social_threads")
+}
+
+// ردود جاهزة للسوشيال: اختصار (/hours) + النص
+model SocialSavedReply {
+  id        String   @id @default(uuid())
+  tenantId  String
+  shortcut  String
+  text      String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+
+  @@unique([tenantId, shortcut])
+  @@map("social_saved_replies")
 }
 
 // الإعلانات المدفوعة على Meta: توكن المستخدم (طويل، متشفّر) اللي بيدخل على حسابات الإعلانات بتاعة التاجر.
@@ -3427,27 +3487,27 @@ model SmsCampaign {
 }
 
 model SmsMessage {
-  id         String   @id @default(uuid())
-  tenantId   String
-  campaignId String?
-  to         String
-  body       String   @db.Text
-  segments   Int      @default(1)
-  status     String   @default("QUEUED") // QUEUED | SENT | DELIVERED | FAILED
-  provider   String?
-  providerId String?
-  error      String?  @db.Text
-  createdAt  DateTime @default(now())
-  updatedAt  DateTime @updatedAt
-
-  @@index([tenantId, createdAt])
+  id          String    @id @default(uuid())
+  tenantId    String
+  campaignId  String?
+  to          String
+  body        String    @db.Text
+  segments    Int       @default(1)
+  status      String    @default("QUEUED") // QUEUED | SENT | DELIVERED | FAILED
+  provider    String?
+  providerId  String?
+  error       String?   @db.Text
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
   // تقرير التوصيل من المزوّد (Twilio StatusCallback): كود الغلط + وقت الوصول
   errorCode   String?
   deliveredAt DateTime?
 
   // رسايل تلقائية (2026-12-03): الحدث (booking_confirmed ...) ومرجعه عشان مايتبعتش مرتين
-  autoEvent  String?
-  autoRef    String?
+  autoEvent String?
+  autoRef   String?
+
+  @@index([tenantId, createdAt])
   @@index([tenantId, autoEvent, autoRef])
   @@index([campaignId])
   @@index([providerId])

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import express, { Router } from "express";
 import { requireAuth, requireRole } from "../../middleware/auth";
+import { socialGrowthRouter } from "./social-growth.routes";
 import { requireModule } from "../../middleware/module-access";
 import { container } from "../../core/container";
 import { NotFoundError } from "../../core/errors";
@@ -10,6 +11,9 @@ import { approvalDecisionSchema, approvalRequestSchema, connectBlueskySchema, re
 import { verifyMetaSignature } from "../whatsapp/webhook";
 import { SOCIAL_LIMITS } from "./social-types";
 import { adsRouter } from "./ads.routes";
+import { socialHealthRouter } from "./social-health.routes";
+import { inboxTeamRouter } from "./social-inbox-team.routes";
+import { socialInboxTeam } from "./social-inbox-team.wiring";
 
 const { socialAccountService, socialPostService, socialInboxService, socialPlanner, socialReportService } = container;
 
@@ -77,6 +81,11 @@ socialRouter.post("/posts", (req, res, next) => (req.body?.when === "now" && !re
 
 // كل اللي بعد كده لمشتركي خدمة Social بس
 socialRouter.use(requireSocial);
+// "خطط أسبوعي" + "أرقام البوستات"
+socialRouter.use(socialGrowthRouter);
+
+// شاشة الربط (حالة كل منصة) + أحسن وقت للنشر
+socialRouter.use(socialHealthRouter);
 
 socialRouter.get("/posts/:id", async (req, res) => {
   res.json(await socialPostService.get(req.auth!.tenantId, req.params.id));
@@ -178,14 +187,22 @@ publicSocialMediaRouter.get("/:key", async (req, res) => {
 });
 
 // ---------- صندوق التعليقات والرسايل ----------
+// الفريق: الردود الجاهزة + إسناد المحادثة + حالتها (2027-01-02)
+socialRouter.use("/inbox", inboxTeamRouter);
+const inboxFilterSchema = z.object({ mine: z.enum(["1", "true"]).optional(), status: z.enum(["open", "done"]).optional() });
+
 socialRouter.get("/inbox/threads", async (req, res) => {
   const parsed = threadListSchema.safeParse(req.query);
   if (!parsed.success) return res.status(400).json({ error: zodMessage(parsed.error) });
-  res.json({ threads: await socialInboxService.threads(req.auth!.tenantId, parsed.data), canSuggest: socialInboxService.canSuggest });
+  const f = inboxFilterSchema.safeParse(req.query);
+  if (!f.success) return res.status(400).json({ error: zodMessage(f.error) });
+  const list = await socialInboxService.threads(req.auth!.tenantId, parsed.data);
+  const threads = await socialInboxTeam.decorate(req.auth!.tenantId, list, { userId: req.auth!.userId, mine: Boolean(f.data.mine), status: f.data.status });
+  res.json({ threads, canSuggest: socialInboxService.canSuggest });
 });
 
 socialRouter.get("/inbox/unread", async (req, res) => {
-  res.json({ unread: await socialInboxService.unreadCount(req.auth!.tenantId) });
+  res.json(await socialInboxTeam.unread(req.auth!.tenantId, await socialInboxService.unreadCount(req.auth!.tenantId)));
 });
 
 socialRouter.get("/inbox/thread", async (req, res) => {

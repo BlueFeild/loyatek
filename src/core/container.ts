@@ -51,6 +51,7 @@ import { SocialAccountService } from "../modules/social/social-account.service";
 import { SocialPostService } from "../modules/social/social-post.service";
 import { PrismaInboxRepository } from "../modules/social/social-inbox.repository";
 import { SocialInboxService } from "../modules/social/social-inbox.service";
+import { socialInboxTeam } from "../modules/social/social-inbox-team.wiring";
 import { TikTokGateway } from "../modules/social/tiktok.gateway";
 import { RoutingPublisher, SocialTokenService } from "../modules/social/social-token.service";
 import { PrismaAdsRepository } from "../modules/social/ads.repository";
@@ -183,7 +184,7 @@ export const container = {
   socialReportService: new SocialReportService(new PrismaReportRepository(prisma), { frontendBaseUrl, sendEmail }),
   integrationsService,
   socialAdsService,
-  socialInboxService: new SocialInboxService(inboxRepository, metaSocial, { generator: providers.copy, credits: creditService, generations, profiles }, undefined, commentAutomation, socialFlowService),
+  socialInboxService: new SocialInboxService(inboxRepository, metaSocial, { generator: providers.copy, credits: creditService, generations, profiles }, undefined, commentAutomation, socialFlowService, socialInboxTeam),
   commentAutomation,
   // الدخول بالواتساب: التوكن بيتوقّع بمفتاح مشتق من مفتاح الدخول (مش نفس المفتاح)
   waLogin: new WaLoginService(new PrismaWaLoginStore(prisma), new MetaOtpSender(), () => (process.env.JWT_ACCESS_SECRET || "dev-only") + ":wa-login"),

@@ -5,6 +5,7 @@ import { startExchangeRateScheduler } from "./utils/money";
 import { startPaymentSyncScheduler } from "./jobs/payment-sync";
 import { startSocialPublisherScheduler } from "./jobs/social-publisher";
 import { startSocialReportScheduler } from "./jobs/social-reports";
+import { startSocialInsightsJob } from "./jobs/social-insights";
 import { startCampaignScheduler } from "./jobs/campaign-scheduler";
 import { startSeatReminderScheduler } from "./jobs/seat-reminders";
 import { startWhatsappSequenceScheduler } from "./jobs/whatsapp-sequences";
@@ -34,6 +35,7 @@ const server = app.listen(PORT, () => {
   startPaymentSyncScheduler(Number(process.env.PAYMENT_SYNC_INTERVAL_MS) || undefined);
   startSocialPublisherScheduler(Number(process.env.SOCIAL_PUBLISH_INTERVAL_MS) || undefined);
   startSocialReportScheduler(Number(process.env.SOCIAL_REPORT_INTERVAL_MS) || undefined);
+  startSocialInsightsJob(Number(process.env.SOCIAL_INSIGHTS_INTERVAL_MS) || undefined);
   // حملات واتساب المجدولة (كل دقيقة)
   startCampaignScheduler(Number(process.env.CAMPAIGN_SCHEDULER_INTERVAL_MS) || undefined);
   // تذكير واتساب/إيميل قبل العروض (خدمة التذاكر)

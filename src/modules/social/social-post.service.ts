@@ -123,6 +123,14 @@ export class SocialPostService {
       options.tiktok = t;
     }
 
+    // نسخة مقصوصة لانستجرام (المتصفح بيعملها) - لازم تكون صورة بتاعة نفس الشركة
+    const igMediaId = input.options?.instagramMediaId;
+    if (igMediaId && toInstagram && media?.kind === "image") {
+      const ig = await this.store.mediaRef(tenantId, igMediaId);
+      if (!ig || ig.kind !== "image") throw new ValidationError("The Instagram photo wasn't found — upload the photo again.");
+      options.instagramMediaId = ig.id;
+    }
+
     let scheduledAt: Date | null = null;
     if (input.when === "now") scheduledAt = now;
     else if (input.scheduledAt) {
@@ -143,7 +151,7 @@ export class SocialPostService {
       if (repeatUntil && repeatUntil.getTime() <= start.getTime()) throw new ValidationError("“Repeat until” must be after the first publish time.");
       if (repeatUntil && repeatUntil.getTime() > start.getTime() + REPEAT_MAX_DAYS * 86400000) throw new ValidationError("A post can repeat for up to one year.");
     }
-    return { caption, mediaId: media?.id ?? null, accountIds, options: options.tiktok ? options : null, status: input.when === "draft" ? ("DRAFT" as const) : ("SCHEDULED" as const), scheduledAt, repeatEvery, repeatUntil };
+    return { caption, mediaId: media?.id ?? null, accountIds, options: options.tiktok || options.instagramMediaId ? options : null, status: input.when === "draft" ? ("DRAFT" as const) : ("SCHEDULED" as const), scheduledAt, repeatEvery, repeatUntil };
   }
 
   // ---------- النشر ----------
@@ -180,6 +188,11 @@ export class SocialPostService {
     const post = await this.store.postForPublish(id);
     if (!post) return;
     const m = post.media;
+    // انستجرام: النسخة المقصوصة لو موجودة (فيسبوك وباقي المنصات بياخدوا الأصل)
+    const igRef = post.options?.instagramMediaId ? await this.store.mediaRef(post.tenantId, post.options.instagramMediaId) : null;
+    const igMedia = igRef
+      ? { kind: igRef.kind, url: `${this.publicBaseUrl()}/api/public/social/media/${igRef.publicKey}`, mimeType: igRef.mimeType }
+      : null;
     const media = m
       ? {
           kind: m.kind,
@@ -210,7 +223,7 @@ export class SocialPostService {
         const accessToken = await this.tokens.accessToken(account);
         const r = await this.publisher.publish(
           { platform: account.platform, externalId: account.externalId, username: account.username, accessToken },
-          { caption: post.caption, media, options: post.options ?? undefined }
+          { caption: post.caption, media: account.platform === "INSTAGRAM" && igMedia ? igMedia : media, options: post.options ?? undefined }
         );
         ok++;
         await this.store.finishTarget(t.id, { status: "PUBLISHED", externalPostId: r.externalPostId, permalink: r.permalink, error: null, publishedAt: this.now() });

@@ -101,6 +101,8 @@ export interface TikTokOptions {
 
 export interface PostOptions {
   tiktok?: TikTokOptions;
+  // نسخة الصورة المقصوصة لانستجرام (4:5 أو 1:1) - فيسبوك وباقي المنصات بياخدوا الأصل
+  instagramMediaId?: string;
 }
 
 export interface TikTokCreatorInfo {

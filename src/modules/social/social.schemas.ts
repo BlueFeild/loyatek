@@ -31,7 +31,7 @@ export const postInputSchema = z
     // now = انشر دلوقتي، schedule = في ميعاد، draft = احفظ بس
     when: z.enum(["now", "schedule", "draft"]),
     scheduledAt: z.coerce.date().optional(),
-    options: z.object({ tiktok: tiktokOptionsSchema.optional() }).optional(),
+    options: z.object({ tiktok: tiktokOptionsSchema.optional(), instagramMediaId: z.string().uuid().nullable().optional() }).optional(),
     // بوست متكرر (بيتعمل اللي بعده لوحده بعد ما ينزل)
     repeatEvery: z.enum(["DAILY", "WEEKLY", "MONTHLY"]).nullable().optional(),
     repeatUntil: z.coerce.date().nullable().optional(),
@@ -92,6 +92,7 @@ export const adTargetingSchema = z
     ageMin: z.number().int().min(AD_LIMITS.ageMin).max(AD_LIMITS.ageMax).default(18),
     ageMax: z.number().int().min(AD_LIMITS.ageMin).max(AD_LIMITS.ageMax).default(65),
     gender: z.enum(AD_GENDERS).default("all"),
+    similar: z.boolean().optional(),
   })
   .transform((t) => ({ ...t, countries: t.countries.map((c) => c.toUpperCase()) }))
   .refine((t) => t.countries.length > 0 || t.cities.length > 0, { message: "Choose at least one country or city", path: ["countries"] })
@@ -101,7 +102,8 @@ export const boostSchema = z.object({
   targetId: z.string().uuid(),
   adAccountId: z.string().regex(/^act_\d{1,30}$/, "Choose an ad account"),
   objective: z.enum(AD_OBJECTIVES),
-  dailyBudget: z.number().positive("Enter the daily budget").max(1_000_000),
+  dailyBudget: z.number().positive("Enter the daily budget").max(1_000_000).optional(),
+  budgetPreset: z.enum(["small", "medium", "large"]).optional(),
   days: z.number().int().min(1).max(365),
   startAt: z.coerce.date().optional(),
   targeting: adTargetingSchema,

@@ -13,6 +13,11 @@ import { emitEvent } from "../integrations/events";
 import type { CommentAutomationService } from "./comment-automation.service";
 import type { SocialFlowService } from "./social-flow.service";
 
+// بعد تسجيل رسايل/تعليقات جديدة من العملاء (إشعار + ترجيع المحادثة "مفتوحة") - 2027-01-02
+export interface InboundListener {
+  afterInbound(tenantId: string, accountId: string, platform: string, fresh: InboxEvent[]): Promise<unknown>;
+}
+
 export interface ThreadRef {
   accountId: string;
   kind: InboxKind;
@@ -30,7 +35,9 @@ export class SocialInboxService {
     // "كومنت فيه كلمة ← رسالة خاصة تلقائي" (اختياري)
     private readonly automation: CommentAutomationService | null = null,
     // سيناريوهات الـ Flow Builder على رسايل انستجرام / ماسنجر (اختياري)
-    private readonly flows: SocialFlowService | null = null
+    private readonly flows: SocialFlowService | null = null,
+    // إشعار "رسالة جديدة" مرة لكل دفعة (اختياري)
+    private readonly inbound: InboundListener | null = null
   ) {}
 
   // ---------- الاستقبال ----------
@@ -52,11 +59,19 @@ export class SocialInboxService {
       await this.fillNames(owner.tenantId, owner.id, list);
       // الرسايل الخاصة الجاية بتتسجل واحدة واحدة عشان نعرف الجديد منها (Meta ممكن تبعت نفس الحدث تاني)
       const freshDms: InboxEvent[] = [];
-      saved += await this.store.record(owner.tenantId, owner.id, list.filter((e) => !(e.kind === "DM" && e.direction === "IN")));
-      for (const e of list.filter((x) => x.kind === "DM" && x.direction === "IN")) {
+      const freshIn: InboxEvent[] = [];
+      saved += await this.store.record(owner.tenantId, owner.id, list.filter((e) => e.direction !== "IN"));
+      // اللي جاي من العملاء (رسايل وتعليقات) واحدة واحدة عشان نعرف الجديد منه
+      for (const e of list.filter((x) => x.direction === "IN")) {
         const n = await this.store.record(owner.tenantId, owner.id, [e]);
         saved += n;
-        if (n > 0) freshDms.push(e);
+        if (n > 0) {
+          freshIn.push(e);
+          if (e.kind === "DM") freshDms.push(e);
+        }
+      }
+      if (this.inbound && freshIn.length) {
+        await this.inbound.afterInbound(owner.tenantId, owner.id, platform, freshIn).catch((err) => console.warn(`[social-inbox] alert failed: ${(err as Error)?.message}`));
       }
       for (const e of [...freshDms, ...list.filter((x) => x.kind === "COMMENT")]) {
         if (e.direction === "IN") emitEvent(owner.tenantId, "social.message.received", { id: e.externalId, platform: e.platform, accountId: owner.id, kind: e.kind, from: { id: e.authorId, name: e.authorName }, text: e.text, postId: e.postExternalId, createdAt: e.createdAt.toISOString() });
