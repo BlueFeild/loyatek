@@ -37,6 +37,7 @@ import { publicWaLoginRouter, waLoginRouter } from "./modules/wa-login/wa-login.
 import { platformWhatsappWebhookRouter, publicWhatsappWebhookRouter } from "./modules/whatsapp/webhook";
 import { adminExchangeRatesRouter, publicExchangeRatesRouter } from "./modules/exchange-rates/exchange-rates.routes";
 import { publicWalletRouter } from "./modules/wallet/public-wallet.routes";
+import { appleWalletRouter } from "./modules/wallet/apple-wallet/apple-wallet.routes";
 import { publicContactRouter } from "./modules/contact/public-contact.routes";
 import { publicSiteAssistantRouter } from "./modules/site-assistant/site-assistant.routes";
 import { checkoutRouter } from "./modules/checkout/checkout.routes";
@@ -192,6 +193,8 @@ app.get("/api/public/pricing", async (req, res) => {
 });
 app.use("/api/super-admin/exchange-rates", adminExchangeRatesRouter);
 app.use("/api/public/wallet", publicWalletRouter);
+// خدمة الويب اللي الآيفون بيكلمها لتحديث كارت Apple Wallet (مواصفات Apple)
+app.use("/api/public/apple-wallet", appleWalletRouter);
 app.use("/api/public/contact", publicContactRouter);
 // "اسأل BlueField" - المساعد الذكي على الموقع العام (من غير نقاط، حد لكل IP)
 app.use("/api/public/site-assistant", publicSiteAssistantRouter);

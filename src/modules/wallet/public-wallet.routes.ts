@@ -12,6 +12,7 @@ import { readWalletCardToken, walletCardToken, walletCardView } from "./wallet-c
 import { sendCardLink } from "./wallet-notify";
 import { SlidingWindowLimiter, envNumber } from "../../utils/rate-limit";
 import { clientIp, visitorCountry } from "../../utils/visitor-country";
+import { appleWallet } from "./apple-wallet/apple-wallet.wiring";
 import { assertWaLogin, needsWaLogin } from "../wa-login/wa-login-pages";
 
 // تسجيل + "ابعتلي كارتي" بيبعت واتساب - حد لكل جهاز
@@ -42,7 +43,7 @@ publicWalletRouter.get("/:slug/settings", async (req, res) => {
 
   const settings = await getOrCreateWalletSettings(tenant.id);
   // اسم المحل + بلد الزائر (كود الدولة في خانة الرقم يبدأ بيه)
-  res.json({ ...settings, businessName: tenant.name, country: visitorCountry(req, null), whatsappLogin: { required: await needsWaLogin(tenant, "wallet") } });
+  res.json({ ...settings, businessName: tenant.name, country: visitorCountry(req, null), whatsappLogin: { required: await needsWaLogin(tenant, "wallet") }, appleWallet: appleWallet().enabled() });
 });
 
 // صفحة "كارتي": الأختام + الهدية + الـ QR (اللينك نفسه هو الإثبات)
@@ -63,7 +64,28 @@ publicWalletRouter.get("/:slug/card/:token", async (req, res) => {
     }
   }
   res.set("Cache-Control", "no-store");
-  res.json({ ...card, googleWalletUrl });
+  res.json({ ...card, googleWalletUrl, appleWallet: appleWallet().enabled() });
+});
+
+// "Add to Apple Wallet": ملف .pkpass موقّع للعميل صاحب اللينك (نفس حماية صفحة "كارتي")
+publicWalletRouter.get("/:slug/card/:token/apple.pkpass", async (req, res) => {
+  const tenant = await findTenantBySlug(req.params.slug);
+  if (!tenant) return res.status(404).json({ error: "Loyalty program not found" });
+  const id = readWalletCardToken(req.params.token);
+  if (!id) return res.status(404).json({ error: "We couldn't find this card", code: "CARD_NOT_FOUND" });
+  if (!appleWallet().enabled()) return res.status(404).json({ error: "Apple Wallet isn't available yet", code: "APPLE_WALLET_OFF" });
+  let pass: { file: Buffer; lastModified: Date } | null = null;
+  try {
+    pass = await appleWallet().passForCustomer(tenant.id, id);
+  } catch (e: any) {
+    console.error("[apple-wallet] couldn't build pass:", e?.message ?? e);
+    return res.status(503).json({ error: "Apple Wallet isn't working right now — please try again later.", code: "APPLE_WALLET_FAILED" });
+  }
+  if (!pass) return res.status(404).json({ error: "We couldn't find this card", code: "CARD_NOT_FOUND" });
+  res.set("Cache-Control", "no-store");
+  res.set("Content-Disposition", 'attachment; filename="loyalty-card.pkpass"');
+  res.set("Last-Modified", pass.lastModified.toUTCString());
+  res.type("application/vnd.apple.pkpass").send(pass.file);
 });
 
 const joinSchema = z.object({

@@ -3729,3 +3729,31 @@ model WebsiteDomain {
 
   @@map("website_domains")
 }
+
+// Apple Wallet (2027-01-03): كل موبايل (آيفون) سجّل إنه عايز تحديثات كارت ولاء معيّن.
+// serialNumber = رقم العميل (WalletCustomer.id). pushToken = اللي بنبعتله إشعار APNs لما الكارت يتغير
+model AppleWalletRegistration {
+  id                      String   @id @default(uuid())
+  tenantId                String
+  deviceLibraryIdentifier String
+  passTypeIdentifier      String
+  serialNumber            String
+  pushToken               String
+  createdAt               DateTime @default(now())
+  updatedAt               DateTime @updatedAt
+
+  @@unique([deviceLibraryIdentifier, passTypeIdentifier, serialNumber])
+  @@index([serialNumber])
+  @@index([tenantId])
+  @@map("apple_wallet_registrations")
+}
+
+// آخر مرة كارت العميل اتغير (ختم/هدية/شكل) - الآيفون بيسأل "إيه اللي اتغير من وقت كذا"
+model AppleWalletPass {
+  serialNumber String   @id
+  tenantId     String
+  updatedAt    DateTime @default(now())
+
+  @@index([tenantId])
+  @@map("apple_wallet_passes")
+}

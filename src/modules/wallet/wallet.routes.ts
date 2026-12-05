@@ -13,6 +13,7 @@ import {
   scanByCode,
 } from "./wallet-scan.service";
 import { queuePassSync } from "./wallet-pass.service";
+import { appleWallet, queueAppleDesignUpdate, queueApplePassUpdate } from "./apple-wallet/apple-wallet.wiring";
 import { notifyAfterStamp, sendCardLink } from "./wallet-notify";
 import { walletCardUrl } from "./wallet-card";
 import { imageDataUrlSchema } from "../../utils/image-data-url";
@@ -33,7 +34,8 @@ walletRouter.use(requireAuth);
 
 walletRouter.get("/settings", async (req, res) => {
   const settings = await getOrCreateWalletSettings(req.auth!.tenantId);
-  res.json(settings);
+  // appleWallet = متظبط على السيرفر ولا لأ (سطر الحالة في صفحة التصميم)
+  res.json({ ...settings, appleWallet: appleWallet().enabled() });
 });
 
 const updateSettingsSchema = z.object({
@@ -73,7 +75,9 @@ walletRouter.patch("/settings", requireRole("OWNER", "ADMIN", "MANAGER"), async 
   if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten() });
 
   const settings = await updateWalletSettings(req.auth!.tenantId, parsed.data);
-  res.json(settings);
+  // كروت Apple Wallet اللي على الموبايلات تاخد الشكل الجديد
+  queueAppleDesignUpdate(req.auth!.tenantId);
+  res.json({ ...settings, appleWallet: appleWallet().enabled() });
 });
 
 // --- Customers ---
@@ -126,6 +130,7 @@ walletRouter.post("/customers/:id/adjust", requireRole("OWNER", "ADMIN", "MANAGE
     const actor = await resolveActor(req.auth!.userId);
     const customer = await adjustCustomerBalance(req.auth!.tenantId, req.params.id, parsed.data.delta, actor);
     queuePassSync(customer.id);
+    queueApplePassUpdate(req.auth!.tenantId, customer.id);
     res.json(withoutCode(customer));
   } catch (err: any) {
     res.status(400).json({ error: err.message });
@@ -165,6 +170,7 @@ walletRouter.post("/stamp", requireRole(...SCAN_ROLES), async (req, res) => {
       result.customer.id,
       result.rewardsEarned > 0 ? { kind: "earned", label: result.rewardText } : undefined
     );
+    queueApplePassUpdate(req.auth!.tenantId, result.customer.id);
     // رسالة للعميل ("ختم جديد 5 من 9" / "هديتك جاهزة") - مانستناهاش
     void notifyAfterStamp(req.auth!.tenantId, result.customer.id, result.rewardsEarned).catch((e) => console.warn("[wallet-notify]", e?.message ?? e));
     res.json(result);
@@ -180,6 +186,7 @@ walletRouter.post("/redeem", requireRole(...SCAN_ROLES), async (req, res) => {
     const actor = await resolveActor(req.auth!.userId);
     const result = await redeemRewardByCode(req.auth!.tenantId, parsed.data.code, actor);
     queuePassSync(result.customer.id, { kind: "redeemed" });
+    queueApplePassUpdate(req.auth!.tenantId, result.customer.id);
     res.json(result);
   } catch (err) {
     sendFlowError(res, err);
