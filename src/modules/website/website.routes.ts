@@ -5,6 +5,9 @@ import { requireModule } from "../../middleware/module-access";
 import { AppError } from "../../core/errors";
 import { WebsiteService, type ImageBytes } from "./website.service";
 import { clientIp } from "../../utils/visitor-country";
+import { container } from "../../core/container";
+import { WebsiteGenerateService } from "./website-generate.service";
+import { generateSchema } from "./website-starter";
 import { contentSchema, inquiryStatusSchema, photoSchema, publicInquirySchema, settingsSchema } from "./website.schemas";
 
 // الموقع التعريفي (module "website") - الراوترات بس: تحقق من المدخلات وبعدين الخدمة
@@ -67,6 +70,12 @@ websiteRouter.patch("/settings", writers, async (req, res) => {
 websiteRouter.put("/content", writers, async (req, res) => {
   const body = parse(z.object({ content: z.unknown() }).strict(), req.body);
   res.json(await service.saveContent(req.auth!.tenantId, parse(contentSchema, body.content)));
+});
+
+// "ابني موقعي": الويزارد بيبني موقع كامل من 4 أسئلة (+ نص بالـ AI اختياري = نقطة واحدة)
+const generator = new WebsiteGenerateService(service, () => (container.copywriterService.isAvailable ? container.copywriterService : null));
+websiteRouter.post("/generate", writers, async (req, res) => {
+  res.json(await generator.generate(req.auth!.tenantId, req.auth!.userId ?? null, parse(generateSchema, req.body)));
 });
 
 websiteRouter.post("/photos", writers, async (req, res) => {
