@@ -3623,6 +3623,18 @@ model WebsitePhoto {
   @@map("website_photos")
 }
 
+// فيديو غلاف الموقع (2026-12-06): فيديو واحد لكل شركة، الاستبدال = صف جديد والقديم يتمسح
+model WebsiteHeroVideo {
+  id        String   @id @default(uuid())
+  tenantId  String   @unique
+  mime      String
+  size      Int
+  data      Bytes
+  createdAt DateTime @default(now())
+
+  @@map("website_hero_videos")
+}
+
 model WebsiteInquiry {
   id        String   @id @default(uuid())
   tenantId  String

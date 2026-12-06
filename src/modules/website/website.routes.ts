@@ -1,4 +1,4 @@
-import { Router, type Request, type Response } from "express";
+import express, { Router, type Request, type Response } from "express";
 import { z, type ZodTypeAny } from "zod";
 import { requireAuth, requireRole } from "../../middleware/auth";
 import { requireModule } from "../../middleware/module-access";
@@ -8,7 +8,9 @@ import { clientIp } from "../../utils/visitor-country";
 import { container } from "../../core/container";
 import { WebsiteGenerateService } from "./website-generate.service";
 import { generateSchema } from "./website-starter";
-import { contentSchema, inquiryStatusSchema, photoSchema, publicInquirySchema, settingsSchema } from "./website.schemas";
+import { HeroVideoService } from "./website-video";
+import { assetEtag, planAssetResponse } from "../ai/asset-http";
+import { HERO_VIDEO_MAX_BYTES, contentSchema, inquiryStatusSchema, photoSchema, publicInquirySchema, settingsSchema } from "./website.schemas";
 
 // الموقع التعريفي (module "website") - الراوترات بس: تحقق من المدخلات وبعدين الخدمة
 export const websiteRouter = Router();
@@ -91,6 +93,41 @@ websiteRouter.get("/photos/:id", async (req, res) => {
   sendImage(req, res, await service.photoBytes(req.auth!.tenantId, id(req)), "private, max-age=3600");
 });
 
+// ---------- فيديو الغلاف (MP4/WebM لحد 20MB، فيديو واحد لكل شركة) ----------
+const heroVideo = new HeroVideoService();
+// الحد أكبر شوية من 20MB عشان نرجّع رسالة 413 واضحة بتاعتنا
+const rawVideo = express.raw({ type: () => true, limit: HERO_VIDEO_MAX_BYTES + 1024 * 1024 });
+websiteRouter.get("/hero-video", async (req, res) => {
+  res.json({ video: await heroVideo.info(req.auth!.tenantId) });
+});
+websiteRouter.post("/hero-video", writers, (req, res, next) => {
+  rawVideo(req, res, (err?: unknown) => {
+    const e = err as { type?: string; status?: number } | undefined;
+    if (e && (e.type === "entity.too.large" || e.status === 413)) {
+      return res.status(413).json({ error: "The video is bigger than 20 MB. Please use a short clip (10–20 seconds).", code: "VIDEO_TOO_BIG" });
+    }
+    if (err) return next(err);
+    next();
+  });
+}, async (req, res) => {
+  const mime = typeof req.query.mimeType === "string" ? req.query.mimeType : req.header("content-type")?.split(";")[0];
+  res.status(201).json({ video: await heroVideo.upload(req.auth!.tenantId, mime, Buffer.isBuffer(req.body) ? req.body : undefined) });
+});
+// معاينة الفيديو للتاجر حتى لو الموقع مش منشور (الواجهة بتجيبه blob بالتوكن)
+websiteRouter.get("/hero-video/file", async (req, res) => {
+  const v = await heroVideo.info(req.auth!.tenantId);
+  const data = v ? await heroVideo.bytes(req.auth!.tenantId, v.id) : null;
+  if (!v || !data) return res.status(404).json({ error: "Video not found" });
+  res.setHeader("Content-Type", v.mime);
+  res.setHeader("Cache-Control", "private, max-age=3600");
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.end(data);
+});
+websiteRouter.delete("/hero-video", writers, async (req, res) => {
+  await heroVideo.remove(req.auth!.tenantId);
+  res.json({ ok: true });
+});
+
 websiteRouter.get("/inquiries", async (req, res) => {
   res.json(await service.listInquiries(req.auth!.tenantId));
 });
@@ -105,6 +142,35 @@ websiteRouter.delete("/inquiries/:id", writers, async (req, res) => {
 });
 
 // ================= الصفحة العامة =================
+// فيديو الغلاف: Range/206 للتقديم + ETag (قبل /:slug عشان مايتلخبطش)
+publicWebsiteRouter.get("/video/:id", async (req, res) => {
+  const meta = await heroVideo.publicVideo(id(req));
+  if (!meta) return res.status(404).json({ error: "Video not found" });
+  const etag = assetEtag(meta);
+  res.setHeader("ETag", etag);
+  res.setHeader("Accept-Ranges", "bytes");
+  res.setHeader("Cache-Control", "public, max-age=86400");
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
+  const plan = planAssetResponse({ size: meta.size, etag, ifNoneMatch: req.header("if-none-match"), range: req.header("range") });
+  if (plan.status === 304) return res.status(304).end();
+  if (plan.status === 416) {
+    res.setHeader("Content-Range", `bytes */${meta.size}`);
+    return res.status(416).end();
+  }
+  res.setHeader("Content-Type", meta.mime);
+  if (plan.status === 206) {
+    const chunk = await heroVideo.slice(meta.tenantId, meta.id, plan.start, plan.end - plan.start + 1);
+    if (!chunk) return res.status(404).json({ error: "Video not found" });
+    res.setHeader("Content-Range", `bytes ${plan.start}-${plan.start + chunk.length - 1}/${meta.size}`);
+    res.setHeader("Content-Length", String(chunk.length));
+    return res.status(206).end(chunk);
+  }
+  const all = await heroVideo.bytes(meta.tenantId, meta.id);
+  if (!all) return res.status(404).json({ error: "Video not found" });
+  res.setHeader("Content-Length", String(all.length));
+  res.status(200).end(all);
+});
 publicWebsiteRouter.get("/:slug", async (req, res) => {
   res.json(await service.publicSite(req.params.slug));
 });

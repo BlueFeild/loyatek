@@ -5,7 +5,7 @@ import { imageDataUrl } from "../booking/page-design";
 
 // لازم تفضل نفس القائمة اللي في الفرونت (frontend/src/pages/website/websiteTypes.ts)
 // الأولانيين (lumiere…horizon) = قوالب كاملة بتصميم مختلف (زي Envato)؛ الباقي = الشكل القديم بألوان مختلفة
-export const WEBSITE_TEMPLATES = ["lumiere", "pulse", "noir", "bloom", "grid", "horizon", "lumen", "saffron", "bean", "atelier", "estate", "counsel", "frame", "forge", "scholar", "drive", "gala", "nova", "bluefield", "mint", "blush", "sky", "sand", "lavender", "ocean", "mono"] as const;
+export const WEBSITE_TEMPLATES = ["lumiere", "pulse", "noir", "bloom", "grid", "horizon", "lumen", "saffron", "bean", "atelier", "estate", "counsel", "frame", "forge", "scholar", "drive", "gala", "nova", "lx_hotel", "lx_clinic", "lx_salon", "lx_dine", "lx_estate", "lx_corporate", "bluefield", "mint", "blush", "sky", "sand", "lavender", "ocean", "mono"] as const;
 export const WEBSITE_FONTS = ["modern", "elegant", "rounded", "classic", "bold", "mono"] as const;
 // تخصيص الشكل (عقد مشترك مع TemplateSite في الفرونت) - أي قيمة ناقصة = شكل القالب نفسه
 export const WEBSITE_CORNERS = ["sharp", "soft", "round"] as const;
@@ -77,6 +77,13 @@ const email = z
   .refine((v) => v === "" || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v), "Please write a valid email")
   .default("");
 
+// فيديو الغلاف: /api/public/website/video/<uuid> (مش مربوط بالـ slug عشان تغيير الرابط مايكسرهوش)
+export const HERO_VIDEO_URL_RE = /^\/api\/public\/website\/video\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+export const heroVideoUrl = (id: string) => `/api/public/website/video/${id}`;
+export const heroVideoIdFromUrl = (url: string | null | undefined) => (url && HERO_VIDEO_URL_RE.test(url) ? url.slice(url.lastIndexOf("/") + 1) : null);
+export const HERO_VIDEO_TYPES = ["video/mp4", "video/webm"] as const;
+export const HERO_VIDEO_MAX_BYTES = 20 * 1024 * 1024;
+
 export const HERO_BUTTON_KINDS = ["call", "whatsapp", "book", "menu", "shop", "link"] as const;
 
 const heroSchema = z
@@ -89,6 +96,9 @@ const heroSchema = z
       .default([]),
     // خلفية الكارت الكبير: صورة الغلاف / تدرّج من اللون الأساسي / لون سادة
     background: z.enum(["photo", "gradient", "color"]).default("gradient"),
+    // فيديو الغلاف (2026-12-06): رابط ثابت لفيديو الشركة + صورة أول لقطة (صورة عادية من صور الموقع)
+    videoUrl: z.string().regex(HERO_VIDEO_URL_RE, "Please upload the video again").nullable().default(null),
+    posterPhotoId: photoId,
   })
   .strict()
   .default({});
@@ -308,6 +318,7 @@ export function readContent(raw: unknown): WebsiteContent {
 export function referencedPhotoIds(c: WebsiteContent): string[] {
   const ids = new Set<string>(c.gallery.photoIds);
   if (c.about.photoId) ids.add(c.about.photoId);
+  if (c.hero.posterPhotoId) ids.add(c.hero.posterPhotoId);
   for (const s of c.services.items) if (s.photoId) ids.add(s.photoId);
   for (const m of c.team.members) if (m.photoId) ids.add(m.photoId);
   return [...ids];
@@ -318,6 +329,7 @@ export function keepKnownPhotos(c: WebsiteContent, known: Set<string>): WebsiteC
   const ok = (id: string | null) => (id && known.has(id) ? id : null);
   return {
     ...c,
+    hero: { ...c.hero, posterPhotoId: ok(c.hero.posterPhotoId) },
     about: { ...c.about, photoId: ok(c.about.photoId) },
     gallery: { ...c.gallery, photoIds: c.gallery.photoIds.filter((id) => known.has(id)) },
     services: { ...c.services, items: c.services.items.map((s) => ({ ...s, photoId: ok(s.photoId) })) },

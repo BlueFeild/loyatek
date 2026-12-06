@@ -11,18 +11,18 @@ type Lang = "en" | "ar";
 
 // أحسن 3 أشكال لكل نوع (الأول = المختار تلقائيًا)
 export const SUGGESTED_TEMPLATES: Record<BusinessType, (typeof WEBSITE_TEMPLATES)[number][]> = {
-  clinic: ["lumen", "pulse", "horizon"],
-  beauty: ["atelier", "lumiere", "bloom"],
-  restaurant: ["saffron", "bean", "noir"],
+  clinic: ["lx_clinic", "lumen", "pulse"],
+  beauty: ["lx_salon", "atelier", "lumiere"],
+  restaurant: ["lx_dine", "saffron", "bean"],
   cafe: ["bean", "bloom", "saffron"],
   shop: ["grid", "lumiere", "bloom"],
-  realestate: ["estate", "counsel", "horizon"],
+  realestate: ["lx_estate", "estate", "counsel"],
   fitness: ["forge", "noir", "pulse"],
   education: ["scholar", "bloom", "pulse"],
   cars: ["drive", "forge", "nova"],
   creative: ["frame", "noir", "grid"],
-  events: ["gala", "noir", "lumiere"],
-  business: ["counsel", "nova", "horizon"],
+  events: ["gala", "lx_hotel", "noir"],
+  business: ["lx_corporate", "counsel", "nova"],
 };
 
 interface Starter {
@@ -326,11 +326,133 @@ export function hoursFromMenu(opening: unknown, lang: Lang): string[] | null {
   });
 }
 
+// نصوص جاهزة لقوالب الفخامة lx_* (2026-12-06): لما التاجر يختار قالب منهم، النص بيبقى مناسب للقالب
+// (فندق/عيادة/صالون/مطعم/عقارات/شركة) حتى لو نوع النشاط مختلف شوية. مفيش أسعار ولا آراء مألّفة.
+export const LUX_TEMPLATE_IDS = ["lx_hotel", "lx_clinic", "lx_salon", "lx_dine", "lx_estate", "lx_corporate"] as const;
+export type LuxTemplateId = (typeof LUX_TEMPLATE_IDS)[number];
+export const isLuxTemplate = (t: string | undefined | null): t is LuxTemplateId => !!t && (LUX_TEMPLATE_IDS as readonly string[]).includes(t);
+
+export const LUX_STARTERS: Record<Lang, Record<LuxTemplateId, Starter>> = {
+  en: {
+    lx_hotel: {
+      title: "A quiet stay at {name}",
+      subtitle: "Calm rooms, warm service and every detail taken care of.",
+      about: "{name} is a place to rest{city}. We welcome every guest like family, with clean, comfortable rooms and a team that is always close by.",
+      servicesHeading: "Rooms & experiences",
+      services: [["Rooms and suites", "Bright, quiet rooms made for a good night's sleep."], ["Breakfast", "Start the day with a fresh breakfast."], ["Guest care", "Our team helps with transport, plans and anything you need."]],
+      faq: [["What time is check-in and check-out?", "Send us a message and we will confirm the times for your stay."], ["Can I ask for an early arrival?", "Yes, tell us your time and we will do our best to have your room ready."]],
+      cta: ["Plan your stay", "Message us with your dates and we will reply quickly."],
+    },
+    lx_clinic: {
+      title: "Expert care at {name}",
+      subtitle: "Specialists who listen, explain and treat you with care.",
+      about: "{name} is a clinic{city} built around calm, private and careful care. We take time with every patient and explain each step clearly.",
+      servicesHeading: "Our specialties",
+      services: [["Consultations", "A full visit with a specialist and a clear plan."], ["Treatments", "Modern treatments in a clean, comfortable room."], ["Follow-up", "We stay with you until you feel better."]],
+      faq: [["How do I book a visit?", "Book online or send us a WhatsApp message and we will find a time for you."], ["What should I bring?", "Please bring your ID and any old reports or medicines you take."]],
+      cta: ["Book your visit", "Choose a time that suits you — it takes one minute."],
+    },
+    lx_salon: {
+      title: "Beauty, the calm way, at {name}",
+      subtitle: "Hair, skin and nails in a quiet place made for you.",
+      about: "{name} is a beauty lounge{city} where you can slow down. We use quality products and give every visit our full attention.",
+      servicesHeading: "Our treatments",
+      services: [["Hair", "Cuts, colour and styling for every occasion."], ["Skin", "Facials and care for fresh, healthy skin."], ["Nails", "Manicure and pedicure with a careful touch."]],
+      faq: [["Do I need an appointment?", "Booking ahead means we are ready for you. You can book online or on WhatsApp."], ["Which products do you use?", "Trusted, quality brands. Tell us about anything you are sensitive to."]],
+      cta: ["Reserve your moment", "Book your next visit in one minute."],
+    },
+    lx_dine: {
+      title: "An evening to remember at {name}",
+      subtitle: "Seasonal dishes, a warm room and service with care.",
+      about: "{name} is a restaurant{city} where good food and good company meet. Our kitchen cooks with fresh ingredients every day.",
+      servicesHeading: "From our kitchen",
+      services: [["Lunch and dinner", "A menu that changes with the season."], ["Private dining", "A quiet table for family and special evenings."], ["Events", "Tell us about your occasion and we will plan it with you."]],
+      faq: [["Do you take reservations?", "Yes — send us a message with the day, time and number of guests."], ["Do you have a private room?", "Ask us about private dining for your group."]],
+      cta: ["Reserve a table", "Message us and we will keep a table for you."],
+    },
+    lx_estate: {
+      title: "Find your next home with {name}",
+      subtitle: "Selected homes and honest advice from start to keys.",
+      about: "{name} helps people buy, sell and rent homes{city}. We know the area well and walk with you through every step.",
+      servicesHeading: "How we help",
+      services: [["Buying", "We find homes that match what you really need."], ["Selling", "Good photos, the right price and serious buyers."], ["Renting", "Homes ready to move in, and clear contracts."]],
+      faq: [["Can I see a home before deciding?", "Of course — message us and we will arrange a visit."], ["Do you help with paperwork?", "Yes, we guide you through every document."]],
+      cta: ["Let's find your place", "Tell us what you are looking for."],
+    },
+    lx_corporate: {
+      title: "{name} — work done right",
+      subtitle: "A trusted team that delivers on time, every time.",
+      about: "{name} is a company{city} that helps businesses grow with clear work and honest advice. We listen first, then plan together.",
+      servicesHeading: "What we do",
+      services: [["Consulting", "Clear advice for your next step."], ["Projects", "We plan, deliver and report on every stage."], ["Support", "A team you can reach when you need it."]],
+      faq: [["How do we start?", "Send us a message and we will set a short call."], ["Do you work with small companies?", "Yes, we work with companies of every size."]],
+      cta: ["Let's talk", "Tell us about your project — we reply quickly."],
+    },
+  },
+  ar: {
+    lx_hotel: {
+      title: "إقامة هادية في {name}",
+      subtitle: "أوض مريحة، خدمة دافية، وكل التفاصيل متظبطة.",
+      about: "{name} مكان للراحة{city}. بنستقبل كل ضيف كأنه من العيلة، بأوض نضيفة ومريحة وفريق دايمًا جنبك.",
+      servicesHeading: "الأوض والتجارب",
+      services: [["أوض وأجنحة", "أوض منوّرة وهادية لنوم مريح."], ["الفطار", "ابدأ يومك بفطار طازة."], ["خدمة الضيوف", "فريقنا بيساعدك في المواصلات والخطط وأي حاجة تحتاجها."]],
+      faq: [["مواعيد الدخول والخروج إمتى؟", "ابعتلنا رسالة ونأكدلك المواعيد لإقامتك."], ["ينفع أوصل بدري؟", "أيوه، قولنا ميعادك وهنحاول نجهّز أوضتك."]],
+      cta: ["خطّط لإقامتك", "ابعتلنا التواريخ وهنرد عليك بسرعة."],
+    },
+    lx_clinic: {
+      title: "رعاية متخصصة في {name}",
+      subtitle: "أطباء متخصصين بيسمعوك ويشرحولك ويعالجوك باهتمام.",
+      about: "{name} عيادة{city} قايمة على رعاية هادية وخاصة ودقيقة. بناخد وقتنا مع كل مريض ونشرح كل خطوة بوضوح.",
+      servicesHeading: "تخصصاتنا",
+      services: [["استشارات", "زيارة كاملة مع متخصص وخطة واضحة."], ["علاجات", "علاجات حديثة في مكان نضيف ومريح."], ["متابعة", "بنفضل معاك لحد ما تبقى أحسن."]],
+      faq: [["أحجز زيارة إزاي؟", "احجز أونلاين أو ابعتلنا واتساب وهنلاقيلك ميعاد."], ["أجيب معايا إيه؟", "هات بطاقتك وأي تقارير أو أدوية بتاخدها."]],
+      cta: ["احجز زيارتك", "اختار الميعاد اللي يناسبك — في دقيقة."],
+    },
+    lx_salon: {
+      title: "جمال بهدوء في {name}",
+      subtitle: "شعر وبشرة وأظافر في مكان هادي معمول عشانك.",
+      about: "{name} صالون تجميل{city} تقدري ترتاحي فيه. بنستخدم منتجات كويسة وبنهتم بكل زيارة.",
+      servicesHeading: "خدماتنا",
+      services: [["الشعر", "قص وصبغة وتسريحات لكل مناسبة."], ["البشرة", "تنضيف وعناية لبشرة نضرة وصحية."], ["الأظافر", "مانيكير وباديكير بلمسة دقيقة."]],
+      faq: [["محتاجة أحجز قبلها؟", "الحجز بيخلينا جاهزين ليكي. احجزي أونلاين أو واتساب."], ["بتستخدموا منتجات إيه؟", "ماركات موثوقة. قوليلنا لو عندك حساسية من حاجة."]],
+      cta: ["احجزي وقتك", "احجزي زيارتك الجاية في دقيقة."],
+    },
+    lx_dine: {
+      title: "سهرة متتنسيش في {name}",
+      subtitle: "أكل موسمي، مكان دافي، وخدمة باهتمام.",
+      about: "{name} مطعم{city} الأكل الحلو والصحبة الحلوة بيتقابلوا فيه. مطبخنا بيطبخ بمكونات طازة كل يوم.",
+      servicesHeading: "من مطبخنا",
+      services: [["غدا وعشا", "منيو بتتغير مع المواسم."], ["عشا خاص", "ترابيزة هادية للعيلة والمناسبات."], ["مناسبات", "قولنا على مناسبتك ونجهّزها معاك."]],
+      faq: [["بتاخدوا حجوزات؟", "أيوه — ابعتلنا اليوم والساعة وعدد الأفراد."], ["عندكم مكان خاص؟", "اسألنا عن العشا الخاص لمجموعتك."]],
+      cta: ["احجز ترابيزة", "ابعتلنا وهنحجزلك ترابيزة."],
+    },
+    lx_estate: {
+      title: "لاقي بيتك الجاي مع {name}",
+      subtitle: "بيوت مختارة ونصيحة صادقة من الأول لحد المفتاح.",
+      about: "{name} بيساعد الناس يشتروا ويبيعوا ويأجّروا{city}. عارفين المنطقة كويس وماشيين معاك خطوة بخطوة.",
+      servicesHeading: "بنساعدك إزاي",
+      services: [["الشرا", "بنلاقيلك بيت يناسب اللي محتاجه فعلًا."], ["البيع", "صور حلوة وسعر مظبوط ومشترين جادّين."], ["الإيجار", "بيوت جاهزة للسكن وعقود واضحة."]],
+      faq: [["أقدر أشوف البيت قبل ما أقرر؟", "أكيد — ابعتلنا ونرتب زيارة."], ["بتساعدوا في الورق؟", "أيوه، بنمشي معاك في كل ورقة."]],
+      cta: ["يلا نلاقي مكانك", "قولنا بتدور على إيه."],
+    },
+    lx_corporate: {
+      title: "{name} — شغل متقن",
+      subtitle: "فريق موثوق بيسلّم في الميعاد كل مرة.",
+      about: "{name} شركة{city} بتساعد الشركات تكبر بشغل واضح ونصيحة صادقة. بنسمع الأول وبعدين نخطط سوا.",
+      servicesHeading: "بنعمل إيه",
+      services: [["استشارات", "نصيحة واضحة لخطوتك الجاية."], ["مشاريع", "بنخطط وننفذ ونبلغك بكل مرحلة."], ["دعم", "فريق تقدر توصله وقت ما تحتاجه."]],
+      faq: [["نبدأ إزاي؟", "ابعتلنا رسالة ونحدد مكالمة قصيرة."], ["بتشتغلوا مع شركات صغيرة؟", "أيوه، بنشتغل مع شركات من كل الأحجام."]],
+      cta: ["يلا نتكلم", "قولنا على مشروعك — بنرد بسرعة."],
+    },
+  },
+};
+
 // المحتوى الكامل (قبل التحقق بـ contentSchema). aboutText = نص من الـ AI لو اتكتب
 export function buildStarterContent(input: GenerateInput, real: RealData, aboutText?: string | null): WebsiteContent {
   const lang = input.language;
   const L = LABELS[lang];
-  const st = (lang === "ar" ? AR : EN)[input.businessType];
+  // قالب فخامة؟ نصه الخاص بيه، غير كده نص نوع النشاط
+  const st = isLuxTemplate(input.template) ? LUX_STARTERS[lang][input.template] : (lang === "ar" ? AR : EN)[input.businessType];
   const name = input.brandName.trim();
   const city = input.city.trim();
   const phone = input.phone.replace(/\D/g, "");
@@ -356,7 +478,7 @@ export function buildStarterContent(input: GenerateInput, real: RealData, aboutT
   return {
     sections: [{ id: "hero", on: true }, ...order.map((id) => ({ id, on: on.has(id) }))],
     variants: {},
-    hero: { title: fill(st.title, name, city, lang).slice(0, 120), subtitle: (input.tagline.trim() || st.subtitle).slice(0, 300), buttons, background: photos.length ? "photo" : "gradient" },
+    hero: { title: fill(st.title, name, city, lang).slice(0, 120), subtitle: (input.tagline.trim() || st.subtitle).slice(0, 300), buttons, background: photos.length ? "photo" : "gradient", videoUrl: null, posterPhotoId: null },
     about: { heading: L.about, text: (aboutText?.trim() || fill(st.about, name, city, lang)).slice(0, 3000), photoId: photos[0] ?? null },
     services: { heading: st.servicesHeading, intro: "", items: services },
     gallery: { heading: L.gallery, photoIds: photos },

@@ -5,6 +5,7 @@ import { createNotification } from "../notifications/notifications.service";
 import { isValidEmail, sendEmail } from "../../utils/email";
 import { isModuleLive } from "../../utils/platform-config";
 import { WebsiteRepository } from "./website.repository";
+import { HeroVideoService } from "./website-video";
 import {
   LIMITS,
   dayKey,
@@ -39,7 +40,10 @@ const SIBLINGS: { module: string; kind: string; path: (slug: string) => string }
 const ORPHAN_AGE_MS = 24 * 3600 * 1000;
 
 export class WebsiteService {
-  constructor(private readonly repo = new WebsiteRepository()) {}
+  constructor(
+    private readonly repo = new WebsiteRepository(),
+    private readonly heroVideo = new HeroVideoService()
+  ) {}
 
   // ---------- لوحة التاجر ----------
   async overview(tenantId: string) {
@@ -66,7 +70,7 @@ export class WebsiteService {
 
   async saveContent(tenantId: string, content: WebsiteContent) {
     const photos = await this.repo.photoList(tenantId);
-    const clean = keepKnownPhotos(content, new Set(photos.map((p) => p.id)));
+    const clean = await this.heroVideo.keepOwnVideo(tenantId, keepKnownPhotos(content, new Set(photos.map((p) => p.id))));
     const saved = await this.repo.updateSettings(tenantId, { content: clean as object, savedAt: new Date() });
     // صور قديمة محدش بيستخدمها -> تتمسح
     await this.repo.deleteOrphans(tenantId, referencedPhotoIds(clean), new Date(Date.now() - ORPHAN_AGE_MS));
