@@ -104,7 +104,8 @@ publicCatalogRouter.post("/:slug/orders", async (req, res) => {
   await assertWaLogin(tenant, "menu", parsed.data.waLoginToken, parsed.data.customerPhone);
   if (parsed.data.mode === "DINE_IN") {
     const cs = await getOrCreateCatalogSettings(tenant.id);
-    if (cs.tableNames.length > 0 && !parsed.data.tableLabel) return res.status(400).json({ error: "Please choose your table number first." });
+    // الترابيزة مطلوبة بس لو الأكل في المحل شغّال (الصفحة مش بتعرض اختيار الترابيزة غير ساعتها)
+    if (cs.dineInEnabled && cs.tableNames.length > 0 && !parsed.data.tableLabel) return res.status(400).json({ error: "Please choose your table number first." });
     // الترابيزة لازم تكون من ترابيزات المحل (مش أي اسم مكتوب)
     if (parsed.data.tableLabel && cs.tableNames.length > 0 && !cs.tableNames.includes(parsed.data.tableLabel)) {
       return res.status(400).json({ error: "This table isn't on the list — please scan the QR on your table again." });
