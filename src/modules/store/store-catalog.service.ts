@@ -7,6 +7,9 @@ import {
   MAX_CATEGORIES,
   MAX_TAGS,
   MAX_TERMS,
+  ATTRIBUTE_PRESETS,
+  missingPresetValues,
+  type AttributePresetId,
   checkParent,
   slugify,
   uniqueSlug,
@@ -106,6 +109,30 @@ export class StoreCatalogService {
     if (existing.some((a) => a.name.toLowerCase() === input.name.toLowerCase())) throw new AppError(409, "DUPLICATE", `You already have an attribute called "${input.name}".`);
     const a = await this.repo.createAttribute(tenantId, { name: input.name, slug: uniqueSlug(slugify(input.name, "attribute"), existing.map((x) => x.slug)), display: input.display ?? "button" });
     return (await this.attributes(tenantId, slug)).find((x) => x.id === a.id)!;
+  }
+
+  // خاصية جاهزة بضغطة (مقاس / مقاس جزمة / لون / خامة): بتتعمل بقيمها، ولو موجودة بنفس الاسم بنكمّل القيم الناقصة بس
+  async addPresetAttribute(tenantId: string, slug: string, preset: AttributePresetId) {
+    const def = ATTRIBUTE_PRESETS[preset];
+    const existing = await this.repo.attributes(tenantId);
+    let attr = existing.find((a) => a.name.toLowerCase() === def.name.toLowerCase());
+    if (!attr) {
+      if (existing.length >= MAX_ATTRIBUTES) throw new AppError(400, "TOO_MANY", `Up to ${MAX_ATTRIBUTES} attributes.`);
+      const created = await this.repo.createAttribute(tenantId, { name: def.name, slug: uniqueSlug(slugify(def.name, "attribute"), existing.map((x) => x.slug)), display: def.display });
+      attr = { ...created, terms: [] } as unknown as (typeof existing)[number];
+    }
+    const full = await this.repo.attribute(tenantId, attr.id);
+    const terms = full?.terms ?? [];
+    const slugs = terms.map((t) => t.slug);
+    let count = terms.length;
+    for (const v of missingPresetValues(preset, terms.map((t) => t.name))) {
+      if (count >= MAX_TERMS) break;
+      const s = uniqueSlug(slugify(v.name, "value"), slugs);
+      slugs.push(s);
+      await this.repo.createTerm(tenantId, attr.id, { name: v.name, slug: s, color: v.color ?? null });
+      count++;
+    }
+    return (await this.attributes(tenantId, slug)).find((x) => x.id === attr!.id)!;
   }
 
   async updateAttribute(tenantId: string, slug: string, id: string, input: z.infer<typeof attributePatch>) {

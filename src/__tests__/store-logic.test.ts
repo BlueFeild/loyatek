@@ -155,7 +155,8 @@ describe("store attributes + variations", () => {
     expect(s.maxDiscountPct).toBe(25);
     expect(s.soldOut).toBe(false);
     expect(priceSummary({ ...tee, variations: tee.variations.map((x) => ({ ...x, stock: 0 })) }, NOW).soldOut).toBe(true);
-    expect(priceSummary({ ...tee, variations: [] }, NOW).soldOut).toBe(true);
+    // كل الاختيارات مقفولة = مش متاح
+    expect(priceSummary({ ...tee, variations: tee.variations.map((x) => ({ ...x, enabled: false })) }, NOW).soldOut).toBe(true);
   });
 });
 

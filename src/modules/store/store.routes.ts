@@ -32,6 +32,7 @@ import {
   variationPatch,
   variationsBulkInput,
 } from "./store.logic";
+import { ATTRIBUTE_PRESET_IDS, type AttributePresetId } from "./store-catalog.logic";
 import { lookInput } from "./store-look.logic";
 import { CSV_MAX_CHARS } from "./store-csv.logic";
 import { StoreRepository } from "./store.repository";
@@ -85,6 +86,7 @@ storeRouter.delete("/categories/:id", editors, async (req, res) => {
 
 // ---------- الخصائص + القيم ----------
 storeRouter.get("/attributes", async (req, res) => res.json(await cat.attributes(tid(req), await slugOf(req))));
+storeRouter.post("/attributes/preset", editors, async (req, res) => res.status(201).json(await cat.addPresetAttribute(tid(req), await slugOf(req), body(z.object({ preset: z.enum(ATTRIBUTE_PRESET_IDS as [AttributePresetId, ...AttributePresetId[]]) }).strict(), req).preset)));
 storeRouter.post("/attributes", editors, async (req, res) => res.status(201).json(await cat.createAttribute(tid(req), await slugOf(req), body(attributeInput, req))));
 storeRouter.patch("/attributes/:id", editors, async (req, res) => res.json(await cat.updateAttribute(tid(req), await slugOf(req), uuidParam(req.params.id), body(attributePatch, req))));
 storeRouter.delete("/attributes/:id", editors, async (req, res) => {

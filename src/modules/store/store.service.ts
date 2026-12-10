@@ -40,6 +40,9 @@ import {
   type SortKey,
   type VariationRow,
   SORTS,
+  sellsAsVariable,
+  listedInShop,
+  openableInShop,
 } from "./store-catalog.logic";
 import { normalizeCode, phoneKey, priceLines, quoteCart, stockToReturn, soldOutMessage, type CouponRule, type DeliveryConfig, type ProductForPricing, type Quote, type TaxConfig } from "./store-pricing.logic";
 import type { ShippingService } from "./shipping/shipping.service";
@@ -639,7 +642,7 @@ export class StoreService {
       id: p.id,
       slug: p.slug,
       name: p.name,
-      type: p.type,
+      type: sellsAsVariable(p) ? "variable" : "simple",
       categoryIds: p.categoryIds,
       minPrice: s.minPrice,
       maxPrice: s.maxPrice,
@@ -650,7 +653,7 @@ export class StoreService {
       soldOut: s.soldOut,
       lowStock: !s.soldOut && s.stockLeft != null && s.stockLeft > 0 && s.stockLeft <= (p.lowStockAt ?? 5) ? s.stockLeft : null,
       featured: p.featured,
-      hasOptions: p.type === "variable",
+      hasOptions: sellsAsVariable(p),
       createdAt: p.createdAt,
       photoUrl: p.photos[0] ? photoUrl(slug, p.photos[0].id) : null,
       photoUrl2: p.photos[1] ? photoUrl(slug, p.photos[1].id) : null,
@@ -706,7 +709,7 @@ export class StoreService {
       getRates(),
       this.catalogRepo.coupons(tenant.id),
     ]);
-    const listed = ctx.products.filter((p) => p.status === "PUBLISHED");
+    const listed = ctx.products.filter(listedInShop);
     const tagNames = new Map(tags.map((t) => [t.id, t.name]));
     const items = this.listItems(listed, ctx.globals, tagNames, now);
     const counts = new Map<string, number>();
@@ -768,7 +771,7 @@ export class StoreService {
     const tenant = await this.liveTenant(slug);
     const now = new Date();
     const [ctx, tags] = await Promise.all([this.publicContext(tenant.id), this.catalogRepo.tags(tenant.id)]);
-    const listed = ctx.products.filter((p) => p.status === "PUBLISHED");
+    const listed = ctx.products.filter(listedInShop);
     const items = this.listItems(listed, ctx.globals, new Map(tags.map((t) => [t.id, t.name])), now);
     let category: (typeof ctx.categories)[number] | null = null;
     if (q.category) {
@@ -829,16 +832,18 @@ export class StoreService {
     const tenant = await this.liveTenant(slug);
     const isId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(idOrSlug);
     const p = isId ? await this.repo.product(tenant.id, idOrSlug) : await this.repo.productBySlug(tenant.id, idOrSlug);
-    if (!p || p.status === "DRAFT") throw new NotFoundError("Product not found");
+    if (!p || !openableInShop(p)) throw new NotFoundError("Product not found");
     const now = new Date();
     const ctx = await this.publicContext(tenant.id);
     const tags = await this.catalogRepo.tags(tenant.id);
     const resolved = resolveAttrs(readAttrs(p.attributes), ctx.globals);
+    // منتج باختيارات لسه ملوش اختيارات = بيتباع كمنتج عادي
+    const variable = sellsAsVariable(p);
     const sale = saleOf(p);
     const s = priceSummary(cardInput(p), now);
     const optionImage = (o: ResolvedAttr["options"][number]) => (o.termId && o.hasImage ? termImageUrl(slug, o.termId, ctx.termImages.get(o.termId)!) : null);
     const variations =
-      p.type === "variable"
+      variable
         ? p.variations
             .filter((v) => v.enabled)
             .map((v) => {
@@ -862,7 +867,7 @@ export class StoreService {
             .filter((x): x is NonNullable<typeof x> => !!x)
         : [];
     const simple = effectivePrice(sale, now);
-    const listed = ctx.products.filter((x) => x.status === "PUBLISHED" && x.id !== p.id);
+    const listed = ctx.products.filter((x) => listedInShop(x) && x.id !== p.id);
     // منتجات شبيهة: اللي اختارها التاجر، وبعدين من نفس القسم
     const related = [...p.relatedIds.map((id) => listed.find((x) => x.id === id)).filter((x): x is ProductRow => !!x)];
     for (const x of listed) {
@@ -876,7 +881,7 @@ export class StoreService {
     return {
       id: p.id,
       slug: p.slug,
-      type: p.type,
+      type: variable ? "variable" : "simple",
       name: p.name,
       shortDescription: p.shortDescription,
       description: p.description,
@@ -885,23 +890,23 @@ export class StoreService {
       tags: tags.filter((t) => p.tagIds.includes(t.id)).map((t) => ({ id: t.id, name: t.name, slug: t.slug })),
       price: simple.price,
       regularPrice: simple.regular,
-      onSale: p.type === "variable" ? s.onSale : simple.onSale,
-      saleEnds: p.type === "variable" ? null : simple.saleEnds,
+      onSale: variable ? s.onSale : simple.onSale,
+      saleEnds: variable ? null : simple.saleEnds,
       minPrice: s.minPrice,
       maxPrice: s.maxPrice,
       minRegular: s.minRegular,
       maxRegular: s.maxRegular,
       sku: p.sku,
       soldOut: s.soldOut,
-      stockLeft: p.backorders ? null : p.type === "variable" ? null : p.stock,
+      stockLeft: p.backorders ? null : variable ? null : p.stock,
       lowStockAt: p.lowStockAt ?? 5,
       // الخصائص اللي بتتختار (لون/مقاس) - بالترتيب
       choices: resolved
-        .filter((a) => a.forVariations && p.type === "variable")
+        .filter((a) => a.forVariations && variable)
         .map((a) => ({ key: a.key, name: a.name, display: a.display, options: a.options.map((o) => ({ id: o.id, label: o.label, color: o.color, imageUrl: optionImage(o) })) })),
       // مواصفات للعرض (الخامة...)
       specs: [
-        ...resolved.filter((a) => a.visible && !(a.forVariations && p.type === "variable")).map((a) => ({ name: a.name, value: a.options.map((o) => o.label).join(", ") })),
+        ...resolved.filter((a) => a.visible && !(a.forVariations && variable)).map((a) => ({ name: a.name, value: a.options.map((o) => o.label).join(", ") })),
         ...(p.weightKg != null ? [{ name: "Weight", value: `${Number(p.weightKg)} kg` }] : []),
         ...(p.lengthCm != null || p.widthCm != null || p.heightCm != null ? [{ name: "Dimensions", value: `${[p.lengthCm, p.widthCm, p.heightCm].map((x) => (x == null ? "—" : Number(x))).join(" × ")} cm` }] : []),
       ],
@@ -954,7 +959,7 @@ export class StoreService {
       getTenantMoney(tenantId),
     ]);
     const products: ProductForPricing[] = rows
-      .filter((p) => p.status !== "DRAFT")
+      .filter((p) => openableInShop(p))
       .map((p) => ({
         ...saleOf(p),
         id: p.id,
@@ -963,7 +968,7 @@ export class StoreService {
         sku: p.sku,
         stock: p.stock,
         backorders: p.backorders,
-        active: p.active && p.status !== "DRAFT",
+        active: p.active && openableInShop(p),
         categoryIds: p.categoryIds,
         coverPhotoId: p.photos[0]?.id ?? null,
         purchaseNote: p.purchaseNote,

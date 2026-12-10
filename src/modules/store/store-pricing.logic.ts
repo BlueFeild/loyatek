@@ -4,6 +4,7 @@ import {
   isSoldOut,
   labelsOf,
   round6,
+  sellsAsVariable,
   stockSource,
   variationSale,
   type ResolvedAttr,
@@ -162,7 +163,7 @@ export function priceLines(lines: CartLineInput[], products: ProductForPricing[]
     if (!p || !p.active) throw new AppError(400, "UNAVAILABLE", "One of the items in your cart is no longer available. Please remove it and try again.");
     if (!Number.isInteger(line.qty) || line.qty < 1 || line.qty > MAX_QTY) throw new AppError(400, "BAD_QTY", `Quantity must be between 1 and ${MAX_QTY}.`);
     let v: VariationRow | null = null;
-    if (p.type === "variable") v = findVariation(p, line);
+    if (sellsAsVariable(p)) v = findVariation(p, line);
     const sale = v ? variationSale(p, v) : p;
     const e = effectivePrice(sale, now);
     const src = stockSource(p, v);

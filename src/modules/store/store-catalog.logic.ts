@@ -320,10 +320,12 @@ export interface PriceSummary {
 }
 
 export function priceSummary(p: CardInput, now: Date): PriceSummary {
-  const rows = p.type === "variable" ? p.variations.filter((v) => v.enabled) : [];
-  if (p.type !== "variable" || rows.length === 0) {
+  // منتج باختيارات ملوش اختيارات خالص = زي المنتج العادي (المخزون الفاضي = مفتوح، مش "خلصان")
+  const variable = sellsAsVariable(p);
+  const rows = variable ? p.variations.filter((v) => v.enabled) : [];
+  if (!variable || rows.length === 0) {
     const e = effectivePrice(p, now);
-    const soldOut = p.type === "variable" ? true : isSoldOut(p, null);
+    const soldOut = variable ? true : isSoldOut(p, null);
     return { minPrice: e.price, maxPrice: e.price, minRegular: e.regular, maxRegular: e.regular, onSale: e.onSale, soldOut, stockLeft: p.stock, maxDiscountPct: e.onSale ? Math.round((1 - e.price / e.regular) * 100) : 0 };
   }
   // المتاح بس هو اللي بيحدد السعر (لو كله خلصان: كل الاختيارات)
@@ -419,4 +421,51 @@ export function filterAndSort(items: ListItem[], q: ListQuery): ListItem[] {
   };
   // الخلصان في الآخر دايمًا
   return out.sort((a, b) => Number(a.summary.soldOut) - Number(b.summary.soldOut) || cmp[sort](a, b));
+}
+
+// ======================= بيتباع باختيارات ولا لأ =======================
+// منتج "باختيارات" لسه ملوش ولا اختيار (التاجر لسه مااختارش المقاسات) = بيتباع كمنتج عادي بسعره ومخزونه.
+// لو ليه اختيارات وكلها مقفولة = مش متاح.
+export function sellsAsVariable(p: { type: string; variations: readonly unknown[] }): boolean {
+  return p.type === "variable" && p.variations.length > 0;
+}
+
+// المنتج بيظهر في المتجر العام (القوايم): PUBLISHED بس. HIDDEN = بالرابط بس، DRAFT = مقفول.
+export function listedInShop(p: { status: string }): boolean {
+  return p.status === "PUBLISHED";
+}
+// صفحة المنتج بتفتح: أي حاجة غير المسودة
+export function openableInShop(p: { status: string }): boolean {
+  return p.status === "PUBLISHED" || p.status === "HIDDEN";
+}
+
+// ======================= خصائص جاهزة (ضغطة واحدة) =======================
+export const ATTRIBUTE_PRESETS = {
+  size: { name: "Size", display: "button", values: ["XS", "S", "M", "L", "XL", "XXL"].map((name) => ({ name })) },
+  shoe: { name: "Shoe size", display: "button", values: ["36", "37", "38", "39", "40", "41", "42", "43", "44", "45", "46"].map((name) => ({ name })) },
+  color: {
+    name: "Color",
+    display: "color",
+    values: [
+      { name: "Black", color: "#111111" },
+      { name: "White", color: "#ffffff" },
+      { name: "Grey", color: "#9ca3af" },
+      { name: "Navy", color: "#1e3a8a" },
+      { name: "Blue", color: "#2563eb" },
+      { name: "Red", color: "#dc2626" },
+      { name: "Green", color: "#16a34a" },
+      { name: "Beige", color: "#e8d9c0" },
+      { name: "Brown", color: "#7c4a2d" },
+      { name: "Pink", color: "#f472b6" },
+    ],
+  },
+  material: { name: "Material", display: "button", values: ["Cotton", "Linen", "Polyester", "Wool", "Silk", "Leather", "Denim"].map((name) => ({ name })) },
+} as const satisfies Record<string, { name: string; display: "button" | "color"; values: readonly { name: string; color?: string }[] }>;
+export type AttributePresetId = keyof typeof ATTRIBUTE_PRESETS;
+export const ATTRIBUTE_PRESET_IDS = Object.keys(ATTRIBUTE_PRESETS) as AttributePresetId[];
+
+// القيم اللي لسه ناقصة من الجاهز (من غير تكرار - مش حساس لحالة الحروف)
+export function missingPresetValues(id: AttributePresetId, existing: readonly string[]): { name: string; color?: string }[] {
+  const have = new Set(existing.map((x) => x.trim().toLowerCase()));
+  return ATTRIBUTE_PRESETS[id].values.filter((v) => !have.has(v.name.toLowerCase())).map((v) => ({ ...v }));
 }
