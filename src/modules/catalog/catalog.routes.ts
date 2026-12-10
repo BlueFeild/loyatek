@@ -113,9 +113,10 @@ catalogRouter.patch("/settings", requireRole("OWNER", "ADMIN", "MANAGER"), async
 // --- Categories ---
 
 catalogRouter.get("/categories", async (req, res) => {
+  // الكاترينج خدمة مستقلة (/api/catering) - المنيو مايشوفش أقسامه ولا باكدجاته
   const categories = await prisma.menuCategory.findMany({
-    where: { tenantId: req.auth!.tenantId },
-    include: { items: { orderBy: { sortOrder: "asc" } } },
+    where: { tenantId: req.auth!.tenantId, isCatering: false },
+    include: { items: { where: { catering: { equals: Prisma.DbNull } }, orderBy: { sortOrder: "asc" } } },
     orderBy: { sortOrder: "asc" },
   });
   res.json(categories);
@@ -271,7 +272,7 @@ catalogRouter.delete("/items/:id", requireRole("OWNER", "ADMIN", "MANAGER"), asy
 catalogRouter.get("/orders", async (req, res) => {
   const limit = Math.min(Number(req.query.limit) || 0, 200);
   const orders = await prisma.catalogOrder.findMany({
-    where: { tenantId: req.auth!.tenantId },
+    where: { tenantId: req.auth!.tenantId, isCatering: false },
     include: { items: true },
     orderBy: { createdAt: "desc" },
     ...(limit > 0 ? { take: limit } : {}),
@@ -302,6 +303,7 @@ catalogRouter.post("/orders",async (req, res) => {
     const order = await createOrder({
       tenantId: req.auth!.tenantId,
       ...parsed.data,
+      cateringAllowed: false,
       redirectionUrlBase: `${frontendBase}/catalog`,
     });
     res.status(201).json(order);

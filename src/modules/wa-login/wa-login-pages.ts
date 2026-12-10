@@ -5,7 +5,7 @@ import { isModuleLive } from "../../utils/platform-config";
 import { WaLoginService } from "./wa-login.service";
 
 // الصفحات العامة اللي التاجر يقدر يطلب فيها كود الواتساب قبل ما العميل يكمّل
-export const WA_LOGIN_PAGES = ["booking", "menu", "store", "tickets", "wallet", "properties"] as const;
+export const WA_LOGIN_PAGES = ["booking", "menu", "store", "tickets", "wallet", "properties", "catering"] as const;
 export type WaLoginPage = (typeof WA_LOGIN_PAGES)[number];
 
 // كل صفحة تبع أنهي خدمة (لو الشركة مش مشتركة فيها السويتش بيتقفل)
@@ -15,6 +15,7 @@ export const PAGE_MODULE: Record<WaLoginPage, string> = {
   store: "store",
   tickets: "tickets",
   wallet: "wallet",
+  catering: "catering",
   properties: "properties",
 };
 

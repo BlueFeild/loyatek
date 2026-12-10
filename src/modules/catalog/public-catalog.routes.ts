@@ -6,7 +6,6 @@ import { pickedOptionsSchema, readOptionGroups } from "./menu-options";
 import { isSoldOut } from "./menu-hours";
 import { AppError } from "../../core/errors";
 import { Prisma } from "@prisma/client";
-import { readCatering } from "./catering";
 import { isModuleLive } from "../../utils/platform-config";
 import { getTenantPaymentMethods } from "../checkout/myfatoorah";
 import { publicPaymentMethods } from "../payment-settings/payment-methods";
@@ -25,11 +24,6 @@ import { assertWaLogin, needsWaLogin } from "../wa-login/wa-login-pages";
 // الـ QR على الترابيزة معندوش حساب ولا هيسجّل دخول. العزل هنا بيتم عن
 // طريق الـ slug الفريد لكل شركة بدل التوكن.
 export const publicCatalogRouter = Router();
-
-// الكاترينج ظاهر للعملاء = الخدمة مدفوعة (أو تجربة/صاحب المنصة) + التاجر مفعّل الإظهار
-async function cateringOpen(tenant: Parameters<typeof isModuleLive>[0], visible: boolean) {
-  return visible && (await isModuleLive(tenant, "catering"));
-}
 
 export async function findTenantBySlug(slug: string) {
   const tenant = await prisma.tenant.findUnique({ where: { slug }, include: { branches: true } });
@@ -57,28 +51,25 @@ publicCatalogRouter.get("/:slug/settings", async (req, res) => {
   const currency = isCurrencyCode(tenant.displayCurrency) ? tenant.displayCurrency : "USD";
   // فيه أكواد خصم شغالة؟ → شاشة الطلب تعرض خانة "عندك كود خصم؟"
   const promoCodesOn = await promoCodes.hasLive(tenant.id, "menu");
-  const cateringOn = await cateringOpen(tenant, settings.cateringVisible);
-  res.json({ ...publicSettings, cateringVisible: cateringOn, openingHours, openState, brandNameFromTenant: tenant.name, paymentMethods, currency, rate: rateFor(currency, rates), promoCodes: promoCodesOn, whatsappLogin: { required: await needsWaLogin(tenant, "menu") } });
+  res.json({ ...publicSettings, cateringVisible: false, openingHours, openState, brandNameFromTenant: tenant.name, paymentMethods, currency, rate: rateFor(currency, rates), promoCodes: promoCodesOn, whatsappLogin: { required: await needsWaLogin(tenant, "menu") } });
 });
 
 publicCatalogRouter.get("/:slug/categories", async (req, res) => {
   const tenant = await findTenantBySlug(req.params.slug);
   if (!tenant) return res.status(404).json({ error: "Menu not found" });
 
-  const cs = await getOrCreateCatalogSettings(tenant.id);
-  const cateringOn = await cateringOpen(tenant, cs.cateringVisible);
-  // المخفي ماييظهرش أبدًا، والكاترينج (قسم أو باكدج) بس لو مدفوع + التاجر مظهره
+  // المخفي مايظهرش أبدًا، والكاترينج خدمة مستقلة (/catering/:slug) فمايظهرش في المنيو
   const categories = (
     await prisma.menuCategory.findMany({
-      where: { tenantId: tenant.id, hidden: false, ...(cateringOn ? {} : { isCatering: false }) },
-      include: { items: { where: cateringOn ? {} : { catering: { equals: Prisma.DbNull } }, orderBy: { sortOrder: "asc" } } },
+      where: { tenantId: tenant.id, hidden: false, isCatering: false },
+      include: { items: { where: { catering: { equals: Prisma.DbNull } }, orderBy: { sortOrder: "asc" } } },
       orderBy: { sortOrder: "asc" },
     })
   ).filter((c) => c.items.length > 0 || !c.isCatering);
   // كل صنف: السعر الأصلي + الخصم الشغال + السعر النهائي
   const now = new Date();
   // soldOut = محسوب دلوقتي (لو "خلص النهارده" عدّى يرجع متاح)، والاختيارات السليمة بس
-  res.json(categories.map((c) => ({ ...c, items: c.items.map(({ soldOutUntil: _su, ...i }) => ({ ...publicMenuItem(i, now), soldOut: isSoldOut({ soldOut: i.soldOut, soldOutUntil: _su }, now), options: readOptionGroups(i.options), catering: readCatering(i.catering) })) })));
+  res.json(categories.map((c) => ({ ...c, items: c.items.map(({ soldOutUntil: _su, ...i }) => ({ ...publicMenuItem(i, now), soldOut: isSoldOut({ soldOut: i.soldOut, soldOutUntil: _su }, now), options: readOptionGroups(i.options)})) })));
 });
 
 const createOrderSchema = z.object({
@@ -136,7 +127,8 @@ publicCatalogRouter.post("/:slug/orders", async (req, res) => {
       branchId: branch.id,
       ...orderInput,
       enforceOpenHours: true,
-      cateringAllowed: await cateringOpen(tenant, (await getOrCreateCatalogSettings(tenant.id)).cateringVisible),
+      // الكاترينج له صفحته المستقلة (/catering/:slug) - المنيو مايقبلش باكدجات
+      cateringAllowed: false,
       redirectionUrlBase: `${frontendBase}/menu/${req.params.slug}`,
     });
     res.status(201).json(order);

@@ -76,6 +76,7 @@ export async function kitchenOrders(tenantId: string, now = new Date()) {
   const rows = await prisma.catalogOrder.findMany({
     where: {
       tenantId,
+      isCatering: false,
       createdAt: { gte: since },
       status: { notIn: ["CANCELLED", "COMPLETED"] },
       completedAt: null,

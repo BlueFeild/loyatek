@@ -114,6 +114,8 @@ interface CreateOrderInput {
   eventTime?: string;
   // الكاترينج مقفول للعملاء (مش مدفوع أو التاجر مخفيه) → أي باكدج = 403
   cateringAllowed?: boolean;
+  // طلب من صفحة الكاترينج المستقلة: كل الأصناف لازم تكون باكدجات كاترينج
+  cateringOnly?: boolean;
 }
 
 // إشعار داخلي حقيقي للمطعم إن أوردر جديد وصل - بيظهر فورًا لو الدفع مش
@@ -215,6 +217,7 @@ async function createOrderInner(input: CreateOrderInput) {
     const item = menuItems.find((m: (typeof menuItems)[number]) => m.id === line.menuItemId)!;
     const catering = readCatering(item.catering);
     if (catering && input.cateringAllowed === false) throw new AppError(403, "CATERING_LOCKED", "Catering isn't available on this menu right now.");
+    if (!catering && input.cateringOnly) throw new AppError(400, "NOT_CATERING", "Only catering packages can be ordered here.");
     if (isSoldOut(item, now)) throw new AppError(409, "ITEM_SOLD_OUT", `Sorry, ${item.name} is sold out right now. Please remove it from your order.`);
     let picked: { chosen: { group: string; choice: string; price: number }[]; extraUsd: number };
     try {
