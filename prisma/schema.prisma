@@ -2989,6 +2989,8 @@ model PropertySettings {
   viewingHours    Json?
   viewingSlotMin  Int      @default(30)
   timezone        String?
+  // 2026-12-10: عملة العقارات (null = عملة الشركة). الأسعار متخزنة USD دايمًا
+  currency        String?
   updatedAt       DateTime @updatedAt
 
   @@map("property_settings")

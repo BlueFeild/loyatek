@@ -1,3 +1,4 @@
+import { CURRENCY_CODES } from "../../utils/money";
 import { z } from "zod";
 import { imageDataUrl } from "../booking/page-design";
 import { isValidTimeZone } from "../../utils/timezone";
@@ -130,6 +131,8 @@ export const settingsSchema = z
     viewingHours: viewingHoursSchema.nullable(),
     viewingSlotMin: z.union([z.literal(15), z.literal(30), z.literal(45), z.literal(60), z.literal(90)]),
     timezone: z.string().max(60).refine((v) => isValidTimeZone(v), "Pick a valid time zone").nullable(),
+    // null = عملة الشركة
+    currency: z.enum(CURRENCY_CODES).nullable(),
   })
   .partial()
   .strict();

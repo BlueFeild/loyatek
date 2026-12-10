@@ -5,7 +5,7 @@ import { localNow, menuTimezone } from "../catalog/menu-hours";
 import { alertNewEnquiry, alertNewViewing, sendViewingConfirmed } from "./property-notify";
 import { VIEWING_DAYS_AHEAD, addDays, readViewingHours, viewingCalendar } from "./property-viewings";
 import { AppError, NotFoundError } from "../../core/errors";
-import { getTenantMoney, rateFor } from "../../utils/money";
+import { getTenantMoney, isCurrencyCode, rateFor } from "../../utils/money";
 import { createNotification } from "../notifications/notifications.service";
 import { isValidEmail, sendEmail } from "../../utils/email";
 import { isModuleLive } from "../../utils/platform-config";
@@ -258,7 +258,8 @@ export class PropertiesService {
 
   async publicPage(slug: string) {
     const tenant = await this.liveTenant(slug);
-    const [settings, rows, money] = await Promise.all([this.repo.settings(tenant.id), this.repo.listSummaries(tenant.id, { publicOnly: true }), getTenantMoney(tenant.id)]);
+    const [settings, rows, companyMoney] = await Promise.all([this.repo.settings(tenant.id), this.repo.listSummaries(tenant.id, { publicOnly: true }), getTenantMoney(tenant.id)]);
+    const money = propertyMoney(settings, companyMoney);
     return {
       page: this.publicSettings(slug, tenant.name, settings),
       currency: money.currency,
@@ -271,7 +272,8 @@ export class PropertiesService {
     const tenant = await this.liveTenant(slug);
     const row = await this.repo.findDetail(tenant.id, id, { publicOnly: true });
     if (!row) throw notFound();
-    const [settings, money] = await Promise.all([this.repo.settings(tenant.id), getTenantMoney(tenant.id)]);
+    const [settings, companyMoney] = await Promise.all([this.repo.settings(tenant.id), getTenantMoney(tenant.id)]);
+    const money = propertyMoney(settings, companyMoney);
     if (opts.countView !== false) await this.repo.incrementViews(tenant.id, id);
     return {
       page: this.publicSettings(slug, tenant.name, settings),
@@ -369,3 +371,8 @@ export class PropertiesService {
   }
 }
 
+
+// عملة العقارات: اختيار التاجر جوه الخدمة، وإلا عملة الشركة
+export function propertyMoney<R>(settings: { currency?: string | null }, company: { currency: string; rates: R }): { currency: string; rates: R } {
+  return isCurrencyCode(settings.currency) ? { currency: settings.currency, rates: company.rates } : company;
+}
