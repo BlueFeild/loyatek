@@ -1314,6 +1314,8 @@ model CatalogSettings {
   ordersPausedUntil  DateTime?
   // توقيت المحل (null = توقيت صفحة الحجز أو Asia/Qatar)
   timezone           String?
+  // الكاترينج والبوفيه (module catering): التاجر يخفي/يظهر قسم الكاترينج للعملاء (بيشتغل بس لو مدفوع)
+  cateringVisible    Boolean   @default(true)
   updatedAt          DateTime  @updatedAt
 
   @@map("catalog_settings")
@@ -1328,6 +1330,9 @@ model MenuCategory {
   sortOrder         Int      @default(0)
   // قسم من المنيو التجريبي (زرار "Add demo menu") - بيتشال بزرار واحد
   isDemo            Boolean  @default(false)
+  // قسم كاترينج/بوفيه + مخفي من المنيو العام
+  isCatering        Boolean  @default(false)
+  hidden            Boolean  @default(false)
   createdAt         DateTime @default(now())
 
   items MenuItem[]
@@ -1356,6 +1361,8 @@ model MenuItem {
   // "خلص": soldOutUntil فاضي = لحد ما التاجر يرجّعه
   soldOut        Boolean      @default(false)
   soldOutUntil   DateTime?
+  // باكدج كاترينج (catering.ts) - null = صنف منيو عادي
+  catering       Json?
 
   orderItems OrderItem[]
 
@@ -1409,6 +1416,10 @@ model CatalogOrder {
   note                 String?           @db.Text
   preparingAt          DateTime?
   completedAt          DateTime?
+  // طلب كاترينج: ميعاد المناسبة + إجمالي عدد الأشخاص
+  isCatering           Boolean           @default(false)
+  eventAt              DateTime?
+  people               Int?
   createdAt            DateTime          @default(now())
 
   items OrderItem[]
@@ -1429,6 +1440,8 @@ model OrderItem {
   quantity   Int
   // الاختيارات وقت الطلب [{group, choice, price}] (price = سعر الوحدة شامل الإضافات)
   options    Json?
+  // سطر كاترينج: عدد الأشخاص (price = إجمالي السطر)
+  people     Int?
 
   @@index([orderId])
   @@map("order_items")

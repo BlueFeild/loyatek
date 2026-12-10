@@ -62,7 +62,10 @@ const KITCHEN_SELECT = {
   completedAt: true,
   readyNotify: true,
   createdAt: true,
-  items: { select: { id: true, name: true, quantity: true, options: true } },
+  isCatering: true,
+  eventAt: true,
+  people: true,
+  items: { select: { id: true, name: true, quantity: true, options: true, people: true } },
 } as const;
 
 // الطلبات اللي تظهر على شاشة المطبخ: آخر 24 ساعة، مش ملغية ولا اتسلّمت،
@@ -134,7 +137,10 @@ export async function publicOrderStatus(tenantId: string, orderId: string, prepM
     prepMinutes: o.mode === "PICKUP" && o.readyTime ? o.readyTime : prepMinutes,
     firstName,
     note: o.note,
-    items: o.items.map((i) => ({ name: i.name, quantity: i.quantity, options: optionsText(i.options) || null })),
+    isCatering: o.isCatering,
+    eventAt: o.eventAt,
+    people: o.people,
+    items: o.items.map((i) => ({ name: i.name, quantity: i.quantity, people: i.people ?? null, options: optionsText(i.options) || null })),
     totalAmount: o.totalAmount,
     paymentStatus: o.paymentStatus,
     paymentMethodLabel: o.paymentMethodLabel,

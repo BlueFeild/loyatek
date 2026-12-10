@@ -18,6 +18,7 @@ import { nextOrderNumber } from "./kitchen";
 import { MenuOptionError, optionsText, readOptionGroups, resolveOptions, type PickedOptions } from "./menu-options";
 import { isSoldOut, menuOpenState, menuTimezone } from "./menu-hours";
 import { AppError } from "../../core/errors";
+import { CateringError, cateringLinePrice, cateringTypeLabel, checkEventTime, checkPeople, readCatering } from "./catering";
 
 // توقيت المحل: إعداد المنيو، وإلا توقيت صفحة الحجز، وإلا قطر
 export async function catalogTimezone(tenantId: string, own?: string | null) {
@@ -87,6 +88,8 @@ interface OrderItemInput {
   quantity: number;
   // اختيارات الصنف (الحجم/الإضافات)
   options?: PickedOptions;
+  // باكدج كاترينج: عدد الأشخاص (الكمية بتبقى 1)
+  people?: number;
 }
 
 interface CreateOrderInput {
@@ -106,12 +109,17 @@ interface CreateOrderInput {
   promoCode?: string;
   // الطلبات من المنيو العام بتحترم المواعيد والإيقاف المؤقت (طلب التاجر من الداشبورد لأ)
   enforceOpenHours?: boolean;
+  // ميعاد المناسبة (لطلب فيه كاترينج) بتوقيت المحل
+  eventDate?: string;
+  eventTime?: string;
+  // الكاترينج مقفول للعملاء (مش مدفوع أو التاجر مخفيه) → أي باكدج = 403
+  cateringAllowed?: boolean;
 }
 
 // إشعار داخلي حقيقي للمطعم إن أوردر جديد وصل - بيظهر فورًا لو الدفع مش
 // مفعّل، أو بس بعد ما الدفع الحقيقي يتأكد لو مفعّل (عشان المطبخ ميبدأش
 // يجهّز أوردر لسه ما اتدفعش)
-async function notifyNewOrder(order: { id: string; orderNumber?: number | null; note?: string | null; customerName: string; customerPhone?: string | null; mode: string; tableLabel: string | null; totalAmount: any; items: { id: string; name?: string; quantity?: number; options?: unknown }[] }, tenantId: string) {
+async function notifyNewOrder(order: { isCatering?: boolean; eventAt?: Date | null; people?: number | null; id: string; orderNumber?: number | null; note?: string | null; customerName: string; customerPhone?: string | null; mode: string; tableLabel: string | null; totalAmount: any; items: { id: string; name?: string; quantity?: number; options?: unknown }[] }, tenantId: string) {
   const modeLabel = order.mode === "DINE_IN" ? (order.tableLabel ? `Table ${order.tableLabel}` : "Dine-in") : "Pickup";
   const settings = await getOrCreateCatalogSettings(tenantId);
   // الإجمالي متخزن بالدولار - بيتعرض بعملة الشركة ("QAR 25.00")
@@ -120,12 +128,16 @@ async function notifyNewOrder(order: { id: string; orderNumber?: number | null; 
   await createNotification({
     tenantId,
     type: "CATALOG_ORDER",
-    title: "New order received",
+    title: order.isCatering ? "New catering order" : "New order received",
     body: `${order.customerName} — ${modeLabel} — ${order.items.length} item(s) — ${total}`,
     link: "/catalog",
   });
 
-  const items = order.items.map((i) => { const o = optionsText(i.options); return `${i.quantity ?? 1}× ${i.name ?? ""}${o ? ` (${o})` : ""}`; }).join("\n") + (order.note ? "\n📝 " + order.note : "");
+  const tz = await catalogTimezone(tenantId, settings.timezone);
+  const cateringLine = order.isCatering && order.eventAt
+    ? `🍱 Catering — ${order.people ?? ""} people — event ${order.eventAt.toLocaleString("en-GB", { timeZone: tz, dateStyle: "medium", timeStyle: "short" })}\n`
+    : "";
+  const items = cateringLine + order.items.map((i) => { const o = optionsText(i.options); const pp = (i as { people?: number | null }).people; return `${i.quantity ?? 1}× ${i.name ?? ""}${pp ? ` — ${pp} people` : ""}${o ? ` (${o})` : ""}`; }).join("\n") + (order.note ? "\n📝 " + order.note : "");
 
   // إيميل للتاجر (Merchant email في إعدادات المنيو) - لو Resend متظبط في Railway
   if (isValidEmail(settings.merchantEmail)) {
@@ -197,8 +209,12 @@ async function createOrderInner(input: CreateOrderInput) {
     if (state.reason === "paused") throw new AppError(409, "ORDERS_PAUSED", "We're very busy right now and paused new orders for a few minutes. Please try again soon.");
     if (state.reason === "closed") throw new AppError(409, "MENU_CLOSED", "We're closed now, so we can't take orders. Please come back during our opening hours.");
   }
+  let maxPrep = -1;
+  let cateringPeople = 0;
   const lines = input.items.map((line) => {
     const item = menuItems.find((m: (typeof menuItems)[number]) => m.id === line.menuItemId)!;
+    const catering = readCatering(item.catering);
+    if (catering && input.cateringAllowed === false) throw new AppError(403, "CATERING_LOCKED", "Catering isn't available on this menu right now.");
     if (isSoldOut(item, now)) throw new AppError(409, "ITEM_SOLD_OUT", `Sorry, ${item.name} is sold out right now. Please remove it from your order.`);
     let picked: { chosen: { group: string; choice: string; price: number }[]; extraUsd: number };
     try {
@@ -208,9 +224,33 @@ async function createOrderInner(input: CreateOrderInput) {
       throw e;
     }
     // السعر بعد الخصم الشغال (الخصم المنتهي = السعر الكامل) + الإضافات - من قاعدة البيانات بس
+    if (catering) {
+      let people: number;
+      try {
+        people = checkPeople(item.name, catering, line.people);
+      } catch (e) {
+        if (e instanceof CateringError) throw new AppError(400, e.code, e.message);
+        throw e;
+      }
+      maxPrep = Math.max(maxPrep, catering.prepHours);
+      cateringPeople += people;
+      const linePrice = cateringLinePrice(catering, menuItemFinalPrice(item, now), picked.extraUsd, people);
+      return { menuItemId: item.id, name: `${item.name} (${cateringTypeLabel(catering)})`, price: linePrice, quantity: 1, people, ...(picked.chosen.length ? { options: picked.chosen as unknown as Prisma.InputJsonValue } : {}) };
+    }
     const price = Math.round((menuItemFinalPrice(item, now) + picked.extraUsd) * 1e6) / 1e6;
     return { menuItemId: item.id, name: item.name, price, quantity: line.quantity, ...(picked.chosen.length ? { options: picked.chosen as unknown as Prisma.InputJsonValue } : {}) };
   });
+
+  // طلب فيه كاترينج: ميعاد المناسبة لازم يكون بعد ساعات التحضير (أكبر رقم) بتوقيت المحل
+  let eventAt: Date | null = null;
+  if (maxPrep >= 0) {
+    try {
+      eventAt = checkEventTime(input.eventDate, input.eventTime, await catalogTimezone(input.tenantId, settings.timezone), maxPrep, now);
+    } catch (e) {
+      if (e instanceof CateringError) throw new AppError(400, e.code, e.message);
+      throw e;
+    }
+  }
 
   const subtotal = Math.round(lines.reduce((sum, l) => sum + Number(l.price) * l.quantity, 0) * 1e6) / 1e6;
   // كود الخصم على إجمالي الطلب (بعد خصومات الأصناف). كود غلط/منتهي = 400 برسالة واضحة
@@ -235,6 +275,9 @@ async function createOrderInner(input: CreateOrderInput) {
         tenantId: input.tenantId,
         branchId: input.branchId,
         orderNumber,
+        isCatering: eventAt != null,
+        eventAt,
+        people: eventAt ? cateringPeople : null,
         note: input.note?.trim().slice(0, 200) || null,
         mode: input.mode,
         tableLabel: input.tableLabel,

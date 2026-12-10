@@ -1,0 +1,73 @@
+// الكاترينج والبوفيه (2026-12-10) - إضافة مدفوعة لخدمة المنيو (module "catering").
+// باكدج الكاترينج = صنف منيو عادي فيه catering JSON. السعر بيتحسب هنا بس (السيرفر)،
+// وعدد الأشخاص + ميعاد المناسبة (قبلها بساعات التحضير على الأقل) بيتحققوا هنا.
+import { z } from "zod";
+import { zonedDateTimeToUtc } from "../../utils/timezone";
+
+export const CATERING_SERVICE_TYPES = ["open_buffet", "coffee_break", "plated", "boxed", "live_station", "custom"] as const;
+export const CATERING_INCLUDES = ["staff", "heaters", "tables"] as const;
+export const CATERING_PREP_HOURS = [0, 6, 12, 24, 48, 72, 96, 168] as const;
+
+export const cateringSchema = z
+  .object({
+    serviceType: z.enum(CATERING_SERVICE_TYPES),
+    customType: z.string().trim().max(60).optional().default(""),
+    pricing: z.enum(["per_person", "per_package"]),
+    minPeople: z.number().int().min(1).max(10000),
+    maxPeople: z.number().int().min(1).max(10000).nullable().optional().default(null),
+    step: z.number().int().min(1).max(1000).optional().default(1),
+    prepHours: z.number().int().min(0).max(24 * 30).optional().default(24),
+    includes: z.array(z.enum(CATERING_INCLUDES)).max(3).optional().default([]),
+  })
+  .refine((c) => c.maxPeople == null || c.maxPeople >= c.minPeople, { message: "Maximum people must be at least the minimum" })
+  .refine((c) => c.serviceType !== "custom" || c.customType.length > 0, { message: "Write your own service type" });
+
+export type Catering = z.infer<typeof cateringSchema>;
+
+export function readCatering(raw: unknown): Catering | null {
+  if (!raw || typeof raw !== "object") return null;
+  const p = cateringSchema.safeParse(raw);
+  return p.success ? p.data : null;
+}
+
+export class CateringError extends Error {
+  constructor(message: string, public code = "BAD_CATERING") {
+    super(message);
+  }
+}
+
+// عدد الأشخاص: بين الحد الأدنى والأقصى + مضاعفات الـ step (بداية من الحد الأدنى)
+export function checkPeople(name: string, c: Catering, people: number | undefined): number {
+  if (!Number.isInteger(people) || (people as number) < 1) throw new CateringError(`Please choose how many people for ${name}.`, "PEOPLE_REQUIRED");
+  const n = people as number;
+  if (n < c.minPeople) throw new CateringError(`${name} is for at least ${c.minPeople} people.`, "PEOPLE_RANGE");
+  if (c.maxPeople != null && n > c.maxPeople) throw new CateringError(`${name} is for at most ${c.maxPeople} people.`, "PEOPLE_RANGE");
+  if ((n - c.minPeople) % c.step !== 0) throw new CateringError(`${name}: choose people in steps of ${c.step} (from ${c.minPeople}).`, "PEOPLE_STEP");
+  return n;
+}
+
+// سعر سطر الكاترينج بالدولار: بالفرد = (السعر بعد الخصم + الإضافات) × الأشخاص، بالباكدج = السعر + الإضافات
+export function cateringLinePrice(c: Catering, finalUnitUsd: number, extrasUsd: number, people: number): number {
+  const unit = finalUnitUsd + extrasUsd;
+  const total = c.pricing === "per_person" ? unit * people : unit;
+  return Math.round(total * 1e6) / 1e6;
+}
+
+// ميعاد المناسبة بتوقيت البيزنس → لحظة UTC، ولازم يكون بعد دلوقتي بساعات التحضير (أكبر رقم في الطلب)
+export function checkEventTime(date: string | undefined, time: string | undefined, tz: string, prepHours: number, now: Date = new Date()): Date {
+  if (!date || !time) throw new CateringError("Please choose the date and time of your event.", "EVENT_REQUIRED");
+  const d = new Date(`${date}T00:00:00Z`);
+  const realDay = !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === date;
+  const at = realDay ? zonedDateTimeToUtc(date, time, tz) : null;
+  if (!at) throw new CateringError("Please choose a valid event date and time.", "EVENT_REQUIRED");
+  if (at.getTime() < now.getTime() + prepHours * 3600_000) {
+    throw new CateringError(`We need at least ${prepHours} hours to prepare. Please choose a later time.`, "EVENT_TOO_SOON");
+  }
+  if (at.getTime() > now.getTime() + 366 * 24 * 3600_000) throw new CateringError("Please choose a date within the next year.", "EVENT_TOO_FAR");
+  return at;
+}
+
+const TYPE_LABEL: Record<string, string> = { open_buffet: "Open buffet", coffee_break: "Coffee break", plated: "Plated / set menu", boxed: "Boxed meals", live_station: "Live station" };
+export function cateringTypeLabel(c: Catering): string {
+  return c.serviceType === "custom" ? c.customType : TYPE_LABEL[c.serviceType];
+}

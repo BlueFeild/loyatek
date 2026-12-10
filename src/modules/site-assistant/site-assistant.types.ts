@@ -65,6 +65,7 @@ export interface SiteFactsSource {
 export const SERVICE_PAGES: Record<string, string> = {
   booking: "booking",
   catalog: "menu",
+  catering: "menu",
   whatsapp: "whatsapp",
   wallet: "wallet",
   erp: "erp",

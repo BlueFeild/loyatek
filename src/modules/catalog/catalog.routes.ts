@@ -16,6 +16,14 @@ import { catalogOpenState, catalogTimezone } from "./catalog.service";
 import { isValidTimeZone } from "../../utils/timezone";
 import { AppError } from "../../core/errors";
 import { Prisma } from "@prisma/client";
+import { cateringSchema } from "./catering";
+import { isModuleLive } from "../../utils/platform-config";
+
+// الكاترينج شغال للعملاء؟ (اشتراك/تجربة/صاحب المنصة) - التاجر يشوف الشاشات ويجهّز حتى لو مقفول
+async function cateringLiveFor(tenantId: string) {
+  const tenant = await prisma.tenant.findUnique({ where: { id: tenantId } });
+  return !!tenant && (await isModuleLive(tenant, "catering"));
+}
 
 export const catalogRouter = Router();
 
@@ -38,7 +46,7 @@ catalogRouter.use(requireAuth);
 catalogRouter.get("/settings", async (req, res) => {
   const settings = await getOrCreateCatalogSettings(req.auth!.tenantId);
   // openState = بياخد طلبات دلوقتي؟ (للهيرو وزرار الإيقاف)
-  res.json({ ...settings, openState: await catalogOpenState(settings), effectiveTimezone: await catalogTimezone(settings.tenantId, settings.timezone) });
+  res.json({ ...settings, openState: await catalogOpenState(settings), effectiveTimezone: await catalogTimezone(settings.tenantId, settings.timezone), cateringLive: await cateringLiveFor(settings.tenantId) });
 });
 
 // إيقاف الطلبات مؤقتًا (زحمة) - أي حد في الفريق. minutes = null يرجّع الطلبات
@@ -79,6 +87,8 @@ const updateSettingsSchema = z.object({
   // مواعيد استقبال الطلبات (null = مفتوح دايمًا) + توقيت المحل
   openingHours: openingHoursSchema.nullable().optional(),
   timezone: z.string().max(64).refine(isValidTimeZone, "Unknown time zone").nullable().optional(),
+  // إظهار قسم الكاترينج للعملاء (بيشتغل بس لما الخدمة مدفوعة)
+  cateringVisible: z.boolean().optional(),
 });
 
 catalogRouter.patch("/settings", requireRole("OWNER", "ADMIN", "MANAGER"), async (req, res) => {
@@ -90,7 +100,7 @@ catalogRouter.patch("/settings", requireRole("OWNER", "ADMIN", "MANAGER"), async
   const { currency, ...rest } = parsed.data;
   if (currency) await prisma.tenant.update({ where: { id: req.auth!.tenantId }, data: { displayCurrency: currency } });
   const settings = await updateCatalogSettings(req.auth!.tenantId, rest);
-  res.json({ ...settings, openState: await catalogOpenState(settings), effectiveTimezone: await catalogTimezone(settings.tenantId, settings.timezone) });
+  res.json({ ...settings, openState: await catalogOpenState(settings), effectiveTimezone: await catalogTimezone(settings.tenantId, settings.timezone), cateringLive: await cateringLiveFor(settings.tenantId) });
 });
 
 // --- Categories ---
@@ -113,7 +123,7 @@ catalogRouter.delete("/demo-menu", requireRole("OWNER", "ADMIN", "MANAGER"), asy
   res.json(await removeDemoMenu(req.auth!.tenantId));
 });
 
-const createCategorySchema = z.object({ name: z.string().min(1) });
+const createCategorySchema = z.object({ name: z.string().min(1), isCatering: z.boolean().optional() });
 
 catalogRouter.post("/categories", requireRole("OWNER", "ADMIN", "MANAGER"), async (req, res) => {
   const parsed = createCategorySchema.safeParse(req.body);
@@ -121,12 +131,12 @@ catalogRouter.post("/categories", requireRole("OWNER", "ADMIN", "MANAGER"), asyn
 
   const count = await prisma.menuCategory.count({ where: { tenantId: req.auth!.tenantId } });
   const category = await prisma.menuCategory.create({
-    data: { tenantId: req.auth!.tenantId, name: parsed.data.name, sortOrder: count },
+    data: { tenantId: req.auth!.tenantId, name: parsed.data.name, isCatering: parsed.data.isCatering ?? false, sortOrder: count },
   });
   res.status(201).json(category);
 });
 
-const updateCategorySchema = z.object({ name: z.string().optional(), coverImageDataUrl: imageDataUrlSchema().nullable().optional() });
+const updateCategorySchema = z.object({ name: z.string().optional(), coverImageDataUrl: imageDataUrlSchema().nullable().optional(), isCatering: z.boolean().optional(), hidden: z.boolean().optional() });
 
 catalogRouter.patch("/categories/:id", requireRole("OWNER", "ADMIN", "MANAGER"), async (req, res) => {
   const parsed = updateCategorySchema.safeParse(req.body);
@@ -159,6 +169,8 @@ const createItemSchema = z.object({
   discountPct: discountPctField,
   discountEndsAt: discountEndsAtField,
   options: optionGroupsSchema.optional(),
+  // باكدج كاترينج (null/فاضي = صنف عادي)
+  catering: cateringSchema.nullable().optional(),
 });
 
 catalogRouter.post("/items", requireRole("OWNER", "ADMIN", "MANAGER"), async (req, res) => {
@@ -171,9 +183,9 @@ catalogRouter.post("/items", requireRole("OWNER", "ADMIN", "MANAGER"), async (re
   if (!category) return res.status(404).json({ error: "Category not found" });
 
   const count = await prisma.menuItem.count({ where: { categoryId: category.id } });
-  const { discountPct, discountEndsAt, options, ...fields } = parsed.data;
+  const { discountPct, discountEndsAt, options, catering, ...fields } = parsed.data;
   const item = await prisma.menuItem.create({
-    data: { tenantId: req.auth!.tenantId, ...fields, ...(options?.length ? { options } : {}), ...discountData({ discountPct, discountEndsAt }), sortOrder: count },
+    data: { tenantId: req.auth!.tenantId, ...fields, ...(options?.length ? { options } : {}), ...(catering ? { catering } : {}), ...discountData({ discountPct, discountEndsAt }), sortOrder: count },
   });
   res.status(201).json(item);
 });
@@ -189,6 +201,8 @@ const updateItemSchema = z.object({
   options: optionGroupsSchema.nullable().optional(),
   // "خلص": off = متاح، today = لحد بكرة الصبح، on = لحد ما أرجّعه
   soldOut: z.enum(["off", "today", "on"]).optional(),
+  // تحويل بين صنف عادي وباكدج كاترينج (null = صنف عادي)
+  catering: cateringSchema.nullable().optional(),
 });
 
 catalogRouter.patch("/items/:id", requireRole("OWNER", "ADMIN", "MANAGER"), async (req, res) => {
@@ -198,8 +212,9 @@ catalogRouter.patch("/items/:id", requireRole("OWNER", "ADMIN", "MANAGER"), asyn
   const item = await prisma.menuItem.findFirst({ where: { id: req.params.id, tenantId: req.auth!.tenantId } });
   if (!item) return res.status(404).json({ error: "Item not found" });
 
-  const { discountPct, discountEndsAt, options, soldOut, ...fields } = parsed.data;
+  const { discountPct, discountEndsAt, options, soldOut, catering, ...fields } = parsed.data;
   const extra: Prisma.MenuItemUpdateInput = {};
+  if (catering !== undefined) extra.catering = catering ? catering : Prisma.DbNull;
   if (options !== undefined) extra.options = options && options.length ? options : Prisma.DbNull;
   if (soldOut === "off") Object.assign(extra, { soldOut: false, soldOutUntil: null });
   if (soldOut === "on") Object.assign(extra, { soldOut: true, soldOutUntil: null });
@@ -264,9 +279,11 @@ const createOrderSchema = z.object({
   readyTime: z.number().int().optional(),
   customerName: z.string().min(1),
   customerPhone: z.string().min(1),
-  items: z.array(z.object({ menuItemId: z.string().uuid(), quantity: z.number().int().positive().max(99), options: pickedOptionsSchema.optional() })).min(1).max(60),
+  items: z.array(z.object({ menuItemId: z.string().uuid(), quantity: z.number().int().positive().max(99), options: pickedOptionsSchema.optional(), people: z.number().int().positive().max(10000).optional() })).min(1).max(60),
   paymentMethodId: z.string().max(64).optional(),
   note: z.string().trim().max(200).optional(),
+  eventDate: z.string().max(10).optional(),
+  eventTime: z.string().max(5).optional(),
 });
 
 catalogRouter.post("/orders",async (req, res) => {

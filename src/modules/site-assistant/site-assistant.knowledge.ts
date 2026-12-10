@@ -78,6 +78,14 @@ export const SERVICES_KB: ServiceInfo[] = [
       "Connect Facebook Page, Instagram, TikTok and Bluesky; post now or schedule, content calendar, repeating posts, client approval links; one inbox for comments and DMs with AI reply suggestions; comment-to-DM automation; monthly white-label report; Paid Ads: boost a post on Facebook/Instagram (including Click-to-WhatsApp ads) with budget limits; Account Audit: AI report about a social account. TikTok/Snapchat ads are not available yet.",
   },
   {
+    id: "catering",
+    name: "Catering & Buffet",
+    nameAr: "الكاترينج والبوفيه",
+    forWho: "restaurants, cafés and kitchens that also cater events (add-on to Active Menu and order)",
+    features:
+      "Add catering and buffet packages to your menu: open buffet, coffee break, plated, boxed meals, live station; price per person or per package, minimum/maximum people, advance preparation hours, what is included (service staff, heaters, tables). Customers pick the number of people and the event date/time and order with your payment methods. Needs the Menu service.",
+  },
+  {
     id: "walogin",
     name: "API WhatsApp login",
     nameAr: "API تسجيل الدخول بالواتساب",
