@@ -71,3 +71,11 @@ const TYPE_LABEL: Record<string, string> = { open_buffet: "Open buffet", coffee_
 export function cateringTypeLabel(c: Catering): string {
   return c.serviceType === "custom" ? c.customType : TYPE_LABEL[c.serviceType];
 }
+
+// ميعاد المناسبة مكتوب بتوقيت المحل (مش توقيت جهاز اللي بيشوف): "Dec 20, 2026, 7:00 PM"
+export function formatEventLocal(at: Date | string | null | undefined, tz: string): string | null {
+  if (!at) return null;
+  const d = new Date(at);
+  if (Number.isNaN(d.getTime())) return null;
+  return d.toLocaleString("en-US", { timeZone: tz, month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" });
+}

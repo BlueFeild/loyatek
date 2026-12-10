@@ -18,7 +18,7 @@ import { nextOrderNumber } from "./kitchen";
 import { MenuOptionError, optionsText, readOptionGroups, resolveOptions, type PickedOptions } from "./menu-options";
 import { isSoldOut, menuOpenState, menuTimezone } from "./menu-hours";
 import { AppError } from "../../core/errors";
-import { CateringError, cateringLinePrice, cateringTypeLabel, checkEventTime, checkPeople, readCatering } from "./catering";
+import { formatEventLocal, CateringError, cateringLinePrice, cateringTypeLabel, checkEventTime, checkPeople, readCatering } from "./catering";
 
 // توقيت المحل: إعداد المنيو، وإلا توقيت صفحة الحجز، وإلا قطر
 export async function catalogTimezone(tenantId: string, own?: string | null) {
@@ -135,7 +135,7 @@ async function notifyNewOrder(order: { isCatering?: boolean; eventAt?: Date | nu
 
   const tz = await catalogTimezone(tenantId, settings.timezone);
   const cateringLine = order.isCatering && order.eventAt
-    ? `🍱 Catering — ${order.people ?? ""} people — event ${order.eventAt.toLocaleString("en-GB", { timeZone: tz, dateStyle: "medium", timeStyle: "short" })}\n`
+    ? `🍱 Catering — ${order.people ?? ""} people — event ${formatEventLocal(order.eventAt, tz)}\n`
     : "";
   const items = cateringLine + order.items.map((i) => { const o = optionsText(i.options); const pp = (i as { people?: number | null }).people; return `${i.quantity ?? 1}× ${i.name ?? ""}${pp ? ` — ${pp} people` : ""}${o ? ` (${o})` : ""}`; }).join("\n") + (order.note ? "\n📝 " + order.note : "");
 

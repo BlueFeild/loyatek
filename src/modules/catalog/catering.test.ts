@@ -36,3 +36,13 @@ describe("catering packages", () => {
     expect(() => checkEventTime("2026-13-40", "12:00", "Asia/Qatar", 0, now)).toThrow();
   });
 });
+
+import { formatEventLocal } from "./catering";
+describe("event time in the business time zone", () => {
+  it("shows 19:00 Qatar as 7:00 PM whatever the viewer's zone", () => {
+    const at = new Date("2026-12-20T16:00:00Z");
+    expect(formatEventLocal(at, "Asia/Qatar")).toBe("Dec 20, 2026, 7:00 PM");
+    expect(formatEventLocal(at, "Africa/Cairo")).toBe("Dec 20, 2026, 6:00 PM");
+    expect(formatEventLocal(null, "Asia/Qatar")).toBeNull();
+  });
+});

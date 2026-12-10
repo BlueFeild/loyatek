@@ -16,7 +16,14 @@ import { catalogOpenState, catalogTimezone } from "./catalog.service";
 import { isValidTimeZone } from "../../utils/timezone";
 import { AppError } from "../../core/errors";
 import { Prisma } from "@prisma/client";
-import { cateringSchema } from "./catering";
+import { cateringSchema, formatEventLocal } from "./catering";
+
+// توقيت المحل (المنيو ← الحجز ← قطر) + ميعاد المناسبة مكتوب بيه للوحة الطلبات وشاشة المطبخ
+async function withEventLocal<T extends { eventAt?: Date | null }>(tenantId: string, rows: T[]) {
+  const cs = await getOrCreateCatalogSettings(tenantId);
+  const tz = await catalogTimezone(tenantId, cs.timezone);
+  return rows.map((o) => ({ ...o, timezone: tz, eventLocal: formatEventLocal(o.eventAt, tz) }));
+}
 import { isModuleLive } from "../../utils/platform-config";
 
 // الكاترينج شغال للعملاء؟ (اشتراك/تجربة/صاحب المنصة) - التاجر يشوف الشاشات ويجهّز حتى لو مقفول
@@ -269,7 +276,7 @@ catalogRouter.get("/orders", async (req, res) => {
     orderBy: { createdAt: "desc" },
     ...(limit > 0 ? { take: limit } : {}),
   });
-  res.json(orders);
+  res.json(await withEventLocal(req.auth!.tenantId, orders));
 });
 
 const createOrderSchema = z.object({
@@ -320,7 +327,7 @@ catalogRouter.post("/orders/:id/ready", requireRole("OWNER", "ADMIN", "MANAGER",
 // --- شاشة المطبخ ---
 // الطلبات اللي وصلت المطبخ (جديد / بيتحضّر / جاهز) - أي حد في الفريق يشوفها
 catalogRouter.get("/kitchen", async (req, res) => {
-  res.json({ orders: await kitchenOrders(req.auth!.tenantId), serverTime: new Date().toISOString() });
+  res.json({ orders: await withEventLocal(req.auth!.tenantId, await kitchenOrders(req.auth!.tenantId)), serverTime: new Date().toISOString() });
 });
 
 // بيتحضّر / رجوع لجديد / اتسلّم - "جاهز" هي POST /orders/:id/ready (عشان رسالة الواتساب)
