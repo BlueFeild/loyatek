@@ -63,6 +63,8 @@ const listingFields = {
   status: z.enum(LISTING_STATUSES),
   // بالدولار؛ null = السعر عند الطلب
   price: z.number().min(0, "The price can't be negative").max(1e12).nullable(),
+  // لو موجودة: price مكتوب بالعملة دي ويتعرض زي ما هو بالظبط
+  priceCurrency: z.enum(CURRENCY_CODES).nullable(),
   rentPeriod: z.enum(RENT_PERIODS).nullable(),
   areaSqm: int(10_000_000).nullable(),
   bedrooms: int(100).nullable(),
@@ -177,6 +179,8 @@ export interface ListingRow {
   propertyType: string;
   status: string;
   price: unknown;
+  priceCurrency?: string | null;
+  priceAmount?: unknown;
   rentPeriod: string | null;
   areaSqm: number | null;
   bedrooms: number | null;
@@ -207,6 +211,9 @@ export function toSummary(row: ListingRow, opts: { hidePrice?: boolean } = {}) {
     propertyType: row.propertyType,
     status: row.status,
     price: opts.hidePrice ? null : priceNumber(row.price),
+    // عملة العقار + المبلغ اللي التاجر كتبه (null = اعرض price بالدولار محوّل لعملة الخدمة)
+    priceCurrency: opts.hidePrice || !row.priceCurrency ? null : row.priceCurrency,
+    priceAmount: opts.hidePrice || !row.priceCurrency ? null : priceNumber(row.priceAmount),
     rentPeriod: row.purpose === "RENT" ? row.rentPeriod : null,
     areaSqm: row.areaSqm,
     bedrooms: row.bedrooms,
@@ -243,4 +250,20 @@ export function isSamePhotoSet(current: string[], wanted: string[]): boolean {
   const set = new Set(wanted);
   if (set.size !== wanted.length) return false;
   return current.every((id) => set.has(id));
+}
+
+// السعر اللي هيتخزن: price بالدولار دايمًا (للترتيب/الفلترة) + المبلغ والعملة زي ما اتكتبوا
+export function resolveListingPrice(
+  input: { price?: number | null; priceCurrency?: string | null },
+  current: { price?: unknown; priceCurrency?: string | null; priceAmount?: unknown } | null,
+  toUsd: (amount: number, currency: string) => number,
+): { price?: number | null; priceCurrency?: string | null; priceAmount?: number | null } {
+  if (input.price === undefined && input.priceCurrency === undefined) return {};
+  const currency = input.priceCurrency !== undefined ? input.priceCurrency : (current?.priceCurrency ?? null);
+  let amount: number | null;
+  if (input.price !== undefined) amount = input.price;
+  else amount = current?.priceCurrency ? priceNumber(current.priceAmount) : priceNumber(current?.price);
+  if (!currency) return { price: amount, priceCurrency: null, priceAmount: null };
+  if (amount === null) return { price: null, priceCurrency: currency, priceAmount: null };
+  return { price: Math.round(toUsd(amount, currency) * 1e6) / 1e6, priceCurrency: currency, priceAmount: amount };
 }

@@ -3005,6 +3005,10 @@ model PropertyListing {
   status       String          @default("AVAILABLE") // AVAILABLE | RESERVED | SOLD | RENTED | HIDDEN
   // بالدولار (زي كل الفلوس في المنصة)؛ null = السعر عند الطلب
   price        Decimal?        @db.Decimal(18, 6)
+  // 2026-12-10: عملة العقار نفسه + المبلغ زي ما التاجر كتبه (null = القديم: price بالدولار ويتعرض بعملة الخدمة)
+  // price يفضل بالدولار دايمًا (للترتيب والفلترة)
+  priceCurrency String?
+  priceAmount   Decimal?       @db.Decimal(18, 6)
   rentPeriod   String? // MONTH | YEAR (للإيجار بس)
   areaSqm      Int?
   bedrooms     Int?
