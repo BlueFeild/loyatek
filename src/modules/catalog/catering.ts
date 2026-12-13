@@ -18,6 +18,21 @@ export const cateringSchema = z
     step: z.number().int().min(1).max(1000).optional().default(1),
     prepHours: z.number().int().min(0).max(24 * 30).optional().default(24),
     includes: z.array(z.enum(CATERING_INCLUDES)).max(3).optional().default([]),
+    // بنود إضافية التاجر بيكتبها بنفسه ("ورد"، "عصير ترحيبي"...) - 12 بالكتير ومن غير تكرار
+    customIncludes: z
+      .array(z.string().trim().max(60, "Keep each extra item under 60 characters"))
+      .max(12, "Up to 12 extra items")
+      .optional()
+      .default([])
+      .transform((list) => {
+        const seen = new Set<string>();
+        return list.filter((x) => {
+          const k = x.toLowerCase();
+          if (!k || seen.has(k)) return false;
+          seen.add(k);
+          return true;
+        });
+      }),
   })
   .refine((c) => c.maxPeople == null || c.maxPeople >= c.minPeople, { message: "Maximum people must be at least the minimum" })
   .refine((c) => c.serviceType !== "custom" || c.customType.length > 0, { message: "Write your own service type" });

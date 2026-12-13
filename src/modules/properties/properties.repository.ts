@@ -27,7 +27,7 @@ const SUMMARY_SELECT = {
   photos: { select: { id: true }, orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }] },
 } satisfies Prisma.PropertyListingSelect;
 
-const DETAIL_SELECT = { ...SUMMARY_SELECT, mapUrl: true, description: true, features: true } satisfies Prisma.PropertyListingSelect;
+const DETAIL_SELECT = { ...SUMMARY_SELECT, mapUrl: true, videoUrl: true, tourUrl: true, description: true, features: true } satisfies Prisma.PropertyListingSelect;
 
 export class PropertiesRepository {
   // ---------- الإعدادات ----------
@@ -113,6 +113,8 @@ export class PropertiesRepository {
           furnished: src.furnished,
           location: src.location,
           mapUrl: src.mapUrl,
+          videoUrl: src.videoUrl,
+          tourUrl: src.tourUrl,
           description: src.description,
           features: src.features,
           featured: false,

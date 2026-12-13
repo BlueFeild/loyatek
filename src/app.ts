@@ -73,7 +73,9 @@ import { publicApiRouter } from "./modules/integrations/public-api.routes";
 import { adminMetaRatesRouter, publicMetaRatesRouter } from "./modules/whatsapp/meta-rates.routes";
 import { AppError } from "./core/errors";
 import { prismaErrorResponse } from "./utils/prisma-errors";
-import { getPlatformConfig, getRegionalPricing } from "./utils/platform-config";
+import { getAiCreditPackPricing, getPlatformConfig, getRegionalPricing, getSmsPackPricing } from "./utils/platform-config";
+import { AI_COSTS } from "./modules/ai/ai-pricing";
+import { SMS_MONTHLY_INCLUDED } from "./modules/sms/sms-subscription";
 import { visitorCountry } from "./utils/visitor-country";
 import { hideInternalErrors, securityHeaders } from "./middleware/security-headers";
 
@@ -185,12 +187,22 @@ app.get("/api/public/pricing", async (req, res) => {
   const visitor = visitorCountry(req, req.query.country);
   const pricing = await getRegionalPricing(visitor.country);
   const config = await getPlatformConfig();
+  const [aiPacks, smsPacks] = await Promise.all([getAiCreditPackPricing(visitor.country), getSmsPackPricing(visitor.country)]);
   res.json({
     ...pricing,
     countryLocked: visitor.locked,
     regions: config.regions.map((r) => ({ country: r.country, name: r.name, currency: r.currency })),
     // نقاط استوديو الذكاء الاصطناعي (الصفحات بتعرضها من هنا بدل رقم ثابت)
     aiCredits: { monthly: config.aiMonthlyCredits, yearly: config.aiYearlyCredits, trial: config.defaultTrialCredits },
+    // كل أداة بتستهلك كام نقطة (نفس الأرقام اللي بتتخصم فعلًا)
+    aiCosts: { copy: AI_COSTS.copy, image: AI_COSTS.image, video: AI_COSTS.video },
+    // باقات الشحن الإضافي (بعملة الزائر): نقاط الذكاء الاصطناعي ورسايل SMS
+    topUps: {
+      currency: aiPacks.currency,
+      ai: aiPacks.packs.map((p) => ({ credits: p.credits, price: p.price })),
+      sms: smsPacks.packs.map((p) => ({ messages: p.messages, price: p.price })),
+    },
+    smsIncluded: { monthly: SMS_MONTHLY_INCLUDED, yearly: SMS_MONTHLY_INCLUDED * 12 },
     // أيام التجربة المجانية للشركات الجديدة (السوبر أدمن بيغيّرها) - الموقع بيكتبها تحت "ابدأ الآن"
     trialDays: config.defaultTrialDays,
   });

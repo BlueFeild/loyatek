@@ -3030,6 +3030,9 @@ model PropertyListing {
   furnished    String? // FURNISHED | SEMI | UNFURNISHED
   location     String?
   mapUrl       String?         @db.Text
+  // لينك فيديو (YouTube/Vimeo/...) + لينك جولة افتراضية 360 - https بس
+  videoUrl     String?         @db.Text
+  tourUrl      String?         @db.Text
   description  String?         @db.Text
   features     String[]        @default([])
   featured     Boolean         @default(false)

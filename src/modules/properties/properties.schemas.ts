@@ -40,6 +40,24 @@ export const mapUrlSchema = z
   .transform((v) => (v ? v : null))
   .nullable();
 
+// لينك فيديو / جولة افتراضية: https بس (بيتعرض في صفحة العقار)
+export const videoUrlSchema = z
+  .string()
+  .max(1000)
+  .transform((v) => v.trim())
+  .refine((v) => {
+    if (v === "") return true;
+    if (/\s/.test(v)) return false;
+    try {
+      const u = new URL(v);
+      return u.protocol === "https:" && !u.username && !u.password;
+    } catch {
+      return false;
+    }
+  }, "The video link must start with https://")
+  .transform((v) => (v ? v : null))
+  .nullable();
+
 // المميزات: كلمات قصيرة، من غير تكرار، 20 بالكتير
 export const featuresSchema = z
   .array(z.string().max(40, "Each feature must be short (40 characters max)"))
@@ -73,6 +91,8 @@ const listingFields = {
   furnished: z.enum(FURNISHED).nullable(),
   location: optText(160),
   mapUrl: mapUrlSchema,
+  videoUrl: videoUrlSchema,
+  tourUrl: videoUrlSchema,
   description: optText(5000),
   features: featuresSchema,
   featured: z.boolean(),

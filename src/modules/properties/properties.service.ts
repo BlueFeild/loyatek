@@ -354,6 +354,8 @@ export class PropertiesService {
     return {
       ...toSummary(row, opts),
       mapUrl: row.mapUrl,
+      videoUrl: row.videoUrl,
+      tourUrl: row.tourUrl,
       description: row.description,
       features: row.features,
       photoIds: row.photos.map((p) => p.id),
