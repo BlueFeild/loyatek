@@ -5,6 +5,7 @@ import { PrismaSmsStore, type SmsStore } from "../sms/sms.repository";
 import type { SmsProvider } from "../sms/sms-provider";
 import { smsProvider } from "../sms/sms.module";
 import { countSegments, normalizePhone } from "../sms/sms-text";
+import { smsUnitCounter, type SmsUnitCounter } from "../sms/sms-pricing.service";
 import type { SmsOtpSender } from "./wa-login.types";
 
 // كود الدخول بالـ SMS (بديل لما الواتساب مايوصلش): نفس قواعد باقي الـ SMS -
@@ -16,6 +17,8 @@ export function loginSmsText(code: string, business: string, lang: "en" | "ar") 
 }
 
 export class LedgerSmsOtpSender implements SmsOtpSender {
+  unitCounter: (tenantId: string) => Promise<SmsUnitCounter> = async () => (_p, s) => s;
+
   constructor(
     private readonly store: Pick<SmsStore, "spend" | "adjust" | "account" | "createMessage" | "updateMessage" | "smsOptedOut">,
     private readonly provider: () => SmsProvider | null,
@@ -32,7 +35,7 @@ export class LedgerSmsOtpSender implements SmsOtpSender {
     if (!to) return fail("BAD_PHONE", "Enter your number with the country code, like +974 5555 1234.");
     if (await this.store.smsOptedOut?.(tenantId, to)) return fail("SMS_OPTED_OUT", "We couldn't send the code to this number.");
     const body = loginSmsText(code, info.name, lang);
-    const segments = Math.max(1, countSegments(body).segments);
+    const segments = (await this.unitCounter(tenantId))(to, Math.max(1, countSegments(body).segments));
     const id = randomUUID();
     if (!(await this.store.spend(tenantId, segments, { reason: "SEND", refId: id, note: "WhatsApp login code (SMS)" }))) {
       return fail("SMS_NO_BALANCE", "We couldn't send the code. Please try again later.");
@@ -51,8 +54,11 @@ export class LedgerSmsOtpSender implements SmsOtpSender {
   }
 }
 
-export const ledgerSmsOtpSender = () =>
-  new LedgerSmsOtpSender(new PrismaSmsStore(), smsProvider, async (tenantId) => {
+export const ledgerSmsOtpSender = () => {
+  const sender = new LedgerSmsOtpSender(new PrismaSmsStore(), smsProvider, async (tenantId) => {
     const t = await prisma.tenant.findUnique({ where: { id: tenantId } });
     return { name: t?.name ?? "BlueField", smsLive: t ? await isModuleLive(t as never, "sms") : false };
   });
+  sender.unitCounter = smsUnitCounter;
+  return sender;
+};

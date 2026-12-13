@@ -13,6 +13,8 @@ export const smsService = new SmsService(new PrismaSmsStore(), smsProvider);
 
 // الروابط المختصرة: كل حملة ليها لينكات مختصرة بتتبدّل لكل رقم وقت التجهيز
 import { prisma } from "../../config/db";
+import { smsUnitCounter } from "./sms-pricing.service";
 import { SmsLinkService } from "./sms-links";
 export const smsLinks = new SmsLinkService(prisma);
+smsService.unitCounter = smsUnitCounter;
 smsService.linkRenderer = (campaignId) => smsLinks.rendererFor(campaignId);

@@ -75,7 +75,7 @@ import { AppError } from "./core/errors";
 import { prismaErrorResponse } from "./utils/prisma-errors";
 import { getAiCreditPackPricing, getPlatformConfig, getRegionalPricing, getSmsPackPricing } from "./utils/platform-config";
 import { AI_COSTS } from "./modules/ai/ai-pricing";
-import { SMS_MONTHLY_INCLUDED } from "./modules/sms/sms-subscription";
+import { adminSmsPricingRouter, publicSmsRatesRouter } from "./modules/sms/sms-pricing.routes";
 import { visitorCountry } from "./utils/visitor-country";
 import { hideInternalErrors, securityHeaders } from "./middleware/security-headers";
 
@@ -171,6 +171,9 @@ app.use("/api/sms", smsRouter);
 // لينكات الـ SMS المختصرة: /s/<code>/<rk> ← اللينك الأصلي (https بس)
 app.use("/s", shortLinkRouter);
 app.use("/api/super-admin/sms", adminSmsRouter);
+// تسعير الـ SMS: تكلفة/هامش/سعر لكل دولة (السوبر أدمن)، وسعر البيع بس للحاسبة العامة
+app.use("/api/super-admin/sms-pricing", adminSmsPricingRouter);
+app.use("/api/public/sms-rates", publicSmsRatesRouter);
 // Twilio: تقارير توصيل الـ SMS + STOP/START (موقّعة بـ TWILIO_AUTH_TOKEN)
 app.use("/api/public/sms/twilio", publicSmsTwilioRouter);
 app.use("/api/wa-login", waLoginRouter);
@@ -202,7 +205,7 @@ app.get("/api/public/pricing", async (req, res) => {
       ai: aiPacks.packs.map((p) => ({ credits: p.credits, price: p.price })),
       sms: smsPacks.packs.map((p) => ({ messages: p.messages, price: p.price })),
     },
-    smsIncluded: { monthly: SMS_MONTHLY_INCLUDED, yearly: SMS_MONTHLY_INCLUDED * 12 },
+    smsIncluded: { monthly: config.smsMonthlyIncluded, yearly: config.smsMonthlyIncluded * 12 },
     // أيام التجربة المجانية للشركات الجديدة (السوبر أدمن بيغيّرها) - الموقع بيكتبها تحت "ابدأ الآن"
     trialDays: config.defaultTrialDays,
   });

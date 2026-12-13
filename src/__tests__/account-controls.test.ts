@@ -47,7 +47,7 @@ describe("paused / archived accounts", () => {
 });
 
 describe("prices set by the super admin", () => {
-  const pricing = { modulePrices: { booking: 50, catalog: 20 }, extraCompanyBasePrice: 25, yearlyDiscount: 0.25 };
+  const pricing = { modulePrices: { booking: 50, catalog: 20 }, extraCompanyBasePrice: 25, yearlyDiscount: 0.25, extraCompanyMultiPct: 0, extraCompanyFullPct: 20 };
   it("orders use the new prices", () => {
     expect(modulesOrderAmount(["booking", "catalog"], "monthly", pricing)).toBe(70);
     expect(modulesOrderAmount(["booking"], "yearly", pricing)).toBe(450); // 50*12*0.75

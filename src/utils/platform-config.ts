@@ -2,10 +2,11 @@ import { prisma } from "../config/db";
 import { readSmsPacks, type SmsPack } from "../modules/sms/sms-packs";
 import { readAiCreditPacks, type AiCreditPack } from "../modules/ai/ai-credit-packs";
 import { normalizeModules } from "./modules";
-import { EXTRA_COMPANY_BASE_MONTHLY_PRICE, MODULE_PRICES, YEARLY_DISCOUNT, type Pricing } from "../modules/checkout/pricing";
+import { DEFAULT_PRICING, EXTRA_COMPANY_BASE_MONTHLY_PRICE, MODULE_PRICES, YEARLY_DISCOUNT, type Pricing } from "../modules/checkout/pricing";
 import { isModuleActive, isTrialActive } from "./modules";
 import { AI_MODULE_MONTHLY_CREDITS } from "../modules/ai/ai-pricing";
 import { getRates, isCurrencyCode, payableAmount, rateFor } from "./money";
+import { DEFAULT_SMS_MARGIN_PCT, DEFAULT_SMS_MONTHLY_INCLUDED, FALLBACK_HOME, readSmsRateOverrides, SmsRates, type SmsRateOverrides } from "../modules/sms/sms-rates";
 
 // إعدادات المنصة اللي السوبر أدمن بيغيّرها من اللوحة: أسعار الخدمات (بالدولار)،
 // قواعد خصم (خدمات + نسبة + شهري/سنوي + دول + تاريخ انتهاء)، أسعار مختلفة لكل
@@ -44,7 +45,11 @@ export interface PlatformConfig {
   // حماية فلوس الإعلانات (تمويل البوست): أقصى ميزانية يومية بالدولار وأقصى مدة بالأيام
   adsMaxDailyBudgetUsd: number;
   adsMaxDays: number;
-  // باقات رسايل SMS الإضافية (السعر بالدولار)
+  // تسعير الـ SMS: تعديلات التكلفة/الهامش لكل دولة + الهامش العام + المشمول في الاشتراك
+  smsRates: SmsRateOverrides;
+  smsMarginPct: number;
+  smsMonthlyIncluded: number;
+  // باقات رسايل SMS الإضافية (عدد الرسايل - السعر بيتحسب حسب الدولة)
   smsPacks: SmsPack[];
   // باقات نقاط الذكاء الاصطناعي الإضافية (السعر بالدولار)
   aiCreditPacks: AiCreditPack[];
@@ -122,6 +127,8 @@ export async function getPlatformConfig(): Promise<PlatformConfig> {
       modulePrices: modulePrices as Pricing["modulePrices"],
       extraCompanyBasePrice: row?.extraCompanyBasePrice != null ? Number(row.extraCompanyBasePrice) : EXTRA_COMPANY_BASE_MONTHLY_PRICE,
       yearlyDiscount: row?.yearlyDiscountPct != null ? row.yearlyDiscountPct / 100 : YEARLY_DISCOUNT,
+      extraCompanyMultiPct: row?.extraCompanyMultiPct ?? DEFAULT_PRICING.extraCompanyMultiPct,
+      extraCompanyFullPct: row?.extraCompanyFullPct ?? DEFAULT_PRICING.extraCompanyFullPct,
     },
     defaultGraceDays: row?.defaultGraceDays ?? 3,
     defaultTrialDays: row?.defaultTrialDays ?? 1,
@@ -130,6 +137,9 @@ export async function getPlatformConfig(): Promise<PlatformConfig> {
     aiYearlyCredits: row?.aiYearlyCredits ?? AI_MODULE_MONTHLY_CREDITS * 12,
     adsMaxDailyBudgetUsd: row?.adsMaxDailyBudgetUsd ?? 100,
     adsMaxDays: row?.adsMaxDays ?? 30,
+    smsRates: readSmsRateOverrides(row?.smsRates),
+    smsMarginPct: row?.smsMarginPct ?? DEFAULT_SMS_MARGIN_PCT,
+    smsMonthlyIncluded: row?.smsMonthlyIncluded ?? DEFAULT_SMS_MONTHLY_INCLUDED,
     smsPacks: readSmsPacks((row as { smsPacks?: unknown } | null)?.smsPacks),
     aiCreditPacks: readAiCreditPacks((row as { aiCreditPacks?: unknown } | null)?.aiCreditPacks),
     discounts: readDiscounts(row?.moduleDiscounts),
@@ -216,13 +226,15 @@ export async function getRegionalPricing(countryRaw?: string | null): Promise<Re
     yearlyDiscounts,
     extraCompanyBasePrice: local(config.pricing.extraCompanyBasePrice, region?.extraCompanyBasePrice),
     yearlyDiscount: region?.yearlyDiscountPct != null ? region.yearlyDiscountPct / 100 : config.pricing.yearlyDiscount,
+    extraCompanyMultiPct: config.pricing.extraCompanyMultiPct,
+    extraCompanyFullPct: config.pricing.extraCompanyFullPct,
     usdRate: rate,
   };
 }
 
 // الأسعار اللي بيتحسب بيها الطلب حسب نوع الاشتراك
 export function pricingForCycle(p: RegionalPricing, cycle: BillingCycle): Pricing {
-  return { modulePrices: cycle === "yearly" ? p.yearlyModulePrices : p.modulePrices, extraCompanyBasePrice: p.extraCompanyBasePrice, yearlyDiscount: p.yearlyDiscount };
+  return { modulePrices: cycle === "yearly" ? p.yearlyModulePrices : p.modulePrices, extraCompanyBasePrice: p.extraCompanyBasePrice, yearlyDiscount: p.yearlyDiscount, extraCompanyMultiPct: p.extraCompanyMultiPct, extraCompanyFullPct: p.extraCompanyFullPct };
 }
 
 // تقريب لطيف للأسعار المتحوّلة (QAR 142 بدل 141.96، EGP 1,890 بدل 1,887.43)
@@ -254,19 +266,23 @@ export async function newTrialExpiry(): Promise<Date | null> {
   return days > 0 ? new Date(Date.now() + days * 24 * 60 * 60 * 1000) : null;
 }
 
-// باقات رسايل SMS بعملة الدولة (نفس طريقة تحويل أسعار الخدمات) - المصدر الوحيد لسعر الباقة
-export async function getSmsPackPricing(countryRaw?: string | null) {
+// باقات رسايل SMS بعملة الزائر - المصدر الوحيد لسعر الباقة. home = دولة الشركة اللي الرصيد
+// بيتحسب بسعرها (sms_settings.homeCountry) - لو مش متحددة = دولة الزائر
+export async function getSmsPackPricing(countryRaw?: string | null, homeCountry?: string | null) {
   const config = await getPlatformConfig();
   const p = await getRegionalPricing(countryRaw);
   const rates = await getRates();
+  const sms = new SmsRates(config.smsRates, config.smsMarginPct);
+  const home = sms.known(homeCountry ?? p.country ?? FALLBACK_HOME);
   return {
     country: p.country,
+    homeCountry: home,
     currency: p.currency,
     usdRate: p.usdRate,
-    packs: config.smsPacks.map((pk) => ({
-      ...pk,
-      price: p.currency === "USD" ? pk.priceUsd : roundNice(payableAmount(pk.priceUsd, p.currency, rates)),
-    })),
+    packs: config.smsPacks.map((pk) => {
+      const priceUsd = sms.packPrice(pk.messages, home);
+      return { ...pk, priceUsd, price: p.currency === "USD" ? priceUsd : roundNice(payableAmount(priceUsd, p.currency, rates)) };
+    }),
   };
 }
 

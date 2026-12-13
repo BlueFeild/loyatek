@@ -9,7 +9,7 @@ describe("SMS packs", () => {
     expect(readSmsPacks([])).toEqual(DEFAULT_SMS_PACKS);
     expect(readSmsPacks(null)).toEqual(DEFAULT_SMS_PACKS);
     expect(readSmsPacks([{ id: "x", messages: -1, priceUsd: 2 }])).toEqual(DEFAULT_SMS_PACKS);
-    expect(readSmsPacks([{ id: "Big", messages: 100, priceUsd: 3.456 }])).toEqual([{ id: "big", messages: 100, priceUsd: 3.46 }]);
+    expect(readSmsPacks([{ id: "Big", messages: 100, priceUsd: 3.456 }])).toEqual([{ id: "big", messages: 100 }]);
   });
   it("refuses duplicate ids and finds packs case-insensitively", () => {
     expect(smsPacksSchema.safeParse([{ id: "a", messages: 1, priceUsd: 1 }, { id: "A", messages: 2, priceUsd: 2 }]).success).toBe(false);

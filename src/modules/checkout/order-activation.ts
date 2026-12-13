@@ -8,6 +8,7 @@ import { grantIncludedAiCredits } from "../ai/ai-subscription";
 import { grantIncludedSms } from "../sms/sms-subscription";
 import { grantSmsPack } from "../sms/sms-packs";
 import { grantAiCreditPack } from "../ai/ai-credit-packs";
+import { nextCompanyFeeEnd } from "./company-fee";
 import { getPlatformConfig } from "../../utils/platform-config";
 import { zeroOnUniqueClash } from "../../utils/prisma-errors";
 
@@ -28,6 +29,8 @@ export async function activateSubscriptionOrder(orderId: string) {
     const claimed = await prisma.subscriptionOrder.updateMany({ where: { id: order.id, status: { in: ["PENDING", "PAID"] } }, data: { status: "ACTIVATED" } });
     if (claimed.count === 0) return { ok: true as const, alreadyActive: true };
     const newTenant = await createLinkedCompany(owner.id, order.extraCompanyName, order.extraCompanyIndustry);
+    // رسوم الشركة مدفوعة لآخر المدة دي، وبعدها بتتجدد مع الخدمات
+    await prisma.tenant.update({ where: { id: newTenant.id }, data: { isExtraCompany: true, companyFeePaidUntil: nextCompanyFeeEnd(null, order.billingCycle) } });
     order.selectedModules = normalizeModules(order.selectedModules);
     if (order.selectedModules.length > 0) {
       const expiry = computeExpiryDate(order.billingCycle).toISOString();
@@ -40,7 +43,7 @@ export async function activateSubscriptionOrder(orderId: string) {
         });
         if (plan) await grantIncludedAiCredits(container.creditLedger, tx, newTenant.id, order.billingCycle, order.id, plan);
         // رصيد رسايل SMS المشمول في الاشتراك (مرة واحدة لكل طلب)
-        if (order.selectedModules.includes("sms")) await grantIncludedSms(tx, newTenant.id, order.billingCycle, order.id);
+        if (order.selectedModules.includes("sms")) await grantIncludedSms(tx, newTenant.id, order.billingCycle, order.id, (await getPlatformConfig()).smsMonthlyIncluded);
       });
     }
     await createNotification({ tenantId: order.tenantId, type: "SUBSCRIPTION_ACTIVATED", title: "Your new company is ready", body: `${newTenant.name} has been created and its services are active.`, link: "/dashboard" }).catch(() => {});
@@ -86,15 +89,17 @@ export async function activateSubscriptionOrder(orderId: string) {
     nextExpirations[moduleId] = computeExpiryDate(order.billingCycle, startFrom).toISOString();
   }
   const plan = order.selectedModules.includes("ai") ? await getPlatformConfig() : null;
+  // الطلب فيه رسوم الشركة الإضافية → مدفوعة مدة كمان
+  const feeUntil = order.companyFeeAmount != null ? { companyFeePaidUntil: nextCompanyFeeEnd(tenant.companyFeePaidUntil, order.billingCycle) } : {};
   // القفل + الموديولات + نقاط الذكاء الاصطناعي في transaction واحدة: يا كله يا ولا حاجة،
   // والقفل بيضمن إن النقاط تتضاف مرة واحدة بس حتى لو التفعيل اتنادى مرتين في نفس اللحظة
   const done = await prisma.$transaction(async (tx: any) => {
     const claimed = await tx.subscriptionOrder.updateMany({ where: { id: order.id, status: { in: ["PENDING", "PAID"] } }, data: { status: "ACTIVATED" } });
     if (claimed.count === 0) return false;
-    await tx.tenant.update({ where: { id: tenant.id }, data: { subscribedModules: merged, moduleExpirations: nextExpirations } });
+    await tx.tenant.update({ where: { id: tenant.id }, data: { subscribedModules: merged, moduleExpirations: nextExpirations, ...feeUntil } });
     if (plan) await grantIncludedAiCredits(container.creditLedger, tx, tenant.id, order.billingCycle, order.id, plan);
     // رصيد رسايل SMS المشمول في الاشتراك (مرة واحدة لكل طلب - القفل فوق بيضمن ده)
-    if (order.selectedModules.includes("sms")) await grantIncludedSms(tx, tenant.id, order.billingCycle, order.id);
+    if (order.selectedModules.includes("sms")) await grantIncludedSms(tx, tenant.id, order.billingCycle, order.id, (await getPlatformConfig()).smsMonthlyIncluded);
     return true;
   });
   if (!done) return { ok: true as const, alreadyActive: true };

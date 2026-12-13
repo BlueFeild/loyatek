@@ -227,6 +227,9 @@ const platformConfigSchema = z.object({
   modulePrices: z.record(z.enum(ALL_MODULES), z.number().min(0).max(100000)).optional(),
   extraCompanyBasePrice: z.number().min(0).max(100000).optional(),
   yearlyDiscountPct: z.number().int().min(0).max(90).optional(),
+  // خصم خدمات الشركة الإضافية: أكتر من خدمة / كل الخدمات
+  extraCompanyMultiPct: z.number().int().min(0).max(90).optional(),
+  extraCompanyFullPct: z.number().int().min(0).max(90).optional(),
   defaultGraceDays: z.number().int().min(0).max(365).optional(),
   // مدة التجربة المجانية لأي شركة جديدة (أيام) - 0 = من غير تجربة
   defaultTrialDays: z.number().int().min(0).max(365).optional(),
@@ -292,6 +295,8 @@ superAdminRouter.patch("/platform-config", async (req, res) => {
     data: {
       ...(d.modulePrices ? { modulePrices: { ...current.pricing.modulePrices, ...d.modulePrices } } : {}),
       ...(d.extraCompanyBasePrice !== undefined ? { extraCompanyBasePrice: d.extraCompanyBasePrice } : {}),
+      ...(d.extraCompanyMultiPct !== undefined ? { extraCompanyMultiPct: d.extraCompanyMultiPct } : {}),
+      ...(d.extraCompanyFullPct !== undefined ? { extraCompanyFullPct: d.extraCompanyFullPct } : {}),
       ...(d.yearlyDiscountPct !== undefined ? { yearlyDiscountPct: d.yearlyDiscountPct } : {}),
       ...(d.defaultGraceDays !== undefined ? { defaultGraceDays: d.defaultGraceDays } : {}),
       ...(d.defaultTrialDays !== undefined ? { defaultTrialDays: d.defaultTrialDays } : {}),
@@ -301,7 +306,7 @@ superAdminRouter.patch("/platform-config", async (req, res) => {
       ...(d.adsMaxDailyBudgetUsd !== undefined ? { adsMaxDailyBudgetUsd: d.adsMaxDailyBudgetUsd } : {}),
       ...(d.adsMaxDays !== undefined ? { adsMaxDays: d.adsMaxDays } : {}),
       ...(d.aiCreditPacks !== undefined ? { aiCreditPacks: d.aiCreditPacks.map((p) => ({ id: p.id.toLowerCase(), credits: p.credits, priceUsd: p.priceUsd })) } : {}),
-      ...(d.smsPacks !== undefined ? { smsPacks: d.smsPacks.map((p) => ({ id: p.id.toLowerCase(), messages: p.messages, priceUsd: p.priceUsd })) } : {}),
+      ...(d.smsPacks !== undefined ? { smsPacks: d.smsPacks.map((p) => ({ id: p.id.toLowerCase(), messages: p.messages })) } : {}),
       ...(d.discounts
         ? {
             moduleDiscounts: (Array.isArray(d.discounts)

@@ -1,5 +1,4 @@
 import { getPlatformConfig, getRegionalPricing } from "../../utils/platform-config";
-import { SMS_MONTHLY_INCLUDED } from "../sms/sms-subscription";
 import { makeSiteAssistantModel } from "./site-assistant.models";
 import { SiteAssistantService } from "./site-assistant.service";
 import type { SiteFacts, SiteFactsSource } from "./site-assistant.types";
@@ -20,7 +19,7 @@ export class PlatformSiteFacts implements SiteFactsSource {
       extraCompanyPrice: pricing.extraCompanyBasePrice,
       trialDays: config.defaultTrialDays,
       aiMonthlyCredits: config.aiMonthlyCredits,
-      smsMonthlyIncluded: SMS_MONTHLY_INCLUDED,
+      smsMonthlyIncluded: config.smsMonthlyIncluded,
     };
   }
 }

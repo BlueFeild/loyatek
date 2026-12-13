@@ -93,7 +93,7 @@ describe("misc", () => {
     expect(providerFromEnv({ SMS_PROVIDER: "fake" })?.name).toBe("fake");
   });
   it("included SMS per subscription", () => {
-    expect(includedSms("monthly")).toBe(200);
-    expect(includedSms("yearly")).toBe(2400);
+    expect(includedSms("monthly", 20)).toBe(20);
+    expect(includedSms("yearly", 20)).toBe(240);
   });
 });

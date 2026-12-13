@@ -8,6 +8,7 @@ import { PrismaSmsStore, type SmsStore } from "./sms.repository";
 import type { SmsProvider } from "./sms-provider";
 import { smsProvider } from "./sms.module";
 import { countSegments, normalizePhone } from "./sms-text";
+import { smsUnitCounter, type SmsUnitCounter } from "./sms-pricing.service";
 import {
   AUTO_DEFAULT_TEXTS,
   AUTO_EVENTS,
@@ -86,6 +87,7 @@ export class PrismaAutoSettingsStore implements AutoSettingsStore {
 }
 
 export class SmsAutoService {
+  unitCounter: (tenantId: string) => Promise<SmsUnitCounter> = async () => (_p, s) => s;
   constructor(
     private readonly settingsStore: AutoSettingsStore,
     private readonly ledger: Pick<SmsStore, "spend" | "adjust" | "account" | "optedOutPhones">,
@@ -130,7 +132,7 @@ export class SmsAutoService {
 
     const body = renderAutoText(textFor(event, rule, lang), vars);
     if (!body) return "failed";
-    const segments = Math.max(1, countSegments(body).segments);
+    const segments = (await this.unitCounter(tenantId))(to, Math.max(1, countSegments(body).segments));
     const id = randomUUID();
     if (!(await this.ledger.spend(tenantId, segments, { reason: "SEND", refId: id, note: `Automatic: ${event}` }))) return "no_balance";
     await this.settingsStore.createMessage({ id, tenantId, to, body, segments, provider: provider.name, event, ref });
@@ -147,6 +149,7 @@ export class SmsAutoService {
 }
 
 export const smsAutoService = new SmsAutoService(new PrismaAutoSettingsStore(), new PrismaSmsStore(), smsProvider);
+smsAutoService.unitCounter = smsUnitCounter;
 
 // اللي الخدمات التانية بتناديه. مابيرميش error أبدًا
 export async function sendAutoSms(

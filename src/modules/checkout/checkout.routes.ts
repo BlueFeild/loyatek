@@ -3,7 +3,9 @@ import { z } from "zod";
 import { prisma } from "../../config/db";
 import { requireAuth, requireRole } from "../../middleware/auth";
 import { checkoutProvider, moneyForProvider, startSubscriptionPayment, validCheckoutPhone } from "./order-payment";
-import { modulesOrderAmount, extraCompanyAmount } from "./pricing";
+import { modulesOrderAmount, extraCompanyAmount, extraCompanyQuote } from "./pricing";
+import { companyFeeDue } from "./company-fee";
+import { fixSmsHome } from "../sms/sms-pricing.service";
 import { getAiCreditPackPricing, getRegionalPricing, getSmsPackPricing, isModuleLive, pricingForCycle } from "../../utils/platform-config";
 import { findPack } from "../sms/sms-packs";
 import { visitorCountry } from "../../utils/visitor-country";
@@ -38,6 +40,25 @@ checkoutRouter.get("/payment-provider", (_req, res) => {
   res.json(checkoutProvider());
 });
 
+// مبلغ اشتراك/تجديد: الشركة العادية = مجموع الخدمات. الشركة الإضافية = نفسه بخصم النطاق + رسوم الشركة لو مدتها خلصت
+function quoteFor(tenant: Parameters<typeof companyFeeDue>[0], modules: string[], cycle: "monthly" | "yearly", pricing: Awaited<ReturnType<typeof getRegionalPricing>>) {
+  const p = pricingForCycle(pricing, cycle);
+  if (tenant.isExtraCompany && !tenant.isPlatformOwner) return extraCompanyQuote(modules, cycle, p, companyFeeDue(tenant, modules, cycle));
+  const total = modulesOrderAmount(modules, cycle, p);
+  return { fee: 0, services: total, discountPct: 0, discount: 0, total };
+}
+
+// تفاصيل المبلغ قبل الدفع (صفحة الدفع بتعرض منه رسوم الشركة والخصم) - نفس حساب الطلب بالظبط
+checkoutRouter.post("/quote", async (req, res) => {
+  const parsed = createOrderSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten() });
+  const tenant = await prisma.tenant.findUnique({ where: { id: req.auth!.tenantId } });
+  if (!tenant) return res.status(404).json({ error: "Tenant not found" });
+  const pricing = await getRegionalPricing(visitorCountry(req, parsed.data.country).country);
+  const q = quoteFor(tenant, parsed.data.selectedModules, parsed.data.billingCycle, pricing);
+  res.json({ ...q, total: orderMoney(q.total, pricing).amount, currency: pricing.currency });
+});
+
 const PHONE_REQUIRED = { error: "Please add your mobile number — the payment page needs it.", code: "PHONE_REQUIRED" };
 
 // إنشاء طلب اشتراك حقيقي + دفعة حقيقية على بوابة المنصة (SkipCash، أو MyFatoorah لو PAYMENT_PROVIDER=myfatoorah).
@@ -51,14 +72,18 @@ checkoutRouter.post("/orders", requireRole("OWNER", "ADMIN"), async (req, res) =
   if (provider === "SKIPCASH" && !validCheckoutPhone(phone)) return res.status(400).json(PHONE_REQUIRED);
   // الدولة من السيرفر (الـ IP)، مش اللي الصفحة بعتتها
   const pricing = await getRegionalPricing(visitorCountry(req, country).country);
-  // SkipCash = ريال قطري بس (بنحوّل لو أسعار الدولة بعملة تانية)
-  const money = await moneyForProvider(orderMoney(modulesOrderAmount(selectedModules, billingCycle, pricingForCycle(pricing, billingCycle)), pricing), provider);
-
   const tenant = await prisma.tenant.findUnique({ where: { id: req.auth!.tenantId } });
   if (!tenant) return res.status(404).json({ error: "Tenant not found" });
+  const quote = quoteFor(tenant, selectedModules, billingCycle, pricing);
+  const raw = orderMoney(quote.total, pricing);
+  // SkipCash = ريال قطري بس (بنحوّل لو أسعار الدولة بعملة تانية)
+  const money = await moneyForProvider(raw, provider);
+  // رسوم الشركة جوه المبلغ، متسجلة بعملة الطلب الفعلية
+  const feeShare = quote.fee > 0 && raw.amount > 0 ? Math.round(quote.fee * (Number(money.amount) / raw.amount) * 1000) / 1000 : null;
+  if (selectedModules.includes("sms")) await fixSmsHome(tenant.id, pricing.country);
 
   const order = await prisma.subscriptionOrder.create({
-    data: { tenantId: tenant.id, selectedModules, billingCycle, ...money, country: pricing.country, paymentProvider: provider },
+    data: { tenantId: tenant.id, selectedModules, billingCycle, ...money, ...(feeShare !== null ? { companyFeeAmount: feeShare } : {}), country: pricing.country, paymentProvider: provider },
   });
   const started = await startSubscriptionPayment(order, { userId: req.auth!.userId, phone });
   res.status(started.paymentUrl ? 201 : 200).json(started);
@@ -128,11 +153,14 @@ checkoutRouter.post("/sms-pack-orders", requireRole("OWNER", "ADMIN"), async (re
   if (!(await isModuleLive(tenant, "sms"))) return res.status(409).json({ error: "Subscribe to the SMS service first, then you can buy more messages.", code: "SMS_NOT_SUBSCRIBED" });
   const { provider } = checkoutProvider();
   if (provider === "SKIPCASH" && !validCheckoutPhone(phone)) return res.status(400).json(PHONE_REQUIRED);
-  const pricing = await getSmsPackPricing(visitorCountry(req, country).country);
+  const visitor = visitorCountry(req, country).country;
+  const gone = { error: "This pack isn't available anymore — please refresh the page.", code: "UNKNOWN_PACK" };
+  if (!findPack((await getSmsPackPricing(visitor)).packs, packId)) return res.status(400).json(gone);
+  // أول شراء بيثبّت دولة الشركة، والسعر بيتحسب على اللي اتثبّت فعلًا
+  const pricing = await getSmsPackPricing(visitor, await fixSmsHome(tenant.id, visitor));
   const pack = findPack(pricing.packs, packId);
-  if (!pack) return res.status(400).json({ error: "This pack isn't available anymore — please refresh the page.", code: "UNKNOWN_PACK" });
-  const p = pricing.packs.find((x) => x.id === pack.id)!;
-  const money = await moneyForProvider({ ...orderMoney(p.price, pricing), amountUsd: pack.priceUsd }, provider);
+  if (!pack) return res.status(400).json(gone);
+  const money = await moneyForProvider({ ...orderMoney(pack.price, pricing), amountUsd: pack.priceUsd }, provider);
   const order = await prisma.subscriptionOrder.create({
     data: {
       tenantId: tenant.id,

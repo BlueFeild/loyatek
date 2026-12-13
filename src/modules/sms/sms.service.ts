@@ -36,6 +36,8 @@ export class SmsService {
   private readonly running = new Map<string, Promise<void>>();
   // الروابط المختصرة (sms-links.ts): بيتوصّل في sms.module.ts - null في التيستات
   linkRenderer: ((campaignId: string) => Promise<((body: string, phone: string) => string) | null>) | null = null;
+  // وزن دولة المستلم (sms-pricing.service.ts): بيتوصّل في sms.module.ts - في التيستات كل رسالة بواحدة
+  unitCounter: (tenantId: string) => Promise<(phone: string, segments: number) => number> = async () => (_p, s) => s;
   private readonly limits: typeof SMS_LIMITS;
 
   constructor(
@@ -82,7 +84,7 @@ export class SmsService {
     const body = String(rawBody ?? "").trim();
     if (!body) throw new ValidationError("Please write the message.");
     if (body.length > SMS_BODY_MAX) throw new ValidationError(`The message is too long (max ${SMS_BODY_MAX} characters).`);
-    const { segments } = countSegments(body);
+    const segments = (await this.unitCounter(tenantId))(to, countSegments(body).segments);
     // العميل بعت STOP قبل كده = مانبعتلوش (ومانخصمش حاجة)
     if (await this.store.smsOptedOut?.(tenantId, to)) throw new AppError(409, "SMS_OPTED_OUT", "This customer replied STOP, so they don't get SMS from you anymore.");
 
@@ -317,6 +319,7 @@ export class SmsService {
     // تنظيف + بدون تكرار + (لو الحملة اتبعتت قبل كده وفشلت) من غير اللي وصلتهم خلاص
     const sent = c.status === "DRAFT" ? new Set<string>() : await this.store.sentPhonesForCampaign(c.id);
     const shorten = this.linkRenderer ? await this.linkRenderer(c.id) : null;
+    const units = await this.unitCounter(c.tenantId);
     const seen = new Set<string>();
     const recipients: Audience["recipients"] = [];
     let alreadySent = 0;
@@ -330,7 +333,7 @@ export class SmsService {
       }
       const plain = renderSmsBody(c.body, r.name ?? "");
       const body = shorten ? shorten(plain, phone) : plain;
-      recipients.push({ phone, name: r.name ?? "", body, segments: Math.max(1, countSegments(body).segments) });
+      recipients.push({ phone, name: r.name ?? "", body, segments: units(phone, Math.max(1, countSegments(body).segments)) });
     }
     return { recipients, skippedOptedOut, alreadySent, totalSegments: recipients.reduce((s, r) => s + r.segments, 0) };
   }

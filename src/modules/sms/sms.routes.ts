@@ -8,6 +8,8 @@ import { smsService } from "./sms.module";
 import { smsAutoRouter } from "./sms-auto.routes";
 import { SMS_BODY_MAX } from "./sms-text";
 import { getSmsPackPricing } from "../../utils/platform-config";
+import { FALLBACK_HOME } from "./sms-rates";
+import { smsHome, smsRates } from "./sms-pricing.service";
 import { visitorCountry } from "../../utils/visitor-country";
 
 // رسايل SMS - الراوترات بس (تحقق zod)، المنطق كله في SmsService
@@ -24,12 +26,17 @@ function parse<S extends z.ZodTypeAny>(schema: S, body: unknown): z.output<S> {
 }
 
 smsRouter.get("/overview", async (req, res) => {
-  res.json(await smsService.overview(req.auth!.tenantId));
+  const tenantId = req.auth!.tenantId;
+  const [overview, rates, home] = await Promise.all([smsService.overview(tenantId), smsRates(), smsHome(tenantId)]);
+  const h = home ?? FALLBACK_HOME;
+  // الدول اللي الرسالة ليها بتستهلك أكتر من 1 من الرصيد (الشاشة بتعرض العدد قبل الإرسال)
+  const countryUnits = Object.fromEntries(rates.countries().map((c) => [c, rates.units(h, c)] as const).filter(([, n]) => n > 1));
+  res.json({ ...overview, homeCountry: h, countryUnits });
 });
 
 // باقات الرسايل الإضافية بعملة الدولة (الشراء نفسه من /api/checkout/sms-pack-orders)
 smsRouter.get("/packs", async (req, res) => {
-  res.json(await getSmsPackPricing(visitorCountry(req, req.query.country).country));
+  res.json(await getSmsPackPricing(visitorCountry(req, req.query.country).country, await smsHome(req.auth!.tenantId)));
 });
 
 smsRouter.get("/settings", async (req, res) => {

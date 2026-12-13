@@ -1,9 +1,7 @@
-// اشتراك الـ SMS بيشمل رصيد رسايل: 200 في الشهر (×12 للسنوي)، بيتضاف مرة واحدة لكل طلب
+// اشتراك الـ SMS بيشمل رصيد رسايل (العدد من السوبر أدمن، ×12 للسنوي)، بيتضاف مرة واحدة لكل طلب
 // جوه نفس transaction تفعيل الطلب (القفل هناك بيضمن مرة واحدة). refId = رقم الطلب
-export const SMS_MONTHLY_INCLUDED = 200;
-
-export function includedSms(billingCycle: string): number {
-  return billingCycle === "yearly" ? SMS_MONTHLY_INCLUDED * 12 : SMS_MONTHLY_INCLUDED;
+export function includedSms(billingCycle: string, monthly: number): number {
+  return billingCycle === "yearly" ? monthly * 12 : monthly;
 }
 
 // tx = Prisma transaction client (أو أي حاجة بنفس الشكل في الاختبارات)
@@ -17,8 +15,9 @@ export interface SmsCreditTx {
   };
 }
 
-export async function grantIncludedSms(tx: SmsCreditTx, tenantId: string, billingCycle: string, orderId: string): Promise<number> {
-  const amount = includedSms(billingCycle);
+export async function grantIncludedSms(tx: SmsCreditTx, tenantId: string, billingCycle: string, orderId: string, monthly: number): Promise<number> {
+  const amount = includedSms(billingCycle, monthly);
+  if (!(amount > 0)) return 0;
   // احتياط زيادة: لو الطلب ده اتضاف رصيده قبل كده مانضيفش تاني
   if (await tx.smsCreditTransaction.findFirst({ where: { tenantId, reason: "SUBSCRIPTION", refId: orderId } })) return 0;
   await tx.smsSettings.upsert({ where: { tenantId }, create: { tenantId, balance: amount }, update: { balance: { increment: amount } } });

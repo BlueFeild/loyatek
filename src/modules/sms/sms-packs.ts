@@ -1,17 +1,16 @@
 import { z } from "zod";
 
 // باقات رسايل SMS إضافية (2026-12-03): التاجر بيشتري رصيد زيادة من غير ما يغيّر اشتراكه.
-// السعر بالدولار ومن السيرفر بس (platform_settings.smsPacks، فاضية = الافتراضي ده)
+// الباقة عدد رسايل بس، والسعر بيتحسب في السيرفر من تكلفة دولة الشركة + الهامش (sms-rates.ts)
 export interface SmsPack {
   id: string;
   messages: number;
-  priceUsd: number;
 }
 
 export const DEFAULT_SMS_PACKS: SmsPack[] = [
-  { id: "p500", messages: 500, priceUsd: 15 },
-  { id: "p2000", messages: 2000, priceUsd: 50 },
-  { id: "p5000", messages: 5000, priceUsd: 110 },
+  { id: "p100", messages: 100 },
+  { id: "p500", messages: 500 },
+  { id: "p2000", messages: 2000 },
 ];
 
 export const smsPacksSchema = z
@@ -19,7 +18,6 @@ export const smsPacksSchema = z
     z.object({
       id: z.string().trim().regex(/^[a-z0-9-]{1,20}$/i, "Pack id: letters/numbers only"),
       messages: z.number().int().min(1).max(1_000_000),
-      priceUsd: z.number().min(0.5).max(100_000),
     })
   )
   .max(8)
@@ -30,10 +28,10 @@ export function readSmsPacks(raw: unknown): SmsPack[] {
   if (!Array.isArray(raw) || raw.length === 0) return DEFAULT_SMS_PACKS;
   const r = smsPacksSchema.safeParse(raw);
   if (!r.success) return DEFAULT_SMS_PACKS;
-  return r.data.map((p) => ({ id: p.id.toLowerCase(), messages: p.messages, priceUsd: Math.round(p.priceUsd * 100) / 100 }));
+  return r.data.map((p) => ({ id: p.id.toLowerCase(), messages: p.messages }));
 }
 
-export function findPack(packs: SmsPack[], id: string): SmsPack | null {
+export function findPack<T extends SmsPack>(packs: T[], id: string): T | null {
   return packs.find((p) => p.id === String(id).toLowerCase()) ?? null;
 }
 

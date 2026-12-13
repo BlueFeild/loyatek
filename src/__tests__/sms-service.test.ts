@@ -213,8 +213,8 @@ describe("grantIncludedSms", () => {
       },
       smsSettings: { upsert: async ({ update }: any) => (balance += update.balance.increment) },
     };
-    expect(await grantIncludedSms(tx, "t", "yearly", "order1")).toBe(2400);
-    expect(await grantIncludedSms(tx, "t", "yearly", "order1")).toBe(0);
+    expect(await grantIncludedSms(tx, "t", "yearly", "order1", 200)).toBe(2400);
+    expect(await grantIncludedSms(tx, "t", "yearly", "order1", 200)).toBe(0);
     expect(balance).toBe(2400);
     expect(rows).toHaveLength(1);
   });

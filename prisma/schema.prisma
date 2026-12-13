@@ -73,6 +73,9 @@ model Tenant {
   statusChangedAt     DateTime?
   // أيام السماح بعد انتهاء الاشتراك (null = الافتراضي بتاع المنصة)
   graceDays           Int?
+  // شركة إضافية مدفوعة: رسوم الشركة بتتجدد مع الخدمات، ومدفوعة لحد التاريخ ده
+  isExtraCompany      Boolean   @default(false)
+  companyFeePaidUntil DateTime?
   createdAt           DateTime  @default(now())
   updatedAt           DateTime  @updatedAt
 
@@ -1951,10 +1954,18 @@ model PlatformSettings {
   // حماية فلوس الإعلانات: أقصى ميزانية يومية (بالدولار) وأقصى مدة لإعلان واحد - السوبر أدمن بيغيّرهم
   adsMaxDailyBudgetUsd  Int      @default(100)
   adsMaxDays            Int      @default(30)
-  // باقات رسايل SMS الإضافية [{ id, messages, priceUsd }] - فاضية = الافتراضي في modules/sms/sms-packs.ts
+  // باقات رسايل SMS الإضافية [{ id, messages }] (السعر من التكلفة + الهامش) - فاضية = الافتراضي في modules/sms/sms-packs.ts
   smsPacks              Json     @default("[]")
   // باقات نقاط الذكاء الاصطناعي الإضافية [{ id, credits, priceUsd }] - فاضية = الافتراضي في modules/ai/ai-credit-packs.ts
   aiCreditPacks         Json     @default("[]")
+  // تكلفة رسالة SMS وهامش الربح لكل دولة اتغيّرت { "QA": { costUsd, marginPct } } - الباقي من modules/sms/sms-cost-data.ts
+  smsRates              Json     @default("{}")
+  smsMarginPct          Int      @default(30)
+  // رسايل مشمولة في اشتراك الـ SMS كل شهر
+  smsMonthlyIncluded    Int      @default(20)
+  // خصم خدمات الشركة الإضافية (%): أكتر من خدمة / كل الخدمات (Full)
+  extraCompanyMultiPct  Int      @default(0)
+  extraCompanyFullPct   Int      @default(20)
   updatedAt             DateTime @updatedAt
 
   @@map("platform_settings")
@@ -1988,6 +1999,8 @@ model SubscriptionOrder {
   orderType            String                  @default("MODULES")
   extraCompanyName     String?
   extraCompanyIndustry String?
+  // الطلب فيه رسوم الشركة الإضافية (بعملة الطلب) - null = مفيش. وقت التفعيل بتمد companyFeePaidUntil
+  companyFeeAmount     Decimal? @db.Decimal(18, 6)
   // orderType "SMS_PACK": الباقة اللي اتشرت وعدد رسايلها وقت الطلب
   smsPackId            String?
   smsPackMessages      Int?
@@ -3478,6 +3491,8 @@ model SmsSettings {
   senderName String?
   // عدد الرسايل (segments) المتبقية
   balance    Int      @default(0)
+  // دولة الشركة اللي الرصيد بيتباع بسعرها (بتتثبّت مع أول شراء) - null = لسه
+  homeCountry String?
   updatedAt  DateTime @updatedAt
 
   @@map("sms_settings")
