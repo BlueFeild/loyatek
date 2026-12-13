@@ -41,11 +41,11 @@ export const AUTO_PLACEHOLDERS: Record<AutoEvent, string[]> = {
 export const AUTO_DEFAULT_TEXTS: Record<AutoEvent, Record<AutoLang, string>> = {
   booking_confirmed: {
     en: "Hi {name}, your booking at {business} is confirmed: {date} {time}. Change/cancel: {link}",
-    ar: "أهلاً {name}، تم تأكيد حجزك في {business}: {date} {time}. للتغيير: {link}",
+    ar: "مرحبًا {name}، تم تأكيد حجزك في {business}: {date} {time}. للتغيير: {link}",
   },
   booking_reminder: {
     en: "Reminder: {name}, your appointment at {business} is {date} at {time}. See you!",
-    ar: "تذكير يا {name}: موعدك في {business} يوم {date} الساعة {time}",
+    ar: "تذكير {name}: موعدك في {business} يوم {date} الساعة {time}",
   },
   order_ready: {
     en: "{name}, your order {number} at {business} is ready!",
@@ -53,7 +53,7 @@ export const AUTO_DEFAULT_TEXTS: Record<AutoEvent, Record<AutoLang, string>> = {
   },
   store_shipped: {
     en: "{name}, your {business} order #{number} has shipped. Track it: {link}",
-    ar: "{name}، طلبك رقم {number} من {business} اتشحن. تابعه: {link}",
+    ar: "{name}، شُحن طلبك رقم {number} من {business}. تابعه: {link}",
   },
   ticket_confirmed: {
     en: "{name}, your tickets for {event} ({date} {time}) are ready: {link}",
@@ -65,7 +65,7 @@ export const AUTO_DEFAULT_TEXTS: Record<AutoEvent, Record<AutoLang, string>> = {
   },
   wallet_card: {
     en: "{name}, your {business} loyalty card: {link}",
-    ar: "{name}، كارت الولاء بتاعك من {business}: {link}",
+    ar: "{name}، بطاقة ولائك من {business}: {link}",
   },
 };
 

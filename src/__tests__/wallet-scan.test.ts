@@ -123,7 +123,7 @@ describe("scan / stamp / redeem", () => {
 
   it("only works for the stamp loyalty type", async () => {
     state.settings[0].engine = "points";
-    await expect(addStampByCode("t1", "CODE-MONA-0000001", actor)).rejects.toThrow(/Stamp/);
+    await expect(addStampByCode("t1", "CODE-MONA-0000001", actor)).rejects.toThrow(/points, not stamps/);
     expect(state.events).toHaveLength(0);
   });
 });

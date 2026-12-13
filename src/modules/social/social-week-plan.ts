@@ -25,11 +25,11 @@ const TEXTS: Record<Lang, Record<string, { title: string; caption: string }>> = 
     occasion: { title: "Happy {occasion}", caption: "Wish your followers a happy {occasion} and mention anything special you have for it." },
   },
   ar: {
-    offer: { title: "عرض الأسبوع", caption: "قول للناس على عرضك الأسبوع ده وإزاي يحجزوا أو يطلبوا. حط صورة واضحة له." },
-    behind_scenes: { title: "من ورا الكواليس", caption: "صوّر فريقك وهو بيجهّز أو بيشتغل النهارده — الناس بتحب تشوف المكان الحقيقي." },
-    tip: { title: "نصيحة مفيدة", caption: "شارك نصيحة بسيطة واحدة تفيد عملاءك وليها علاقة باللي بتبيعه." },
-    product: { title: "المفضّل عند العملاء", caption: "اعرض أكتر منتج أو خدمة الناس بتحبها بصورة حلوة وسطر واحد ليه بيحبوها." },
-    occasion: { title: "{occasion} سعيد", caption: "هنّي متابعينك بـ {occasion} وقول لو عندك حاجة مميزة بالمناسبة دي." },
+    offer: { title: "عرض الأسبوع", caption: "أخبر الناس بعرضك لهذا الأسبوع وكيف يحجزون أو يطلبون. أضف صورة واضحة له." },
+    behind_scenes: { title: "من خلف الكواليس", caption: "صوّر فريقك أثناء التجهيز أو العمل اليوم، فالناس يحبون رؤية المكان الحقيقي." },
+    tip: { title: "نصيحة مفيدة", caption: "شارك نصيحة بسيطة واحدة تفيد عملاءك وتتعلق بما تبيعه." },
+    product: { title: "المفضّل عند العملاء", caption: "اعرض المنتج أو الخدمة الأكثر حبًا لدى الناس بصورة جميلة وسطر واحد يوضح سبب حبهم لها." },
+    occasion: { title: "{occasion} سعيد", caption: "هنّئ متابعيك بـ {occasion} وأخبرهم إن كان لديك عرض مميز بهذه المناسبة." },
   },
 };
 

@@ -12,7 +12,7 @@ import type { SmsOtpSender } from "./wa-login.types";
 // لازم اشتراك SMS + مزوّد شغّال + رصيد، العميل اللي بعت STOP مايوصلوش، الخصم قبل الإرسال واسترجاع لو فشل.
 export function loginSmsText(code: string, business: string, lang: "en" | "ar") {
   return lang === "ar"
-    ? `${code} هو كود الدخول الخاص بك في ${business}. صالح 5 دقايق. ماتشاركوش مع حد.`
+    ? `${code} رمز دخولك إلى ${business}. صالح 5 دقائق. لا تشاركه مع أحد.`
     : `${code} is your ${business} login code. It works for 5 minutes. Don't share it.`;
 }
 

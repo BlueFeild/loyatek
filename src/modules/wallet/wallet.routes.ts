@@ -7,6 +7,7 @@ import { getOrCreateWhatsappSettings, sendWhatsappTestMessage } from "../whatsap
 import {
   WalletFlowError,
   addStampByCode,
+  changePointsByCode,
   listRecentActivity,
   redeemRewardByCode,
   resolveActor,
@@ -16,7 +17,11 @@ import { queuePassSync } from "./wallet-pass.service";
 import { appleWallet, queueAppleDesignUpdate, queueApplePassUpdate } from "./apple-wallet/apple-wallet.wiring";
 import { notifyAfterStamp, sendCardLink } from "./wallet-notify";
 import { walletCardUrl } from "./wallet-card";
+import { loadGoogleWalletConfig } from "./google-wallet.service";
 import { imageDataUrlSchema } from "../../utils/image-data-url";
+import { DEFAULT_WA, studioOf, studioSchema } from "./wallet-studio";
+import { createMember, memberLevel } from "./wallet-members";
+import { zodMessage } from "../../utils/validation";
 
 export const walletRouter = Router();
 
@@ -32,10 +37,16 @@ walletRouter.use(requireAuth);
 
 // --- Settings ---
 
+// الاستوديو بيرجع دايمًا كامل (المحفوظ أو الافتراضي). ?lang = لغة القيم الافتراضية بس
+function settingsView(settings: any, lang?: unknown) {
+  const l = lang === "ar" || lang === "en" ? lang : undefined;
+  return { ...settings, studio: studioOf(settings, l), studioSaved: settings.studio !== null, messageDefaults: DEFAULT_WA[l ?? (settings.waTemplateLang === "ar" ? "ar" : "en")], appleWallet: appleWallet().enabled(), googleWallet: !!loadGoogleWalletConfig() };
+}
+
 walletRouter.get("/settings", async (req, res) => {
   const settings = await getOrCreateWalletSettings(req.auth!.tenantId);
   // appleWallet = متظبط على السيرفر ولا لأ (سطر الحالة في صفحة التصميم)
-  res.json({ ...settings, appleWallet: appleWallet().enabled() });
+  res.json(settingsView(settings, req.query.lang));
 });
 
 const updateSettingsSchema = z.object({
@@ -64,7 +75,8 @@ const updateSettingsSchema = z.object({
   centerInnerGlow: z.boolean().optional(),
   showDecorCircles: z.boolean().optional(),
   decorCircles: z.array(z.object({ label: z.string().max(40), image: imageDataUrlSchema(600_000).nullable() })).max(12).optional(),
-  termsText: z.string().max(1000).optional(),
+  termsText: z.string().max(4000).optional(),
+  studio: studioSchema.optional(),
   // رسايل الواتساب التلقائية + لغتها
   waNotify: z.boolean().optional(),
   waTemplateLang: z.enum(["en", "ar"]).optional(),
@@ -72,39 +84,43 @@ const updateSettingsSchema = z.object({
 
 walletRouter.patch("/settings", requireRole("OWNER", "ADMIN", "MANAGER"), async (req, res) => {
   const parsed = updateSettingsSchema.safeParse(req.body);
-  if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten() });
+  if (!parsed.success) return res.status(400).json({ error: zodMessage(parsed.error) });
 
   const settings = await updateWalletSettings(req.auth!.tenantId, parsed.data);
   // كروت Apple Wallet اللي على الموبايلات تاخد الشكل الجديد
   queueAppleDesignUpdate(req.auth!.tenantId);
-  res.json({ ...settings, appleWallet: appleWallet().enabled() });
+  res.json(settingsView(settings, req.query.lang));
 });
 
 // --- Customers ---
 
 walletRouter.get("/customers", async (req, res) => {
-  const customers = await prisma.walletCustomer.findMany({
-    where: { tenantId: req.auth!.tenantId },
-    orderBy: { createdAt: "desc" },
-  });
-  res.json(customers.map(withoutCode));
+  const [customers, settings] = await Promise.all([
+    prisma.walletCustomer.findMany({ where: { tenantId: req.auth!.tenantId }, orderBy: { createdAt: "desc" } }),
+    getOrCreateWalletSettings(req.auth!.tenantId),
+  ]);
+  const studio = studioOf(settings);
+  res.json(customers.map((c) => withLevel(studio, c)));
 });
 
+function withLevel(studio: ReturnType<typeof studioOf>, c: any) {
+  const { tier, next } = memberLevel(studio, c);
+  return { ...withoutCode(c), tierId: tier.id, tierName: tier.name, nextTier: next ? { name: next.name, remaining: next.remaining } : null };
+}
+
 const createCustomerSchema = z.object({
-  name: z.string().min(2),
-  phone: z.string().min(4),
-  tier: z.enum(["SILVER", "GOLD_VIP", "PLATINUM"]).default("SILVER"),
+  name: z.string().trim().min(2),
+  phone: z.string().trim().min(4),
+  tierId: z.string().max(24).nullable().optional(),
 });
 
 walletRouter.post("/customers", requireRole("OWNER", "ADMIN", "MANAGER", "STAFF"), async (req, res) => {
   const parsed = createCustomerSchema.safeParse(req.body);
-  if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten() });
+  if (!parsed.success) return res.status(400).json({ error: zodMessage(parsed.error) });
 
   try {
-    const customer = await prisma.walletCustomer.create({
-      data: { tenantId: req.auth!.tenantId, ...parsed.data },
-    });
-    res.status(201).json(withoutCode(customer));
+    const customer = await createMember(req.auth!.tenantId, parsed.data);
+    res.status(201).json(withLevel(studioOf(await getOrCreateWalletSettings(req.auth!.tenantId)), customer));
     // العميل اللي الموظف ضافه بيوصله لينك كارته على الواتساب (لو مفعّل)
     void sendCardLink(req.auth!.tenantId, customer.id).catch(() => {});
   } catch (err: any) {
@@ -127,14 +143,29 @@ walletRouter.post("/customers/:id/adjust", requireRole("OWNER", "ADMIN", "MANAGE
     return res.status(403).json({ error: "Manual changes are turned off for this loyalty card — turn them on in the card settings first." });
   }
   try {
-    const actor = await resolveActor(req.auth!.userId);
+    const actor = await resolveActor(req.auth!.userId, req.auth!.role);
     const customer = await adjustCustomerBalance(req.auth!.tenantId, req.params.id, parsed.data.delta, actor);
     queuePassSync(customer.id);
     queueApplePassUpdate(req.auth!.tenantId, customer.id);
-    res.json(withoutCode(customer));
+    res.json(withLevel(studioOf(walletSettings), customer));
   } catch (err: any) {
     res.status(400).json({ error: err.message });
   }
+});
+
+// تحديد مستوى العميل باليد (null = يتحسب من نقاطه)
+walletRouter.patch("/customers/:id", requireRole("OWNER", "ADMIN", "MANAGER"), async (req, res) => {
+  const parsed = z.object({ tierId: z.string().max(24).nullable() }).safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: zodMessage(parsed.error) });
+  const tenantId = req.auth!.tenantId;
+  const studio = studioOf(await getOrCreateWalletSettings(tenantId));
+  if (parsed.data.tierId && !studio.tiers.some((t) => t.id === parsed.data.tierId)) return res.status(400).json({ error: "This level no longer exists" });
+  const done = await prisma.walletCustomer.updateMany({ where: { id: req.params.id, tenantId }, data: { manualTierId: parsed.data.tierId } });
+  if (!done.count) return res.status(404).json({ error: "Customer not found" });
+  const customer = await prisma.walletCustomer.findFirst({ where: { id: req.params.id, tenantId } });
+  queuePassSync(req.params.id);
+  queueApplePassUpdate(tenantId, req.params.id);
+  res.json(withLevel(studio, customer));
 });
 
 // --- Scan → Stamp → Redeem ---
@@ -142,7 +173,12 @@ walletRouter.post("/customers/:id/adjust", requireRole("OWNER", "ADMIN", "MANAGE
 // والختم والهدية بيتحسبوا بس من خلال الكود ده - مش بالتليفون ولا بالـ id.
 // كل حركة بتتسجّل باسم الموظف في سجل المراجعة
 
-const codeSchema = z.object({ code: z.string().trim().min(8).max(128) });
+// كود الـ QR السري، أو رمز العضوية القصير (VIP-10001) لو العميل ماعرفش يفتح البطاقة
+const codeSchema = z.object({ code: z.string().trim().min(4).max(128) });
+const pointsSchema = codeSchema.extend({
+  amount: z.number().positive().max(1_000_000).optional(),
+  points: z.number().int().min(-10_000_000).max(1_000_000).refine((n) => n !== 0).optional(),
+}).refine((d) => (d.amount === undefined) !== (d.points === undefined), "Enter the bill amount or the number of points");
 const SCAN_ROLES = ["OWNER", "ADMIN", "MANAGER", "STAFF"] as const;
 
 function sendFlowError(res: any, err: unknown) {
@@ -154,7 +190,24 @@ walletRouter.post("/scan", requireRole(...SCAN_ROLES), async (req, res) => {
   const parsed = codeSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Please scan or enter a valid member code" });
   try {
-    res.json(await scanByCode(req.auth!.tenantId, parsed.data.code));
+    res.json(await scanByCode(req.auth!.tenantId, parsed.data.code, { userId: req.auth!.userId, name: "", role: req.auth!.role }));
+  } catch (err) {
+    sendFlowError(res, err);
+  }
+});
+
+// برنامج النقاط / الكاش باك: إضافة أو استبدال
+walletRouter.post("/points", requireRole(...SCAN_ROLES), async (req, res) => {
+  const parsed = pointsSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: zodMessage(parsed.error) });
+  try {
+    const { code, ...input } = parsed.data;
+    const actor = await resolveActor(req.auth!.userId, req.auth!.role);
+    const result = await changePointsByCode(req.auth!.tenantId, code, input, actor);
+    queuePassSync(result.customer.id);
+    queueApplePassUpdate(req.auth!.tenantId, result.customer.id);
+    if (result.delta > 0) void notifyAfterStamp(req.auth!.tenantId, result.customer.id, 0).catch((e) => console.warn("[wallet-notify]", e?.message ?? e));
+    res.json(result);
   } catch (err) {
     sendFlowError(res, err);
   }
@@ -164,7 +217,7 @@ walletRouter.post("/stamp", requireRole(...SCAN_ROLES), async (req, res) => {
   const parsed = codeSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Please scan or enter a valid member code" });
   try {
-    const actor = await resolveActor(req.auth!.userId);
+    const actor = await resolveActor(req.auth!.userId, req.auth!.role);
     const result = await addStampByCode(req.auth!.tenantId, parsed.data.code, actor);
     queuePassSync(
       result.customer.id,
@@ -183,7 +236,7 @@ walletRouter.post("/redeem", requireRole(...SCAN_ROLES), async (req, res) => {
   const parsed = codeSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Please scan or enter a valid member code" });
   try {
-    const actor = await resolveActor(req.auth!.userId);
+    const actor = await resolveActor(req.auth!.userId, req.auth!.role);
     const result = await redeemRewardByCode(req.auth!.tenantId, parsed.data.code, actor);
     queuePassSync(result.customer.id, { kind: "redeemed" });
     queueApplePassUpdate(req.auth!.tenantId, result.customer.id);

@@ -20,6 +20,6 @@ export function optIntent(text: string): OptIntent {
 
 // الرد اللي بيتبعت للعميل (عربي + إنجليزي) - جوه نافذة الـ24 ساعة لأنه لسه باعت
 export const OPT_REPLIES: Record<"OUT" | "IN", string> = {
-  OUT: "تم إيقاف الرسائل الترويجية ✅ لو حبيت ترجع، ابعت: اشتراك\nYou've been unsubscribed from promotional messages. Reply START to subscribe again.",
+  OUT: "تم إيقاف الرسائل الترويجية ✅ إذا رغبت في العودة، أرسل: اشتراك\nYou've been unsubscribed from promotional messages. Reply START to subscribe again.",
   IN: "تم تفعيل اشتراكك من جديد ✅\nYou're subscribed again. Reply STOP any time to unsubscribe.",
 };

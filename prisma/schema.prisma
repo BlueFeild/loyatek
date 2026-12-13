@@ -1194,6 +1194,9 @@ model WalletSettings {
   // رسايل الواتساب التلقائية للعميل (ختم جديد / الهدية جاهزة / لينك الكارت) + لغتها
   waNotify              Boolean  @default(true)
   waTemplateLang        String   @default("en")
+  // استوديو البطاقة: الشعار والأيقونة والألوان والمستويات ورمز العضوية والموافقة (wallet-studio.ts)
+  studio                Json?
+  codeSeq               Int      @default(0) // آخر رقم تسلسلي لرمز العضوية
   updatedAt             DateTime @updatedAt
 
   @@map("wallet_settings")
@@ -1219,11 +1222,17 @@ model WalletCustomer {
   // يتخمّن، وهو الوحيد اللي بيسمح للموظف يضيف ختم أو يسلّم هدية
   // (مش رقم التليفون ولا الـ id)
   memberCode  String         @unique @default(dbgenerated("replace(gen_random_uuid()::text, '-', '')"))
+  // رمز العضوية القصير الظاهر على البطاقة (VIP-10001) - للبحث عند الكاشير، مش بديل عن memberCode السري
+  displayCode    String?
+  lifetimePoints Int       @default(0) // كل ما جمعه (بيحدد المستوى، ومابيقلّش لما يستبدل نقاطه)
+  manualTierId   String? // مستوى حدده التاجر بنفسه
+  consentAt      DateTime? // وافق على الشروط إمتى
   events      WalletEvent[]
   rewards     WalletReward[]
 
   // نفس رقم الهاتف مينفعش يتكرر مرتين لنفس الشركة
   @@unique([tenantId, phone])
+  @@unique([tenantId, displayCode])
   @@index([tenantId])
   @@map("wallet_customers")
 }

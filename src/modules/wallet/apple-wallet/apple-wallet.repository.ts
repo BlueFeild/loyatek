@@ -3,10 +3,10 @@ import { prisma } from "../../../config/db";
 import { isModuleLive } from "../../../utils/platform-config";
 import { getOrCreateWalletSettings } from "../wallet.service";
 
-export type PassCustomer = { id: string; tenantId: string; name: string; balance: number; memberCode: string; createdAt: Date };
+export type PassCustomer = { id: string; tenantId: string; name: string; balance: number; memberCode: string; createdAt: Date; displayCode?: string | null; lifetimePoints?: number; manualTierId?: string | null };
 export type PassData = {
   tenant: { name: string; slug: string };
-  settings: { engine: string; stampCount: number; rewardText: string; themeColor: string; termsText: string; waTemplateLang: string; logoDataUrl: string | null; updatedAt: Date };
+  settings: { engine: string; stampCount: number; rewardText: string; themeColor: string; termsText: string; waTemplateLang: string; logoDataUrl: string | null; updatedAt: Date; studio?: unknown; centerLabel?: string; centerRingColor?: string };
   rewardsAvailable: number;
 };
 
@@ -24,7 +24,7 @@ export interface AppleWalletStore {
   dropPushToken(tenantId: string, pushToken: string): Promise<void>;
 }
 
-const CUSTOMER = { id: true, tenantId: true, name: true, balance: true, memberCode: true, createdAt: true } as const;
+const CUSTOMER = { id: true, tenantId: true, name: true, balance: true, memberCode: true, createdAt: true, displayCode: true, lifetimePoints: true, manualTierId: true } as const;
 
 export class PrismaAppleWalletStore implements AppleWalletStore {
   findCustomer(customerId: string) {

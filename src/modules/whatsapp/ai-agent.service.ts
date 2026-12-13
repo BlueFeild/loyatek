@@ -183,13 +183,13 @@ export function bookingProblemText(result: Extract<AgentBookResult, { ok: false 
   const fmt = (h: number) => `${String(h).padStart(2, "0")}:00`;
   const next = info.days.filter((d) => d.hours.length).slice(0, 2).map((d) => `${d.date}: ${d.hours.slice(0, 4).map(fmt).join(", ")}`).join("\n");
   if (result.error === "service_needed") {
-    return ar ? `عشان أكمل الحجز، اختار الخدمة لو سمحت: ${services.join("، ")}` : `To finish the booking, please choose the service: ${services.join(", ")}`;
+    return ar ? `لإكمال الحجز، اختر الخدمة من فضلك: ${services.join("، ")}` : `To finish the booking, please choose the service: ${services.join(", ")}`;
   }
   if (result.error === "slot_not_free") {
-    if (next) return ar ? `للأسف الميعاد ده مش متاح 🙏 أقرب مواعيد فاضية:\n${next}` : `Sorry, that time isn't available 🙏 The nearest free times:\n${next}`;
-    return ar ? `للأسف مفيش مواعيد فاضية الأيام الجاية 🙏${bookingLink ? ` تقدر تشوف المواعيد هنا: ${bookingLink}` : ""}` : `Sorry, there are no free times in the next days 🙏${bookingLink ? ` You can check here: ${bookingLink}` : ""}`;
+    if (next) return ar ? `للأسف هذا الموعد غير متاح 🙏 أقرب المواعيد المتاحة:\n${next}` : `Sorry, that time isn't available 🙏 The nearest free times:\n${next}`;
+    return ar ? `للأسف لا توجد مواعيد متاحة في الأيام القادمة 🙏${bookingLink ? ` يمكنك الاطلاع على المواعيد هنا: ${bookingLink}` : ""}` : `Sorry, there are no free times in the next days 🙏${bookingLink ? ` You can check here: ${bookingLink}` : ""}`;
   }
   return ar
-    ? `معلش، ماقدرتش أكمل الحجز من هنا 🙏 حد من الفريق هيكلمك حالًا${bookingLink ? `، أو احجز من هنا: ${bookingLink}` : "."}`
+    ? `عذرًا، تعذّر إكمال الحجز من هنا 🙏 سيتواصل معك أحد أفراد الفريق قريبًا${bookingLink ? `، أو احجز من هنا: ${bookingLink}` : "."}`
     : `Sorry, I couldn't finish the booking here 🙏 A team member will contact you shortly${bookingLink ? `, or book here: ${bookingLink}` : "."}`;
 }

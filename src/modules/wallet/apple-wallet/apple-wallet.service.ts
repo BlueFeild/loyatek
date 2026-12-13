@@ -7,6 +7,7 @@ import type { PassImages, PassPackager } from "./apple-pass.packager";
 import type { PassPusher } from "./apns.pusher";
 import type { AppleWalletStore, PassCustomer } from "./apple-wallet.repository";
 import { solidColorPng } from "../png";
+import { balanceLabel, studioOf, tierStatus, unitLabel } from "../wallet-studio";
 
 export type AppleWalletDeps = {
   config: () => AppleWalletConfig | null;
@@ -41,13 +42,27 @@ export class AppleWalletService {
     const data = await this.d.store.passData(c.tenantId, c.id);
     if (!data) return null;
     const s = data.settings;
+    const lang = s.waTemplateLang === "ar" ? "ar" : "en";
+    const studio = studioOf(s);
+    const level = studio.tiersOn ? tierStatus(studio, c.lifetimePoints ?? c.balance, c.manualTierId) : null;
     const content = buildApplePassContent({
       passTypeId: cfg.passTypeId,
       teamId: cfg.teamId,
       webServiceURL: `${this.d.apiBaseUrl()}/api/public/apple-wallet`,
       authToken: applePassAuthToken(c.id),
-      business: { name: data.tenant.name },
-      settings: { engine: s.engine, stampCount: s.stampCount, rewardText: s.rewardText, themeColor: s.themeColor, termsText: s.termsText, lang: s.waTemplateLang === "ar" ? "ar" : "en" },
+      business: { name: studio.storeName || data.tenant.name },
+      settings: { engine: s.engine, stampCount: s.stampCount, rewardText: s.rewardText, themeColor: s.themeColor, termsText: s.termsText, lang },
+      extras: {
+        unit: unitLabel(studio, s.engine, lang),
+        balanceText: balanceLabel(s.engine, c.balance, s.stampCount),
+        serviceTitle: studio.serviceTitle,
+        textColor: studio.textColor,
+        accentColor: studio.accentColor,
+        tierName: level?.tier.name ?? null,
+        tierBenefits: level?.tier.benefits || null,
+        next: level?.next ? { name: level.next.name, remaining: level.next.remaining } : null,
+        code: studio.showCode ? c.displayCode ?? null : null,
+      },
       customer: c,
       rewardsAvailable: data.rewardsAvailable,
       cardUrl: this.d.cardUrl(data.tenant.slug, c.id),

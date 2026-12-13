@@ -69,7 +69,7 @@ export class SeatTicketNotifier implements SeatNotifier {
     const link = `${frontendBase()}/ticket/${info.ticketCode}`;
     const seats = info.seats.join(", ");
     const text = brand.lang === "ar"
-      ? `🎟️ تذاكرك جاهزة يا ${info.customerName}\n${info.title}\n📅 ${when.date} - ${when.time}\n💺 الكراسي: ${seats}${info.amountText ? `\n💳 ${info.amountText}` : ""}\nاعرض الكود ده على الباب:\n${link}`
+      ? `🎟️ تذاكرك جاهزة يا ${info.customerName}\n${info.title}\n📅 ${when.date} - ${when.time}\n💺 المقاعد: ${seats}${info.amountText ? `\n💳 ${info.amountText}` : ""}\nاعرض هذا الرمز عند المدخل:\n${link}`
       : `🎟️ Your tickets are ready, ${info.customerName}\n${info.title}\n📅 ${when.date} at ${when.time}\n💺 Seats: ${seats}${info.amountText ? `\n💳 ${info.amountText}` : ""}\nShow this at the door:\n${link}`;
 
     await createNotification({ tenantId: info.tenantId, type: "BOOKING_CONFIRMED", title: "New tickets booked", body: `${info.customerName} booked ${info.seats.length} seat(s) for ${info.title} (${seats})`, link: "/tickets" });
@@ -84,7 +84,7 @@ export class SeatTicketNotifier implements SeatNotifier {
     const link = `${frontendBase()}/ticket/${info.ticketCode}`;
     const seats = info.seats.join(", ");
     const text = brand.lang === "ar"
-      ? `⏰ تذكير يا ${info.customerName}: ${info.title}\n📅 ${when.date} - ${when.time}\n💺 ${seats}\nتذكرتك:\n${link}`
+      ? `⏰ تذكير ${info.customerName}: ${info.title}\n📅 ${when.date} - ${when.time}\n💺 ${seats}\nتذكرتك:\n${link}`
       : `⏰ Reminder, ${info.customerName}: ${info.title}\n📅 ${when.date} at ${when.time}\n💺 ${seats}\nYour ticket:\n${link}`;
     const r = await sendTicketMessage({ tenantId: info.tenantId, purpose: "TICKET_REMINDER", customerName: info.customerName, customerPhone: info.customerPhone, event: info.title, date: when.date, time: when.time, seats, ticketCode: info.ticketCode, fallbackText: text });
     const wa = r === "template" || r === "text";
@@ -97,7 +97,7 @@ export class SeatTicketNotifier implements SeatNotifier {
     const when = utcToZonedParts(info.startsAt, tz);
     const link = `${frontendBase()}/events/${brand.slug}/${info.eventId}`;
     const text = brand.lang === "ar"
-      ? `🎉 خبر حلو يا ${info.name}! فيه كراسي فضيت في ${info.title} (${when.date} - ${when.time}).\nاحجز بسرعة قبل ما تخلص:\n${link}`
+      ? `🎉 خبر سار يا ${info.name}! توفّرت مقاعد في ${info.title} (${when.date} - ${when.time}).\nاحجز بسرعة قبل نفادها:\n${link}`
       : `🎉 Good news, ${info.name}! Seats just opened up for ${info.title} (${when.date} at ${when.time}).\nBook quickly before they go:\n${link}`;
     const wa = await this.send(info.tenantId, info.phone, info.name, text);
     const mail = await this.mail(info.email, `Seats available — ${info.title}`, text);

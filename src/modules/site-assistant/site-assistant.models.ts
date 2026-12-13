@@ -95,7 +95,7 @@ export class FakeSiteAssistant implements SiteAssistantModel {
     const ar = /[؀-ۿ]/.test(last) || /reply in simple, friendly Arabic unless/.test(input.system);
     return {
       reply: ar ? `[fake] التجربة ${trial} يوم. الحجوزات ${booking} شهريًا.` : `[fake] Trial ${trial} days. Booking ${booking} a month. You asked: ${last.slice(0, 60)}`,
-      suggestions: ar ? ["كام السعر؟"] : ["How much does it cost?"],
+      suggestions: ar ? ["كم السعر؟"] : ["How much does it cost?"],
       links: [{ path: "/pricing", label: ar ? "الأسعار" : "Pricing" }],
     };
   }

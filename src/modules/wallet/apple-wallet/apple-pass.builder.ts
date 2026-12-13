@@ -6,6 +6,8 @@ export type ApplePassInput = {
   authToken: string;
   business: { name: string };
   settings: { engine: string; stampCount: number; rewardText: string; themeColor: string; termsText: string; lang: "en" | "ar" };
+  // من استوديو البطاقة (اختياري)
+  extras?: { unit: string; balanceText: string; serviceTitle: string; textColor: string | null; accentColor: string; tierName: string | null; tierBenefits: string | null; next: { name: string; remaining: number } | null; code: string | null };
   customer: { id: string; name: string; balance: number; memberCode: string };
   rewardsAvailable: number;
   cardUrl: string;
@@ -20,7 +22,7 @@ export type ApplePassContent = {
   secondaryFields: ApplePassField[];
   auxiliaryFields: ApplePassField[];
   backFields: ApplePassField[];
-  barcode: { message: string; format: "PKBarcodeFormatQR"; messageEncoding: "iso-8859-1" };
+  barcode: { message: string; format: "PKBarcodeFormatQR"; messageEncoding: "iso-8859-1"; altText?: string };
 };
 
 function hexToRgb(hex: string): [number, number, number] {
@@ -40,15 +42,19 @@ export function passColors(themeColor: string) {
 }
 
 const T = {
-  en: { stamps: "Stamps", points: "Points", member: "Member", reward: "Your gift", ready: "Gifts ready", how: "How it works", card: "My card", terms: "Terms", howText: (n: number, r: string) => `Show this QR at the counter on every visit. Collect ${n} stamps and get ${r}.`, pointsHow: "Show this QR at the counter on every visit to collect points.", stampMsg: "Stamps: %@", pointsMsg: "Points: %@", readyMsg: "🎁 Gifts ready: %@" },
-  ar: { stamps: "الأختام", points: "النقاط", member: "العضو", reward: "هديتك", ready: "هدايا جاهزة", how: "إزاي بيشتغل", card: "كارتي", terms: "الشروط", howText: (n: number, r: string) => `ورّي الـ QR ده عند الكاشير كل زيارة. جمّع ${n} أختام وخد ${r}.`, pointsHow: "ورّي الـ QR ده عند الكاشير كل زيارة عشان تجمع نقاط.", stampMsg: "الأختام: %@", pointsMsg: "النقاط: %@", readyMsg: "🎁 هدايا جاهزة: %@" },
+  en: { stamps: "Stamps", points: "Points", member: "Member", reward: "Your gift", ready: "Gifts ready", how: "How it works", card: "My card", terms: "Terms", tier: "Level", next: "Next level", toGo: (n: number, name: string) => `${name}, ${n} to go`, howText: (n: number, r: string) => `Show this QR at the counter on every visit. Collect ${n} stamps and get ${r}.`, pointsHow: "Show this QR at the counter on every visit to collect points.", stampMsg: "Stamps: %@", pointsMsg: "Points: %@", readyMsg: "🎁 Gifts ready: %@" },
+  ar: { stamps: "الأختام", points: "النقاط", member: "العضو", reward: "مكافأتك", ready: "المكافآت الجاهزة", how: "طريقة الاستخدام", card: "بطاقتي", terms: "الشروط والأحكام", tier: "المستوى", next: "المستوى التالي", toGo: (n: number, name: string) => `${name}، باقي ${n}`, howText: (n: number, r: string) => `اعرض رمز QR على الكاشير في كل زيارة. اجمع ${n} من الأختام لتحصل على ${r}.`, pointsHow: "اعرض رمز QR على الكاشير في كل زيارة لتجمع النقاط.", stampMsg: "الأختام: %@", pointsMsg: "النقاط: %@", readyMsg: "🎁 المكافآت الجاهزة: %@" },
 };
 
 export function buildApplePassContent(i: ApplePassInput): ApplePassContent {
   const t = T[i.settings.lang];
   const stamp = i.settings.engine === "stamp";
   const n = Math.max(1, i.settings.stampCount);
-  const shown = stamp ? `${Math.min(i.customer.balance, n)} / ${n}` : String(i.customer.balance);
+  const x = i.extras;
+  const own = x?.textColor ? hexToRgb(x.textColor) : null;
+  const accent = x ? hexToRgb(x.accentColor) : null;
+  const unit = x?.unit ?? (stamp ? t.stamps : t.points);
+  const shown = x ? x.balanceText : stamp ? `${Math.min(i.customer.balance, n)} / ${n}` : String(i.customer.balance);
   return {
     props: {
       formatVersion: 1,
@@ -62,16 +68,20 @@ export function buildApplePassContent(i: ApplePassInput): ApplePassContent {
       webServiceURL: i.webServiceURL,
       sharingProhibited: true,
       ...passColors(i.settings.themeColor),
+      ...(own ? { foregroundColor: `rgb(${own.join(", ")})` } : {}),
+      // لون التمييز للعناوين - بس لو التاجر اختار ألوانه بنفسه
+      ...(own && accent ? { labelColor: `rgb(${accent.join(", ")})` } : {}),
     },
-    headerFields: [{ key: "balance", label: stamp ? t.stamps : t.points, value: shown, changeMessage: stamp ? t.stampMsg : t.pointsMsg }],
-    primaryFields: [{ key: "reward", label: t.reward, value: stamp ? i.settings.rewardText.slice(0, 60) : shown }],
-    secondaryFields: [{ key: "member", label: t.member, value: i.customer.name.slice(0, 40) }],
-    auxiliaryFields: [{ key: "ready", label: t.ready, value: i.rewardsAvailable, changeMessage: t.readyMsg }],
+    headerFields: [{ key: "balance", label: unit, value: shown, changeMessage: x ? `${unit.replace(/%/g, "")}: %@` : stamp ? t.stampMsg : t.pointsMsg }],
+    primaryFields: [stamp ? { key: "reward", label: t.reward, value: i.settings.rewardText.slice(0, 60) } : { key: "reward", label: x?.serviceTitle || unit, value: shown }],
+    secondaryFields: [{ key: "member", label: t.member, value: i.customer.name.slice(0, 40) }, ...(x?.tierName ? [{ key: "tier", label: t.tier, value: x.tierName, textAlignment: "PKTextAlignmentRight" }] : [])],
+    auxiliaryFields: [...(x?.next ? [{ key: "next", label: t.next, value: t.toGo(x.next.remaining, x.next.name) }] : []), { key: "ready", label: t.ready, value: i.rewardsAvailable, changeMessage: t.readyMsg }],
     backFields: [
+      ...(x?.tierName && x.tierBenefits ? [{ key: "benefits", label: `${t.tier}: ${x.tierName}`, value: x.tierBenefits }] : []),
       { key: "how", label: t.how, value: stamp ? t.howText(n, i.settings.rewardText) : t.pointsHow },
       { key: "card", label: t.card, value: i.cardUrl },
-      { key: "terms", label: t.terms, value: i.settings.termsText.slice(0, 1000) },
+      { key: "terms", label: t.terms, value: i.settings.termsText.slice(0, 4000) },
     ],
-    barcode: { message: i.customer.memberCode, format: "PKBarcodeFormatQR", messageEncoding: "iso-8859-1" },
+    barcode: { message: i.customer.memberCode, format: "PKBarcodeFormatQR", messageEncoding: "iso-8859-1", ...(x?.code ? { altText: x.code } : {}) },
   };
 }

@@ -98,7 +98,20 @@ export type PassMessage =
 
 // الحالة المتغيّرة على الكارت (الأختام + الهدية). دي اللي بتتبعت في كل
 // تحديث PATCH؛ مفيش فيها حقول ثابتة زي الباركود عشان مانلمسهاش
+// تفاصيل الاستوديو على بطاقة Google (اختيارية - من غيرها نفس الكارت القديم بالإنجليزي)
+export type PassExtras = {
+  lang: "en" | "ar";
+  engine: string;
+  unit: string; // "النقاط" / اسم الوحدة اللي التاجر كتبه
+  balanceText: string;
+  tierName: string | null;
+  tierBenefits: string | null;
+  next: { name: string; remaining: number } | null;
+  code: string | null; // رمز العضوية تحت الـ QR
+};
+
 export function buildLoyaltyObjectState(args: {
+  extras?: PassExtras;
   balance: number;
   stampCount: number;
   rewardText: string;
@@ -106,25 +119,38 @@ export function buildLoyaltyObjectState(args: {
   message?: PassMessage;
 }) {
   const remaining = Math.max(1, args.stampCount - args.balance);
+  const x = args.extras;
+  const ar = x?.lang === "ar";
+  const stamp = !x || x.engine === "stamp";
+  const giftCount = args.availableRewards > 1 ? ` (x${args.availableRewards})` : "";
+  const modules: { id: string; header: string; body: string }[] = [];
+  if (x?.tierName) modules.push({ id: "tier", header: ar ? "المستوى" : "Level", body: x.tierBenefits ? `${x.tierName}: ${x.tierBenefits}` : x.tierName });
+  if (x?.next) modules.push({ id: "nextTier", header: ar ? "المستوى التالي" : "Next level", body: ar ? `${x.next.name}، باقي ${x.next.remaining}` : `${x.next.name}, ${x.next.remaining} to go` });
   const state: Record<string, unknown> = {
     state: "ACTIVE",
-    loyaltyPoints: { label: "Stamps", balance: { string: `${args.balance} / ${args.stampCount}` } },
-    textModulesData:
-      args.availableRewards > 0
+    loyaltyPoints: { label: x?.unit ?? "Stamps", balance: { string: x?.balanceText ?? `${args.balance} / ${args.stampCount}` } },
+    textModulesData: [
+      ...(ar
+        ? args.availableRewards > 0
+          ? [{ id: "gift", header: "🎁 المكافأة جاهزة", body: `${args.rewardText}${giftCount}. اعرض البطاقة على الموظف لاستلامها.` }]
+          : stamp ? [{ id: "next", header: "المكافأة القادمة", body: `باقي ${remaining} من الأختام للحصول على: ${args.rewardText}` }] : []
+        : args.availableRewards > 0
         ? [
             {
               id: "gift",
               header: "🎁 Gift ready",
-              body: `${args.rewardText}${args.availableRewards > 1 ? ` (x${args.availableRewards})` : ""} — show this card to our staff to redeem it.`,
+              body: `${args.rewardText}${giftCount} — show this card to our staff to redeem it.`,
             },
           ]
-        : [
+        : !stamp ? [] : [
             {
               id: "next",
               header: "Next gift",
               body: `${remaining} more stamp${remaining === 1 ? "" : "s"} to get: ${args.rewardText}`,
             },
-          ],
+          ]),
+      ...modules,
+    ],
   };
 
   if (args.message?.kind === "earned") {
@@ -132,7 +158,7 @@ export function buildLoyaltyObjectState(args: {
     state.messages = [
       {
         id: `gift-${args.message.rewardId ?? Date.now()}`,
-        header: "🎁 You earned a gift!",
+        header: ar ? "🎁 حصلت على مكافأة!" : "🎁 You earned a gift!",
         body: args.message.label,
         messageType: "TEXT_AND_NOTIFY",
       },
@@ -140,7 +166,7 @@ export function buildLoyaltyObjectState(args: {
   } else if (args.message?.kind === "redeemed") {
     // بنستبدل رسالة الهدية القديمة برسالة عادية (من غير إشعار)
     state.messages = [
-      { id: `redeemed-${Date.now()}`, header: "Gift redeemed", body: "Enjoy! Keep collecting stamps.", messageType: "TEXT" },
+      { id: `redeemed-${Date.now()}`, header: ar ? "تم استلام المكافأة" : "Gift redeemed", body: ar ? "بالهناء! تابع جمع الأختام." : "Enjoy! Keep collecting stamps.", messageType: "TEXT" },
     ];
   }
   return state;
@@ -154,6 +180,7 @@ export function buildLoyaltyObject(args: {
   rewardText: string;
   availableRewards: number;
   message?: PassMessage;
+  extras?: PassExtras;
 }) {
   return {
     id: objectIdFor(args, args.customer.id),
@@ -161,13 +188,14 @@ export function buildLoyaltyObject(args: {
     accountId: args.customer.phone,
     accountName: args.customer.name,
     // الـ QR اللي الموظف بيعمله scan - هو memberCode بالظبط
-    barcode: { type: "QR_CODE", value: args.customer.memberCode },
+    barcode: { type: "QR_CODE", value: args.customer.memberCode, ...(args.extras?.code ? { alternateText: args.extras.code } : {}) },
     ...buildLoyaltyObjectState({
       balance: args.customer.balance,
       stampCount: args.stampCount,
       rewardText: args.rewardText,
       availableRewards: args.availableRewards,
       message: args.message,
+      extras: args.extras,
     }),
   };
 }

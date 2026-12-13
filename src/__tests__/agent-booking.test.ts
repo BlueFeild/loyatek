@@ -143,7 +143,7 @@ describe("AI assistant books in the chat", () => {
     const booker = new FakeBooker(info(), { ok: false, error: "slot_not_free" });
     const { service, messenger, store } = setup(booker);
     await service.handleInbound("t1", { phone: "97455550001", name: "Sara", text: "احجزلي book 2026-11-06 10", type: "text" });
-    expect(messenger.sent[0]).toContain("للأسف الميعاد ده مش متاح");
+    expect(messenger.sent[0]).toContain("للأسف هذا الموعد غير متاح");
     expect(messenger.sent[0]).toContain("2026-11-06: 10:00, 11:00");
     expect(store.convs.get("97455550001")?.status ?? "open").toBe("open");
   });

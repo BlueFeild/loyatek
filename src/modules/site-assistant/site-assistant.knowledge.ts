@@ -24,7 +24,7 @@ export const SERVICES_KB: ServiceInfo[] = [
   {
     id: "catalog",
     name: "Active Menu and order",
-    nameAr: "المنيو والطلبات النشطة",
+    nameAr: "القائمة والطلبات",
     forWho: "restaurants, cafés, bakeries, juice shops, food trucks",
     features:
       "Digital QR menu (QR per table), several menu designs and colour templates, dish photos that open big, discounts per dish, promo codes; customers order for dine-in (table) or pickup and pay by cash, transfer, link or card; live orders board and a kitchen screen with order numbers and sound; 'your order is ready' WhatsApp message; customer order tracking page; works in English and Arabic.",

@@ -10,6 +10,8 @@ import { solidColorPng } from "./png";
 import { zodMessage } from "../../utils/validation";
 import { readWalletCardToken, walletCardToken, walletCardView } from "./wallet-card";
 import { sendCardLink } from "./wallet-notify";
+import { createMember } from "./wallet-members";
+import { publicStudio, studioOf } from "./wallet-studio";
 import { SlidingWindowLimiter, envNumber } from "../../utils/rate-limit";
 import { clientIp, visitorCountry } from "../../utils/visitor-country";
 import { appleWallet } from "./apple-wallet/apple-wallet.wiring";
@@ -43,7 +45,10 @@ publicWalletRouter.get("/:slug/settings", async (req, res) => {
 
   const settings = await getOrCreateWalletSettings(tenant.id);
   // اسم المحل + بلد الزائر (كود الدولة في خانة الرقم يبدأ بيه)
-  res.json({ ...settings, businessName: tenant.name, country: visitorCountry(req, null), whatsappLogin: { required: await needsWaLogin(tenant, "wallet") }, appleWallet: appleWallet().enabled() });
+  // حقول العرض بس - إعدادات الرسايل والأكواد مابتطلعش للعميل
+  const { studio: _s, codeSeq: _c, waNotify: _w, waTemplateLang: _l, allowOverrides: _a, tenantId: _t, ...view } = settings as any;
+  const studio = publicStudio(studioOf(settings));
+  res.json({ ...view, studio, googleWallet: !!loadGoogleWalletConfig(), businessName: studio.storeName || tenant.name, country: visitorCountry(req, null), whatsappLogin: { required: await needsWaLogin(tenant, "wallet") }, appleWallet: appleWallet().enabled() });
 });
 
 // صفحة "كارتي": الأختام + الهدية + الـ QR (اللينك نفسه هو الإثبات)
@@ -89,9 +94,10 @@ publicWalletRouter.get("/:slug/card/:token/apple.pkpass", async (req, res) => {
 });
 
 const joinSchema = z.object({
-  name: z.string().min(2),
-  phone: z.string().min(4),
+  name: z.string().trim().min(2).max(80),
+  phone: z.string().trim().min(4).max(30),
   waLoginToken: z.string().max(2000).optional(),
+  consent: z.boolean().optional(),
 });
 
 publicWalletRouter.post("/:slug/join", async (req, res) => {
@@ -101,6 +107,11 @@ publicWalletRouter.post("/:slug/join", async (req, res) => {
 
   const parsed = joinSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: zodMessage(parsed.error) });
+
+  // التاجر طالب الموافقة على الشروط (بنسجّل وقت الموافقة)
+  if (studioOf(await getOrCreateWalletSettings(tenant.id)).consentRequired && !parsed.data.consent) {
+    return res.status(400).json({ error: "Please agree to the terms and conditions first.", code: "CONSENT_REQUIRED" });
+  }
 
   // التاجر طالب تأكيد رقم الواتساب قبل الاشتراك
   await assertWaLogin(tenant, "wallet", parsed.data.waLoginToken, parsed.data.phone);
@@ -118,9 +129,7 @@ publicWalletRouter.post("/:slug/join", async (req, res) => {
   }
 
   try {
-    const customer = await prisma.walletCustomer.create({
-      data: { tenantId: tenant.id, name: parsed.data.name, phone: parsed.data.phone, tier: "SILVER" },
-    });
+    const customer = await createMember(tenant.id, { name: parsed.data.name, phone: parsed.data.phone, consentAt: parsed.data.consent ? new Date() : null });
 
     // لو Google Wallet متظبط على السيرفر بنجهّز للعميل لينك "Save to Google
     // Wallet" فعلي. لو مش متظبط أو فشل، التسجيل نفسه بيعدّي عادي والعميل
@@ -148,6 +157,7 @@ publicWalletRouter.post("/:slug/join", async (req, res) => {
       balance: customer.balance,
       tier: customer.tier,
       memberCode: customer.memberCode,
+      displayCode: customer.displayCode,
       googleWalletUrl,
       // لينك "كارتي" الثابت (بيتحفظ على الموبايل + بيتبعت على الواتساب)
       cardToken: walletCardToken(customer.id),

@@ -1,6 +1,8 @@
 import { prisma } from "../../config/db";
 import { getOrCreateWalletSettings } from "./wallet.service";
 import { computeStamp } from "./stamp-logic";
+import { findMember, memberLevel } from "./wallet-members";
+import { earnFromAmount, studioOf, unitLabel } from "./wallet-studio";
 
 export class WalletFlowError extends Error {
   status: number;
@@ -13,18 +15,47 @@ export class WalletFlowError extends Error {
 export interface Actor {
   userId: string;
   name: string;
+  role?: string;
 }
 
 // اسم الموظف بيتسجّل وقت الحركة في سجل المراجعة
-export async function resolveActor(userId: string): Promise<Actor> {
+export async function resolveActor(userId: string, role?: string): Promise<Actor> {
   const user = await prisma.user.findUnique({ where: { id: userId }, select: { name: true } });
-  return { userId, name: user?.name ?? "Unknown staff" };
+  return { userId, name: user?.name ?? "Unknown staff", role };
 }
 
 // نسخة العميل اللي بترجع للموظف - من غير memberCode، لأنه الكود نفسه
 // اللي الموظف لسه ماسحه، ومالوش لازمة يرجع تاني
-function customerView(c: { id: string; name: string; phone: string; balance: number; tier: string; lastVisitAt: Date | null }) {
-  return { id: c.id, name: c.name, phone: c.phone, balance: c.balance, tier: c.tier, lastVisitAt: c.lastVisitAt };
+function customerView(c: any) {
+  return { id: c.id as string, name: c.name as string, phone: c.phone as string, balance: c.balance as number, tier: c.tier as string, lastVisitAt: c.lastVisitAt as Date | null, displayCode: (c.displayCode ?? null) as string | null };
+}
+
+// نفس الرد لكل حركات الكاشير: العميل + مستواه + هداياه + قواعد البرنامج
+async function resultView(settings: any, customer: any, db?: any) {
+  const studio = studioOf(settings);
+  return {
+    customer: customerView(customer),
+    engine: settings.engine as string,
+    stampCount: settings.stampCount as number,
+    rewardText: settings.rewardText as string,
+    pointsRate: settings.pointsRate as number,
+    cashbackPct: settings.cashbackPct as number,
+    earnEvery: studio.earnEvery,
+    unitName: studio.unitName,
+    level: studio.tiersOn ? memberLevel(studio, customer) : null,
+    availableRewards: await rewardsView(customer.id, db),
+  };
+}
+
+const UNKNOWN_CODE = "This code doesn't belong to any member of your loyalty program";
+// الموظف يقدر يكتب رمز العضوية القصير بس لو صاحب العمل سامح بالتعديل اليدوي (غير كده لازم مسح الـ QR)
+async function memberByCode(db: any, tenantId: string, code: string, settings: any, actor?: Actor) {
+  const found = await findMember(db, tenantId, code);
+  if (!found) throw new WalletFlowError(UNKNOWN_CODE, 404);
+  if (found.byHand && settings.allowOverrides === false && actor?.role === "STAFF") {
+    throw new WalletFlowError("Typing the code is turned off for staff — please scan the customer's card.", 403);
+  }
+  return found;
 }
 
 async function rewardsView(customerId: string, db: any = prisma) {
@@ -38,18 +69,37 @@ async function rewardsView(customerId: string, db: any = prisma) {
 
 // "Scan" - بحث بالكود بس، من غير أي تغيير. الموظف بيشوف العميل ورصيده
 // وهداياه قبل ما يضغط ختم أو تسليم
-export async function scanByCode(tenantId: string, code: string) {
-  const customer = await prisma.walletCustomer.findFirst({ where: { tenantId, memberCode: code.trim() } });
-  if (!customer) throw new WalletFlowError("This code doesn't belong to any member of your loyalty program", 404);
-
+export async function scanByCode(tenantId: string, code: string, actor?: Actor) {
   const settings = await getOrCreateWalletSettings(tenantId);
-  return {
-    customer: customerView(customer),
-    engine: settings.engine,
-    stampCount: settings.stampCount,
-    rewardText: settings.rewardText,
-    availableRewards: await rewardsView(customer.id),
-  };
+  const { customer } = await memberByCode(prisma, tenantId, code, settings, actor);
+  return resultView(settings, customer);
+}
+
+// نقاط / كاش باك: إضافة بقيمة الفاتورة أو بعدد مباشر، أو استبدال (points بالسالب). القفل زي الختم بالظبط
+export async function changePointsByCode(tenantId: string, code: string, input: { amount?: number; points?: number }, actor: Actor) {
+  const settings = await getOrCreateWalletSettings(tenantId);
+  if (settings.engine === "stamp") throw new WalletFlowError("This program collects stamps — use “Add stamp” instead.", 400);
+  const studio = studioOf(settings);
+  const delta = input.amount !== undefined ? earnFromAmount(settings.engine, input.amount, settings, studio.earnEvery) : Math.trunc(input.points ?? 0);
+  if (delta === 0) throw new WalletFlowError("This amount is too small to earn points.", 400);
+
+  return prisma.$transaction(async (tx: any) => {
+    const { customer: found, byHand } = await memberByCode(tx, tenantId, code, settings, actor);
+    await tx.$queryRaw`SELECT id FROM wallet_customers WHERE id = ${found.id} FOR UPDATE`;
+    const before = await tx.walletCustomer.findUnique({ where: { id: found.id } });
+    if (before.balance + delta < 0) throw new WalletFlowError("The customer's balance isn't enough.", 400);
+    const updated = await tx.walletCustomer.update({
+      where: { id: found.id },
+      // الاستبدال بيقلل الرصيد بس؛ الإجمالي (المستوى) مابيتأثرش
+      data: { balance: before.balance + delta, lifetimePoints: (before.lifetimePoints ?? before.balance) + Math.max(0, delta), lastVisitAt: new Date() },
+    });
+    await tx.walletEvent.create({
+      data: { tenantId, customerId: found.id, type: delta > 0 ? "POINTS" : "POINTS_USED", delta, note: input.amount !== undefined ? `Purchase ${input.amount}` : byHand ? "Member code typed" : null, actorUserId: actor.userId, actorName: actor.name },
+    });
+    const oldTier = memberLevel(studio, before).tier;
+    const newTier = memberLevel(studio, updated).tier;
+    return { ...(await resultView(settings, updated, tx)), delta, upgradedTo: studio.tiersOn && newTier.min > oldTier.min ? newTier.name : null };
+  });
 }
 
 // إضافة ختم - لازم الكود نفسه (اللي بيظهر عند العميل)، مش الـ id ولا
@@ -60,14 +110,13 @@ export async function addStampByCode(tenantId: string, code: string, actor: Acto
   const settings = await getOrCreateWalletSettings(tenantId);
   if (settings.engine !== "stamp") {
     throw new WalletFlowError(
-      `Scan-to-stamp works with the "Stamp" loyalty type, but this program is set to "${settings.engine}". Change it in the Wallet settings first.`,
+    "This program collects points, not stamps — add points instead.",
       400
     );
   }
 
   return prisma.$transaction(async (tx: any) => {
-    const found = await tx.walletCustomer.findFirst({ where: { tenantId, memberCode: code.trim() } });
-    if (!found) throw new WalletFlowError("This code doesn't belong to any member of your loyalty program", 404);
+    const { customer: found } = await memberByCode(tx, tenantId, code, settings, actor);
 
     await tx.$queryRaw`SELECT id FROM wallet_customers WHERE id = ${found.id} FOR UPDATE`;
     const customer = await tx.walletCustomer.findUnique({ where: { id: found.id } });
@@ -75,7 +124,7 @@ export async function addStampByCode(tenantId: string, code: string, actor: Acto
     const { balance, rewardsEarned } = computeStamp(customer.balance, settings.stampCount);
     const updated = await tx.walletCustomer.update({
       where: { id: customer.id },
-      data: { balance, lastVisitAt: new Date() },
+      data: { balance, lifetimePoints: (customer.lifetimePoints ?? customer.balance) + 1, lastVisitAt: new Date() },
     });
 
     await tx.walletEvent.create({
@@ -96,14 +145,7 @@ export async function addStampByCode(tenantId: string, code: string, actor: Acto
       });
     }
 
-    return {
-      customer: customerView(updated),
-      engine: settings.engine,
-      stampCount: settings.stampCount,
-      rewardText: settings.rewardText,
-      rewardsEarned,
-      availableRewards: await rewardsView(customer.id, tx),
-    };
+    return { ...(await resultView(settings, updated, tx)), rewardsEarned };
   });
 }
 
@@ -112,8 +154,7 @@ export async function redeemRewardByCode(tenantId: string, code: string, actor: 
   const settings = await getOrCreateWalletSettings(tenantId);
 
   return prisma.$transaction(async (tx: any) => {
-    const found = await tx.walletCustomer.findFirst({ where: { tenantId, memberCode: code.trim() } });
-    if (!found) throw new WalletFlowError("This code doesn't belong to any member of your loyalty program", 404);
+    const { customer: found } = await memberByCode(tx, tenantId, code, settings, actor);
 
     await tx.$queryRaw`SELECT id FROM wallet_customers WHERE id = ${found.id} FOR UPDATE`;
 
@@ -141,14 +182,7 @@ export async function redeemRewardByCode(tenantId: string, code: string, actor: 
     });
 
     const customer = await tx.walletCustomer.findUnique({ where: { id: found.id } });
-    return {
-      customer: customerView(customer),
-      engine: settings.engine,
-      stampCount: settings.stampCount,
-      rewardText: settings.rewardText,
-      redeemedLabel: reward.label as string,
-      availableRewards: await rewardsView(found.id, tx),
-    };
+    return { ...(await resultView(settings, customer, tx)), redeemedLabel: reward.label as string };
   });
 }
 

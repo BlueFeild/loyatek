@@ -5,6 +5,7 @@ import { publicApiBaseUrl } from "../../utils/public-url";
 import {
   GoogleRequester,
   GoogleWalletConfig,
+  PassExtras,
   PassMessage,
   buildLoyaltyClass,
   buildLoyaltyObject,
@@ -17,6 +18,25 @@ import {
   patchLoyaltyObjectState,
   upsertLoyaltyObject,
 } from "./google-wallet.service";
+
+import { balanceLabel, studioOf, unitLabel } from "./wallet-studio";
+import { memberLevel } from "./wallet-members";
+
+function passExtras(settings: any, customer: any): PassExtras {
+  const studio = studioOf(settings);
+  const lang = settings.waTemplateLang === "ar" ? "ar" : "en";
+  const level = studio.tiersOn ? memberLevel(studio, customer) : null;
+  return {
+    lang,
+    engine: settings.engine,
+    unit: unitLabel(studio, settings.engine, lang),
+    balanceText: balanceLabel(settings.engine, customer.balance, settings.stampCount),
+    tierName: level?.tier.name ?? null,
+    tierBenefits: level?.tier.benefits || null,
+    next: level?.next ? { name: level.next.name, remaining: level.next.remaining } : null,
+    code: studio.showCode ? customer.displayCode ?? null : null,
+  };
+}
 
 // الغراء بين الداتابيز وGoogle Wallet: بيجهّز بيانات العميل ويبعتها
 
@@ -43,7 +63,7 @@ export async function createGooglePassLink(args: {
   cfg: GoogleWalletConfig;
   baseUrl: string;
   tenant: { id: string; name: string; slug: string };
-  customer: { id: string; name: string; phone: string; memberCode: string; balance: number };
+  customer: { id: string; name: string; phone: string; memberCode: string; balance: number; displayCode?: string | null; lifetimePoints?: number; manualTierId?: string | null };
 }) {
   const { cfg, baseUrl, tenant, customer } = args;
   const settings = await getOrCreateWalletSettings(tenant.id);
@@ -55,7 +75,7 @@ export async function createGooglePassLink(args: {
     buildLoyaltyClass({
       issuerId: cfg.issuerId,
       tenantId: tenant.id,
-      tenantName: tenant.name,
+      tenantName: studioOf(settings).storeName || tenant.name,
       themeColor: settings.themeColor,
       logoUrl: `${baseUrl}/api/public/wallet/${tenant.slug}/logo.png`,
     })
@@ -70,6 +90,7 @@ export async function createGooglePassLink(args: {
       stampCount: settings.stampCount,
       rewardText: settings.rewardText,
       availableRewards,
+      extras: passExtras(settings, customer),
     })
   );
 
@@ -94,6 +115,7 @@ async function syncPass(customerId: string, message?: PassMessage) {
       stampCount: settings.stampCount,
       rewardText: settings.rewardText,
       availableRewards,
+      extras: passExtras(settings, customer),
       message,
     })
   );

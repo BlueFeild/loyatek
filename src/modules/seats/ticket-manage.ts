@@ -143,7 +143,7 @@ export class TicketManageService {
     const seats = o.seatIds.map(seatLabel).join(", ");
     const { lang } = await ticketMessageSettings(o.tenantId);
     const text = lang === "ar"
-      ? `🎟️ ${o.customerName ?? ""} حوّل لك تذكرة\n${o.event.title}\n📅 ${when.date} - ${when.time}\n💺 ${seats}\nتذكرتك:\n${ticketUrl(code)}`
+      ? `🎟️ ${o.customerName ?? ""} حوّل إليك تذكرة\n${o.event.title}\n📅 ${when.date} - ${when.time}\n💺 ${seats}\nتذكرتك:\n${ticketUrl(code)}`
       : `🎟️ ${o.customerName ?? "Someone"} gave you a ticket\n${o.event.title}\n📅 ${when.date} at ${when.time}\n💺 ${seats}\nYour ticket:\n${ticketUrl(code)}`;
     const sent = await sendTicketMessage({ tenantId: o.tenantId, purpose: "TICKET_CONFIRMED", customerName: input.name, customerPhone: input.phone, event: o.event.title, date: when.date, time: when.time, seats, ticketCode: code, fallbackText: text, force: true });
     if (isValidEmail(input.email)) await sendEmail(input.email!, `Your ticket — ${o.event.title}`, text).catch(() => undefined);

@@ -14,6 +14,7 @@ import { createInvoice, issueInvoice } from "../modules/accounting/invoices.serv
 import { createBooking } from "../modules/booking/bookings.service";
 import { createOrder as createCatalogOrder } from "../modules/catalog/catalog.service";
 import { getOrCreateWalletSettings } from "../modules/wallet/wallet.service";
+import { createMember } from "../modules/wallet/wallet-members";
 import { getOrCreateCatalogSettings } from "../modules/catalog/catalog.service";
 import { getOrCreateSettings as getOrCreateBookingSettings } from "../modules/booking/bookings.service";
 
@@ -198,7 +199,7 @@ async function main() {
   for (const w of walletCustomerSeed) {
     const exists = await prisma.walletCustomer.findUnique({ where: { tenantId_phone: { tenantId, phone: w.phone } } }).catch(() => null);
     if (!exists) {
-      await prisma.walletCustomer.create({ data: { tenantId, name: w.name, phone: w.phone, balance: w.balance, tier: w.balance > 200 ? "GOLD_VIP" : "SILVER" } });
+      await createMember(tenantId, { name: w.name, phone: w.phone, balance: w.balance });
       console.log(`✔ Wallet customer "${w.name}"`);
     }
   }

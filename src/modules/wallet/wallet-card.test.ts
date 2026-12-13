@@ -20,7 +20,7 @@ describe("wallet card link", () => {
   });
   it("progress text", () => {
     expect(progressText("stamp", 5, 9, "Free karak", "en")).toBe("5 of 9 stamps — 4 more for Free karak");
-    expect(progressText("stamp", 5, 9, "كرك مجاني", "ar")).toBe("5 من 9 أختام — فاضل 4 على كرك مجاني");
+    expect(progressText("stamp", 5, 9, "كرك مجاني", "ar")).toBe("5 من 9 أختام، وباقي 4 للحصول على كرك مجاني");
     expect(progressText("points", 120, 9, "", "en")).toBe("Your balance: 120 points");
   });
 });

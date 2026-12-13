@@ -16,11 +16,11 @@ const FALLBACK: Record<SiteLang, SiteAnswer> = {
     ],
   },
   ar: {
-    reply: "آسفين، مش قادر أرد دلوقتي. فريقنا هيساعدك بكل سرور — ابعتلنا رسالة أو إيميل على support@blue-field.co.",
+    reply: "عذرًا، لا أستطيع الرد الآن. سيساعدك فريقنا بكل سرور، أرسل لنا رسالة أو بريدًا إلكترونيًا على support@blue-field.co.",
     suggestions: [],
     links: [
       { path: "/contact", label: "كلّم الفريق" },
-      { path: "/pricing", label: "شوف الأسعار" },
+      { path: "/pricing", label: "عرض الأسعار" },
     ],
   },
 };

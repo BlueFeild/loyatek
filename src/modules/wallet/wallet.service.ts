@@ -34,6 +34,7 @@ interface UpdateWalletSettingsInput {
   showDecorCircles?: boolean;
   decorCircles?: unknown;
   termsText?: string;
+  studio?: unknown;
 }
 
 export async function updateWalletSettings(tenantId: string, data: UpdateWalletSettingsInput) {
@@ -49,26 +50,21 @@ export async function adjustCustomerBalance(
   delta: number,
   actor?: { userId: string; name: string }
 ) {
-  const customer = await prisma.walletCustomer.findFirst({ where: { id: customerId, tenantId } });
-  if (!customer) throw new Error("Customer not found");
-
-  const nextBalance = Math.max(0, customer.balance + delta);
-  const [updated] = await prisma.$transaction([
-    prisma.walletCustomer.update({
+  return prisma.$transaction(async (tx) => {
+    // قفل الصف: ضغطتين في نفس اللحظة مايضيّعوش بعض
+    await tx.$queryRaw`SELECT id FROM wallet_customers WHERE id = ${customerId} AND "tenantId" = ${tenantId} FOR UPDATE`;
+    const customer = await tx.walletCustomer.findFirst({ where: { id: customerId, tenantId } });
+    if (!customer) throw new Error("Customer not found");
+    const nextBalance = Math.max(0, customer.balance + delta);
+    const changed = nextBalance - customer.balance;
+    const updated = await tx.walletCustomer.update({
       where: { id: customerId },
-      data: { balance: nextBalance, lastVisitAt: new Date() },
-    }),
-    prisma.walletEvent.create({
-      data: {
-        tenantId,
-        customerId,
-        type: "ADJUST",
-        delta: nextBalance - customer.balance,
-        note: "Manual balance adjustment",
-        actorUserId: actor?.userId ?? null,
-        actorName: actor?.name ?? null,
-      },
-    }),
-  ]);
-  return updated;
+      // التعديل اليدوي تصحيح: بيغيّر الإجمالي (والمستوى) كمان
+      data: { balance: nextBalance, lifetimePoints: Math.max(0, customer.lifetimePoints + changed), lastVisitAt: new Date() },
+    });
+    await tx.walletEvent.create({
+      data: { tenantId, customerId, type: "ADJUST", delta: changed, note: "Manual balance adjustment", actorUserId: actor?.userId ?? null, actorName: actor?.name ?? null },
+    });
+    return updated;
+  });
 }

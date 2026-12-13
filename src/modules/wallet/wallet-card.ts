@@ -3,6 +3,9 @@
 import crypto from "node:crypto";
 import { prisma } from "../../config/db";
 import { frontendBaseUrl } from "../booking/booking-manage-link";
+import { getOrCreateWalletSettings } from "./wallet.service";
+import { memberLevel } from "./wallet-members";
+import { studioOf } from "./wallet-studio";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -38,8 +41,14 @@ export function walletCardUrl(slug: string, customerId: string) {
 export async function walletCardView(tenantId: string, customerId: string) {
   const customer = await prisma.walletCustomer.findFirst({ where: { id: customerId, tenantId } });
   if (!customer) return null;
-  const rewards = await prisma.walletReward.count({ where: { tenantId, customerId, status: "AVAILABLE" } });
+  const [rewards, settings] = await Promise.all([
+    prisma.walletReward.count({ where: { tenantId, customerId, status: "AVAILABLE" } }),
+    getOrCreateWalletSettings(tenantId),
+  ]);
+  const studio = studioOf(settings);
   return {
+    displayCode: studio.showCode ? customer.displayCode : null,
+    level: studio.tiersOn ? memberLevel(studio, customer) : null,
     name: customer.name,
     balance: customer.balance,
     tier: customer.tier,
@@ -51,10 +60,11 @@ export async function walletCardView(tenantId: string, customerId: string) {
 }
 
 // "5 of 9 stamps — 4 more for Free karak" (للرسايل)
-export function progressText(engine: string, balance: number, stampCount: number, reward: string, lang: "en" | "ar") {
-  if (engine !== "stamp") return lang === "ar" ? `رصيدك ${balance} نقطة` : `Your balance: ${balance} points`;
+export function progressText(engine: string, balance: number, stampCount: number, reward: string, lang: "en" | "ar", unit?: string) {
+  if (engine === "cashback") return lang === "ar" ? `رصيدك: ${(balance / 100).toFixed(2)}` : `Your balance: ${(balance / 100).toFixed(2)}`;
+  if (engine !== "stamp") return lang === "ar" ? `رصيدك: ${balance} ${unit || "نقطة"}` : `Your balance: ${balance} ${unit || "points"}`;
   const left = Math.max(0, stampCount - balance);
   return lang === "ar"
-    ? `${balance} من ${stampCount} أختام — فاضل ${left} على ${reward}`
+    ? `${balance} من ${stampCount} أختام، وباقي ${left} للحصول على ${reward}`
     : `${balance} of ${stampCount} stamps — ${left} more for ${reward}`;
 }

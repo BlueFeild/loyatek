@@ -14,7 +14,7 @@ publicSiteAssistantRouter.post("/chat", async (req, res) => {
   if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0]?.message ?? "Invalid request", code: "VALIDATION_ERROR" });
   if (limiter.hit(clientIp(req))) {
     return res.status(429).json({
-      error: parsed.data.lang === "ar" ? "رسايل كتير في وقت قصير — جرّب تاني بعد شوية." : "Too many messages — please try again in a few minutes.",
+      error: parsed.data.lang === "ar" ? "رسائل كثيرة في وقت قصير. حاول مرة أخرى بعد قليل." : "Too many messages — please try again in a few minutes.",
       code: "RATE_LIMITED",
     });
   }
