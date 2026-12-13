@@ -62,7 +62,7 @@ describe("IdeasService", () => {
 
 describe("brand profile context", () => {
   it("only real prices + validation", () => {
-    const text = buildBrandContext({ name: "Doha Cafe", about: "Specialty coffee", tone: "friendly", dialect: "qatari", logoDataUrl: null, colors: ["#0284c7"], links: { menu: "https://x.co/menu/doha" } }, [{ name: "Latte", price: "QAR 18.00", source: "menu" }]);
+    const text = buildBrandContext({ name: "Doha Cafe", about: "Specialty coffee", audience: "Families in Doha", keywords: "fresh, local", tone: "friendly", dialect: "qatari", logoDataUrl: null, colors: ["#0284c7"], links: { menu: "https://x.co/menu/doha" } }, [{ name: "Latte", price: "QAR 18.00", source: "menu" }]);
     expect(text).toContain("Latte: QAR 18.00");
     expect(text).toContain("never invent");
     expect(buildBrandContext(null, [])).toBe("");

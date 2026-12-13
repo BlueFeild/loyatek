@@ -8,6 +8,8 @@ import { GeminiAccountAuditor, GeminiImageGenerator, GeminiVideoGenerator } from
 import type { AccountAuditor, ImageGenerator, VideoGenerator } from "./media-types";
 import type { AgentResponder } from "./agent-types";
 import type { IdeaGenerator } from "./ideas-types";
+import type { VoiceGenerator } from "./voice-types";
+import { FakeVoiceGenerator, GeminiVoiceGenerator } from "./voice-generators";
 import { AnthropicIdeaGenerator, FakeIdeaGenerator, GeminiIdeaGenerator } from "./idea-generators";
 import { AnthropicAgentResponder, FakeAgentResponder, GeminiAgentResponder } from "./agent-responders";
 
@@ -15,6 +17,7 @@ export interface AiProviders {
   copy: CopyGenerator | null;
   image: ImageGenerator | null;
   video: VideoGenerator | null;
+  voice: VoiceGenerator | null;
   auditor: AccountAuditor | null;
   // موظف واتساب الذكي (نفس مزوّد الكتابة)
   agent: AgentResponder | null;
@@ -29,7 +32,7 @@ export interface AiProviders {
 export function makeAiProviders(env: NodeJS.ProcessEnv = process.env): AiProviders {
   const provider = (env.AI_PROVIDER ?? "").trim().toLowerCase();
   if (provider === "fake") {
-    return { copy: new FakeCopyGenerator(), image: new FakeImageGenerator(), video: new FakeVideoGenerator(), auditor: new FakeAccountAuditor(), agent: new FakeAgentResponder(), ideas: new FakeIdeaGenerator() };
+    return { copy: new FakeCopyGenerator(), image: new FakeImageGenerator(), video: new FakeVideoGenerator(), voice: new FakeVoiceGenerator(), auditor: new FakeAccountAuditor(), agent: new FakeAgentResponder(), ideas: new FakeIdeaGenerator() };
   }
   const hasClaude = Boolean(env.ANTHROPIC_API_KEY?.trim());
   const hasGemini = Boolean(env.GEMINI_API_KEY?.trim());
@@ -40,6 +43,7 @@ export function makeAiProviders(env: NodeJS.ProcessEnv = process.env): AiProvide
     auditor: textProvider === "anthropic" ? new AnthropicAccountAuditor() : textProvider === "gemini" ? new GeminiAccountAuditor() : null,
     image: hasGemini ? new GeminiImageGenerator() : null,
     video: hasGemini ? new GeminiVideoGenerator() : null,
+    voice: hasGemini ? new GeminiVoiceGenerator() : null,
     agent: textProvider === "anthropic" ? new AnthropicAgentResponder() : textProvider === "gemini" ? new GeminiAgentResponder() : null,
     ideas: textProvider === "anthropic" ? new AnthropicIdeaGenerator() : textProvider === "gemini" ? new GeminiIdeaGenerator() : null,
   };

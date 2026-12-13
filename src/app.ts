@@ -198,7 +198,7 @@ app.get("/api/public/pricing", async (req, res) => {
     // نقاط استوديو الذكاء الاصطناعي (الصفحات بتعرضها من هنا بدل رقم ثابت)
     aiCredits: { monthly: config.aiMonthlyCredits, yearly: config.aiYearlyCredits, trial: config.defaultTrialCredits },
     // كل أداة بتستهلك كام نقطة (نفس الأرقام اللي بتتخصم فعلًا)
-    aiCosts: { copy: AI_COSTS.copy, image: AI_COSTS.image, video: AI_COSTS.video },
+    aiCosts: { copy: AI_COSTS.copy, image: AI_COSTS.image, video: AI_COSTS.video, videoShort: AI_COSTS.videoShort, voice: AI_COSTS.voice },
     // باقات الشحن الإضافي (بعملة الزائر): نقاط الذكاء الاصطناعي ورسايل SMS
     topUps: {
       currency: aiPacks.currency,

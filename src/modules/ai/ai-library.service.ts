@@ -11,6 +11,8 @@ export interface LibraryItem {
   status: string;
   favorite: boolean;
   title: string;
+  // النص الكامل للطلب - "استخدمها تاني"
+  reuse: string;
   texts: string[];
   creditsUsed: number;
   createdAt: Date;
@@ -19,7 +21,7 @@ export interface LibraryItem {
 
 // المكتبة: عرض / ⭐ / مسح / "استخدمها صورة طبق أو منتج" (نسخة من الملف على السيرفر، نفس الشركة بس)
 export class AiLibraryService {
-  constructor(private readonly store: LibraryStore, private readonly assets: AssetStore) {}
+  constructor(private readonly store: LibraryStore, private readonly assets: Pick<AssetStore, "get">) {}
 
   async list(tenantId: string, q: LibraryQuery): Promise<{ items: LibraryItem[]; nextBefore: string | null }> {
     const rows = await this.store.list(tenantId, q);
@@ -31,6 +33,7 @@ export class AiLibraryService {
       status: r.status,
       favorite: r.favorite,
       title: describeInput(r.input),
+      reuse: describeInput(r.input, 1000),
       texts: extractTexts(r.output),
       creditsUsed: r.creditsUsed,
       createdAt: r.createdAt,

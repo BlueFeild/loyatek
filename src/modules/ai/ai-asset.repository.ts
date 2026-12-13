@@ -3,7 +3,7 @@ import { Prisma, PrismaClient } from "@prisma/client";
 export interface NewAsset {
   tenantId: string;
   generationId: string;
-  kind: "image" | "video";
+  kind: "image" | "video" | "audio";
   mimeType: string;
   base64: string;
 }
@@ -21,6 +21,8 @@ export interface StoredAsset extends Omit<AssetMeta, "size"> {
 
 export interface AssetStore {
   save(a: NewAsset): Promise<{ id: string; size: number }>;
+  // ملف جديد مكان ملفات نفس العملية (رقم جديد عشان كاش المتصفح)
+  replace(a: NewAsset): Promise<{ id: string; size: number }>;
   // دايمًا بشركة صاحب الطلب - مفيش شركة تشوف ملفات شركة تانية
   get(tenantId: string, id: string): Promise<StoredAsset | null>;
 }
@@ -41,6 +43,15 @@ export class AiAssetRepository implements AssetReader {
       data: { tenantId: a.tenantId, generationId: a.generationId, kind: a.kind, mimeType: a.mimeType, size: data.length, data },
       select: { id: true, size: true },
     });
+    return row;
+  }
+
+  async replace(a: NewAsset) {
+    const data = Buffer.from(a.base64, "base64");
+    const [, row] = await this.db.$transaction([
+      this.db.aiAsset.deleteMany({ where: { tenantId: a.tenantId, generationId: a.generationId } }),
+      this.db.aiAsset.create({ data: { tenantId: a.tenantId, generationId: a.generationId, kind: a.kind, mimeType: a.mimeType, size: data.length, data }, select: { id: true, size: true } }),
+    ]);
     return row;
   }
 

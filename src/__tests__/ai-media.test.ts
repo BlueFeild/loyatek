@@ -263,7 +263,7 @@ describe("Gemini media providers (request shape)", () => {
   it("video: Omni Flash, 9:16 720p, image first when animating", async () => {
     const seen: any[] = [];
     const gen = new GeminiVideoGenerator(stubInteractions({ output_video: { data: "BBBB", mime_type: "video/mp4" } }, seen), "gemini-omni-1.1-flash");
-    const out = await gen.generate({ prompt: "steam", aspectRatio: "9:16", image: { base64: "CCCC", mimeType: "image/png" } }, biz);
+    const out = await gen.generate({ prompt: "steam", aspectRatio: "9:16", durationSec: 5, motion: "slow", image: { base64: "CCCC", mimeType: "image/png" } }, biz);
     expect(out).toEqual({ base64: "BBBB", mimeType: "video/mp4" });
     expect(seen[0]).toMatchObject({ model: "gemini-omni-1.1-flash", response_format: { type: "video", aspect_ratio: "9:16", resolution: "720p" } });
     expect(seen[0].input[0].type).toBe("image");
@@ -284,7 +284,7 @@ describe("Gemini media providers (request shape)", () => {
     const failing = (status: number, message: string) =>
       ({ interactions: { create: async () => { throw Object.assign(new Error(message), { status }); } } }) as unknown as GoogleGenAI;
     await expect(new GeminiImageGenerator(failing(429, "quota"), "m").generate(imageBriefSchema.parse({ prompt: "cake" }), biz)).rejects.toMatchObject({ status: 503, message: expect.stringMatching(/limit/) });
-    await expect(new GeminiVideoGenerator(failing(400, "This model requires billing / paid tier"), "m").generate({ prompt: "x", aspectRatio: "9:16" }, biz)).rejects.toMatchObject({ status: 503, message: expect.stringMatching(/billing/) });
+    await expect(new GeminiVideoGenerator(failing(400, "This model requires billing / paid tier"), "m").generate({ prompt: "x", aspectRatio: "9:16", durationSec: 10, motion: "cinematic" }, biz)).rejects.toMatchObject({ status: 503, message: expect.stringMatching(/billing/) });
   });
 });
 

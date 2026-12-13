@@ -1,5 +1,5 @@
 import type { BusinessContext } from "./copy-generator";
-import type { AuditInput, AuditMetrics, ImageBrief } from "./media-types";
+import type { AuditInput, AuditMetrics, ImageBrief, VideoBrief } from "./media-types";
 
 // تعليمات الصور والفيديو والتحليل في مكان واحد (سهل تتعدّل من غير ما نلمس الكود)
 
@@ -18,6 +18,9 @@ const SCENES: Record<ImageBrief["scene"], string> = {
 const STYLES: Record<ImageBrief["style"], string> = {
   photo: "photorealistic commercial photography",
   luxury: "premium luxury advertising look, elegant and rich",
+  social: "bold scroll-stopping social media ad visual with a clear focal point and empty space for a caption",
+  three_d: "polished 3D render, soft studio lighting, floating product on a podium, smooth materials",
+  food: "professional food and drinks studio photography, appetising close-up, fresh details, steam or condensation, shallow depth of field",
   minimal: "minimal, clean composition with plenty of negative space",
   vibrant: "bright, vibrant, eye-catching social media look",
   illustration: "modern flat illustration",
@@ -33,13 +36,23 @@ ${business.brand}` : "",
     brief.productImage
       ? "Use the attached product photo: remove its original background and place the exact same product (do not change its shape, colours, label or logo) naturally into the new setting with realistic lighting and shadow."
       : "",
+    brief.referenceImage
+      ? "The attached image is an earlier design. Make a clearly different variation of it: same product and idea, new composition, camera angle and lighting. Do not copy any logo badge in its corner."
+      : "",
     `What to show: ${brief.prompt}`,
     "Respectful of Gulf culture: modest clothing if people appear, no alcohol, no text overlays unless asked, no other brands' logos.",
   ];
   return parts.filter(Boolean).join("\n");
 }
 
-export function buildVideoPrompt(prompt: string, business: BusinessContext, animatingImage: boolean): string {
+const MOTIONS: Record<VideoBrief["motion"], string> = {
+  cinematic: "Smooth cinematic camera movement",
+  dynamic: "Fast, energetic camera moves with quick changes of angle",
+  slow: "Elegant slow motion with fine detail",
+  orbit: "The camera slowly circles around the product",
+};
+
+export function buildVideoPrompt(prompt: string, business: BusinessContext, animatingImage: boolean, motion: VideoBrief["motion"] = "cinematic"): string {
   return [
     animatingImage
       ? `Animate this image into a short, smooth marketing video for "${business.name}", a business in Qatar. Keep the product exactly as it is.`
@@ -47,7 +60,7 @@ export function buildVideoPrompt(prompt: string, business: BusinessContext, anim
     business.brand ? `About the business (context only):
 ${business.brand}` : "",
     prompt,
-    "Smooth cinematic camera movement, respectful of Gulf culture, no on-screen text, no other brands' logos.",
+    `${MOTIONS[motion]}, respectful of Gulf culture, no on-screen text, no spoken words, no other brands' logos.`,
   ]
     .filter(Boolean)
     .join("\n");

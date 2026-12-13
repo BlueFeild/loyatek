@@ -2,7 +2,7 @@ import { z } from "zod";
 
 // مكتبة استوديو الذكاء الاصطناعي (2026-12-04): كل اللي اتعمل في مكان واحد.
 // هنا المنطق الصافي بس (من غير قاعدة بيانات) عشان يتختبر بسهولة
-export const LIBRARY_TYPES = ["text", "image", "poster", "video"] as const;
+export const LIBRARY_TYPES = ["text", "image", "poster", "video", "audio"] as const;
 export type LibraryType = (typeof LIBRARY_TYPES)[number];
 
 // كل نوع = أدوات (عمود tool في ai_generations). الردود على التعليقات (reply) والتحليل (audit) مش هنا
@@ -11,6 +11,7 @@ export const TOOLS_BY_TYPE: Record<LibraryType, string[]> = {
   image: ["image"],
   poster: ["poster"],
   video: ["video", "slideshow"],
+  audio: ["voice"],
 };
 export const LIBRARY_TOOLS = Object.values(TOOLS_BY_TYPE).flat();
 
@@ -61,15 +62,15 @@ export function extractTexts(output: unknown): string[] {
 }
 
 // وصف قصير للطلب (العنوان اللي بيظهر في الكارت)
-export function describeInput(input: unknown): string {
+export function describeInput(input: unknown, max = 160): string {
   const i = (input ?? {}) as Record<string, unknown>;
   for (const k of ["topic", "prompt", "headline", "title", "text"]) {
     const v = i[k];
-    if (typeof v === "string" && v.trim()) return v.trim().slice(0, 160);
+    if (typeof v === "string" && v.trim()) return v.trim().slice(0, max);
   }
   if (Array.isArray(i.lines)) {
     const first = (i.lines as unknown[]).find((x): x is string => typeof x === "string" && !!x.trim());
-    if (first) return first.slice(0, 160);
+    if (first) return first.slice(0, max);
   }
   return "";
 }

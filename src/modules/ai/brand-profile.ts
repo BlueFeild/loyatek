@@ -2,7 +2,7 @@ import { z } from "zod";
 import { DIALECTS, TONES } from "./copy-generator";
 
 // "نشاطك التجاري": الحاجات اللي الذكاء الاصطناعي بيعرفها عن الشركة (منطق بحت من غير قاعدة بيانات)
-export const BRAND_LIMITS = { about: 600, colors: 4, logoChars: 400_000, prices: 15 } as const;
+export const BRAND_LIMITS = { about: 600, audience: 200, keywords: 300, colors: 4, logoChars: 400_000, prices: 15 } as const;
 export const BRAND_LINK_KEYS = ["website", "booking", "menu", "store", "instagram"] as const;
 
 const hexColor = z.string().trim().regex(/^#[0-9a-fA-F]{6}$/, "Colours must look like #0284c7");
@@ -15,6 +15,8 @@ const httpsLink = z
 export const brandProfileInputSchema = z.object({
   name: z.string().trim().min(1, "Write your business name").max(80),
   about: z.string().trim().max(BRAND_LIMITS.about).default(""),
+  audience: z.string().trim().max(BRAND_LIMITS.audience).default(""),
+  keywords: z.string().trim().max(BRAND_LIMITS.keywords).default(""),
   tone: z.enum(TONES).default("friendly"),
   dialect: z.enum(DIALECTS).default("qatari"),
   logoDataUrl: z
@@ -32,6 +34,9 @@ export type BrandLinks = Partial<Record<(typeof BRAND_LINK_KEYS)[number], string
 export interface BrandProfile {
   name: string;
   about: string;
+  // الجمهور المستهدف + كلمات البراند
+  audience: string;
+  keywords: string;
   tone: string;
   dialect: string;
   logoDataUrl: string | null;
@@ -51,6 +56,8 @@ export function buildBrandContext(profile: BrandProfile | null, prices: RealPric
   if (!profile && prices.length === 0) return "";
   const lines: string[] = [];
   if (profile?.about) lines.push(`What the business sells / does: ${profile.about}`);
+  if (profile?.audience) lines.push(`Target audience: ${profile.audience}.`);
+  if (profile?.keywords) lines.push(`Brand keywords to reflect naturally: ${profile.keywords}.`);
   if (profile?.tone) lines.push(`Preferred tone: ${profile.tone}.`);
   if (profile?.colors?.length) lines.push(`Brand colours: ${profile.colors.join(", ")}.`);
   const links = Object.entries(profile?.links ?? {}).filter(([, v]) => v);

@@ -22,6 +22,12 @@ const KIND_GUIDE: Record<CopyBrief["kind"], string> = {
     "a WhatsApp marketing message: a friendly greeting, the offer in 2-3 short lines and a call to action. Light emoji use. No hashtags.",
   reply:
     "a reply from the business to a customer's comment or direct message on social media (the topic is what the customer wrote). Warm, polite and short (1-3 lines), in the same language as the customer when possible; answer only with the facts given, otherwise invite them to message the business privately. Thank them for kind words. Never argue. No hashtags.",
+  script:
+    "a 30-second vertical reel script ready to film: 3-4 scenes, each on its own lines as [0:00-0:05] then what we see, then the spoken line in quotes, then the on-screen text. Hook in the first 3 seconds and a call to action in the last scene. Write the scene notes in the same language. No hashtags.",
+  image_prompt:
+    "a better image description: rewrite the topic as ONE clear paragraph (max 60 words) for an image generator — subject, setting, light, colours, camera angle, mood. Keep the merchant's product and language. Never add prices, text overlays or facts. No hashtags.",
+  video_prompt:
+    "a better video description: rewrite the topic as ONE clear paragraph (max 60 words) for a short video generator — what happens, setting, light, camera movement, mood. Keep the merchant's product and language. Never add prices, text overlays or facts. No hashtags.",
 };
 
 export const COPYWRITER_SYSTEM = `You are a senior marketing copywriter for businesses in Qatar and the Gulf.
@@ -29,6 +35,11 @@ Write copy that sounds like a local professional wrote it and respects Gulf cult
 Never invent prices, discounts, dates, phone numbers, addresses or claims that the merchant did not give you; if a detail is missing, write around it (for example "contact us" instead of a made-up number).
 Each variant takes a clearly different angle (for example benefit-led, emotion-led, offer-led).
 Hashtags have no spaces and start with #; return an empty hashtags list when the kind does not use hashtags.`;
+
+// 3 نسخ A/B/C بزوايا ثابتة (الشاشة بتكتب اسم كل زاوية)
+const ABC_KINDS: CopyBrief["kind"][] = ["caption", "ad", "whatsapp"];
+const ABC_GUIDE =
+  "Variant 1: direct and offer-led. Variant 2: a short story or feeling. Variant 3: opens with a question that invites people to answer. Keep this order.";
 
 const PLATFORM_KINDS: CopyBrief["kind"][] = ["caption", "ad", "hashtags"];
 
@@ -38,6 +49,7 @@ export function buildCopyPrompt(brief: CopyBrief, business: BusinessContext): st
     business.brand ? `About the business:
 ${business.brand}` : "",
     `Write ${brief.variants} variant(s) of ${KIND_GUIDE[brief.kind]}`,
+    brief.variants === 3 && ABC_KINDS.includes(brief.kind) ? ABC_GUIDE : "",
     `Language: ${DIALECT_GUIDE[brief.dialect]}`,
     `Tone: ${brief.tone}.`,
     PLATFORM_KINDS.includes(brief.kind) ? `Platform: ${brief.platform}.` : "",

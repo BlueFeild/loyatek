@@ -20,7 +20,7 @@ export type InputImage = z.infer<typeof inputImageSchema>;
 
 // ---------- الصور ----------
 export const IMAGE_SCENES = ["none", "studio", "lusail", "souq_waqif", "majlis", "corniche", "desert", "pearl", "flat_lay"] as const;
-export const IMAGE_STYLES = ["photo", "luxury", "minimal", "vibrant", "illustration"] as const;
+export const IMAGE_STYLES = ["photo", "social", "three_d", "luxury", "food", "minimal", "vibrant", "illustration"] as const;
 export const IMAGE_RATIOS = ["1:1", "4:5", "9:16", "16:9"] as const;
 
 export const imageBriefSchema = z.object({
@@ -30,8 +30,11 @@ export const imageBriefSchema = z.object({
   aspectRatio: z.enum(IMAGE_RATIOS).default("1:1"),
   // صورة المنتج (اختياري): بنشيل خلفيتها ونحطها في المشهد
   productImage: inputImageSchema.optional(),
+  // "تنويعة": صورة عملها الاستوديو قبل كده لنفس الشركة
+  variationOf: z.string().uuid().optional(),
 });
-export type ImageBrief = z.infer<typeof imageBriefSchema>;
+// referenceImage = الصورة الأصلية للتنويعة (السيرفر بيحمّلها من variationOf)
+export type ImageBrief = z.infer<typeof imageBriefSchema> & { referenceImage?: InputImage };
 
 export interface GeneratedMedia {
   base64: string;
@@ -46,18 +49,25 @@ export interface ImageGenerator {
 // ---------- الفيديو ----------
 export const VIDEO_RATIOS = ["9:16", "16:9"] as const;
 
+export const VIDEO_MOTIONS = ["cinematic", "dynamic", "slow", "orbit"] as const;
+
 export const videoBriefSchema = z.object({
   prompt: z.string().trim().min(3, "Describe the video you want").max(1000),
   aspectRatio: z.enum(VIDEO_RATIOS).default("9:16"),
+  durationSec: z.union([z.literal(5), z.literal(10)]).default(10),
+  motion: z.enum(VIDEO_MOTIONS).default("cinematic"),
   // تحريك صورة: صورة من الجهاز أو صورة عملها استوديو الصور قبل كده
   sourceImage: inputImageSchema.optional(),
   sourceAssetId: z.string().uuid().optional(),
 });
 export type VideoBrief = z.infer<typeof videoBriefSchema>;
 
+// اللي المزوّد بياخده (الصورة اتحمّلت خلاص)
+export type VideoRequest = Pick<VideoBrief, "prompt" | "aspectRatio" | "durationSec" | "motion"> & { image?: InputImage };
+
 export interface VideoGenerator {
   readonly model: string;
-  generate(brief: { prompt: string; aspectRatio: VideoBrief["aspectRatio"]; image?: InputImage }, business: BusinessContext): Promise<GeneratedMedia>;
+  generate(brief: VideoRequest, business: BusinessContext): Promise<GeneratedMedia>;
 }
 
 // ---------- تحليل الحسابات ----------

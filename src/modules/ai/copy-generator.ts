@@ -1,12 +1,14 @@
 import { z } from "zod";
 
 // "عقد" مولّد النصوص: أي مزوّد (Claude أو غيره) بيطبّقه، والخدمة مابتعرفش مين
-export const COPY_KINDS = ["caption", "ad", "product", "hashtags", "sms", "whatsapp", "reply"] as const;
+export const COPY_KINDS = ["caption", "ad", "product", "hashtags", "sms", "whatsapp", "reply", "script"] as const;
+// أنواع داخلية ("تحسين الوصف") - مابتتقبلش من الـ API
+export type InternalCopyKind = "image_prompt" | "video_prompt";
 export const DIALECTS = ["qatari", "gulf", "msa", "egyptian", "english"] as const;
 export const TONES = ["friendly", "luxury", "playful", "professional", "urgent"] as const;
 export const PLATFORMS = ["instagram", "tiktok", "snapchat", "x", "facebook", "any"] as const;
 
-export type CopyKind = (typeof COPY_KINDS)[number];
+export type CopyKind = (typeof COPY_KINDS)[number] | InternalCopyKind;
 export type Dialect = (typeof DIALECTS)[number];
 
 export const copyBriefSchema = z.object({
@@ -18,7 +20,7 @@ export const copyBriefSchema = z.object({
   details: z.string().trim().max(1500).optional(),
   variants: z.number().int().min(1).max(3).default(3),
 });
-export type CopyBrief = z.infer<typeof copyBriefSchema>;
+export type CopyBrief = Omit<z.infer<typeof copyBriefSchema>, "kind"> & { kind: CopyKind };
 
 export interface BusinessContext {
   name: string;

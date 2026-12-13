@@ -1,4 +1,4 @@
-import { Router } from "express";
+import express, { Router } from "express";
 import { requireAuth, requireRole } from "../../middleware/auth";
 import { requireModule } from "../../middleware/module-access";
 import { container } from "../../core/container";
@@ -10,10 +10,12 @@ import { auditInputSchema, imageBriefSchema, videoBriefSchema } from "./media-ty
 import { assetEtag, planAssetResponse } from "./asset-http";
 import { brandProfileInputSchema } from "./brand-profile";
 import { ideasRequestSchema } from "./ideas-types";
+import { voiceBriefSchema } from "./voice-types";
+import { enhanceSchema } from "./prompt-enhancer.service";
 import { aiLibraryRouter } from "./ai-library.routes";
 import { ownMediaRouter } from "./own-media.routes";
 
-const { copywriterService, imageStudioService, videoStudioService, accountAuditService, aiAssets, ideasService, brandProfileService } = container;
+const { copywriterService, imageStudioService, videoStudioService, accountAuditService, aiAssets, ideasService, brandProfileService, voiceStudioService, promptEnhancerService } = container;
 
 // استوديو الذكاء الاصطناعي - الـ controller بيستقبل ويتأكد من البيانات بس، والمنطق في الخدمات
 export const aiRouter = Router();
@@ -29,7 +31,9 @@ aiRouter.get("/tools", (_req, res) => {
     ideas: { available: ideasService.isAvailable, cost: AI_COSTS.ideas },
     copy: { available: copywriterService.isAvailable, cost: AI_COSTS.copy },
     image: { available: imageStudioService.isAvailable, cost: AI_COSTS.image },
-    video: { available: videoStudioService.isAvailable, cost: AI_COSTS.video, pollMs: AI_LIMITS.videoPollMs },
+    video: { available: videoStudioService.isAvailable, cost: AI_COSTS.video, costShort: AI_COSTS.videoShort, pollMs: AI_LIMITS.videoPollMs },
+    voice: { available: voiceStudioService.isAvailable, cost: AI_COSTS.voice },
+    enhance: { available: promptEnhancerService.isAvailable, cost: 0 },
   });
 });
 
@@ -84,6 +88,31 @@ aiRouter.post("/images", canSpend, async (req, res) => {
   res.json(await imageStudioService.create(req.auth!.tenantId, req.auth!.userId, parsed.data));
 });
 
+// الصورة بعد ما المتصفح حط لوجو الشركة عليها (بتحل محل الأصلية)
+aiRouter.post("/images/:id/file", canSpend, express.raw({ type: "application/octet-stream", limit: "9mb" }), async (req, res) => {
+  const mime = req.query.mimeType === "image/png" ? "image/png" : "image/jpeg";
+  if (!Buffer.isBuffer(req.body)) return res.status(400).json({ error: "Send the file as application/octet-stream." });
+  res.json(await imageStudioService.replace(req.auth!.tenantId, req.params.id, mime, req.body));
+});
+
+// ---------- "تحسين الوصف" (مجاني) ----------
+aiRouter.post("/enhance", canSpend, async (req, res) => {
+  const parsed = enhanceSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: zodMessage(parsed.error) });
+  res.json(await promptEnhancerService.enhance(req.auth!.tenantId, req.auth!.userId, parsed.data));
+});
+
+// ---------- التعليق الصوتي ----------
+aiRouter.get("/voices", async (req, res) => {
+  res.json(await voiceStudioService.history(req.auth!.tenantId));
+});
+
+aiRouter.post("/voices", canSpend, async (req, res) => {
+  const parsed = voiceBriefSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: zodMessage(parsed.error) });
+  res.json(await voiceStudioService.create(req.auth!.tenantId, req.auth!.userId, parsed.data));
+});
+
 // ---------- صانع الفيديو (بيشتغل في الخلفية) ----------
 aiRouter.get("/videos", async (req, res) => {
   res.json(await videoStudioService.history(req.auth!.tenantId));
@@ -130,7 +159,7 @@ aiRouter.get("/assets/:id", async (req, res) => {
   const meta = await aiAssets.meta(tenantId, req.params.id);
   if (!meta) throw new NotFoundError("File not found");
   const etag = assetEtag(meta);
-  const ext = meta.kind === "video" ? "mp4" : meta.mimeType.split("/")[1] || "png";
+  const ext = meta.kind === "video" ? "mp4" : meta.mimeType === "audio/mpeg" ? "mp3" : meta.mimeType.split("/")[1] || "png";
   res.setHeader("ETag", etag);
   res.setHeader("Cache-Control", "private, max-age=31536000, immutable");
   res.setHeader("Accept-Ranges", "bytes");

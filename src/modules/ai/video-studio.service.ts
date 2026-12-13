@@ -4,8 +4,8 @@ import type { CreditService, SpendRequest } from "../credits/credit.service";
 import type { AssetStore } from "./ai-asset.repository";
 import type { GenerationRow, GenerationStore } from "./ai-generation.repository";
 import type { BusinessProfileReader } from "./business-profile.repository";
-import { AI_COSTS, AI_LIMITS, type VideoLimits } from "./ai-pricing";
-import type { InputImage, VideoBrief, VideoGenerator } from "./media-types";
+import { AI_LIMITS, videoCost, type VideoLimits } from "./ai-pricing";
+import type { InputImage, VideoBrief, VideoGenerator, VideoRequest } from "./media-types";
 import type { BusinessContext } from "./copy-generator";
 
 const TIMED_OUT = "The video took too long — your credits were returned. Please try again.";
@@ -53,7 +53,7 @@ export class VideoStudioService {
     }
     const image = await this.resolveSourceImage(tenantId, brief);
 
-    const cost = AI_COSTS.video;
+    const cost = videoCost(brief.durationSec);
     const id = randomUUID();
     const charge: SpendRequest = { tenantId, cost, reason: "AI_VIDEO", userId, refId: id };
     // الحجز الأول: من غير رصيد مفيش عملية خالص
@@ -77,7 +77,7 @@ export class VideoStudioService {
       throw err;
     }
 
-    const work = this.run(id, charge, generator, { prompt: brief.prompt, aspectRatio: brief.aspectRatio, image }, business).finally(() => this.running.delete(id));
+    const work = this.run(id, charge, generator, { prompt: brief.prompt, aspectRatio: brief.aspectRatio, durationSec: brief.durationSec, motion: brief.motion, image }, business).finally(() => this.running.delete(id));
     this.running.set(id, work);
     return { id, status: "PENDING" as const, creditsUsed: cost, balance };
   }
@@ -86,7 +86,7 @@ export class VideoStudioService {
     jobId: string,
     charge: SpendRequest,
     generator: VideoGenerator,
-    brief: { prompt: string; aspectRatio: VideoBrief["aspectRatio"]; image?: InputImage },
+    brief: VideoRequest,
     business: BusinessContext
   ) {
     try {

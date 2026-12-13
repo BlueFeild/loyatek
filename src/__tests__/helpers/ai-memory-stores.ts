@@ -106,12 +106,17 @@ export class MemoryProfiles implements BusinessProfileReader {
 }
 
 export class MemoryAssets implements AssetStore {
+  private seq = 0;
   items: (StoredAsset & { tenantId: string; generationId: string })[] = [];
   async save(a: NewAsset) {
     const data = Buffer.from(a.base64, "base64");
-    const id = `00000000-0000-4000-8000-${String(this.items.length + 1).padStart(12, "0")}`;
+    const id = `00000000-0000-4000-8000-${String(++this.seq).padStart(12, "0")}`;
     this.items.push({ id, tenantId: a.tenantId, generationId: a.generationId, kind: a.kind, mimeType: a.mimeType, data });
     return { id, size: data.length };
+  }
+  async replace(a: NewAsset) {
+    this.items = this.items.filter((x) => !(x.tenantId === a.tenantId && x.generationId === a.generationId));
+    return this.save(a);
   }
   async get(tenantId: string, id: string) {
     return this.items.find((x) => x.id === id && x.tenantId === tenantId) ?? null;

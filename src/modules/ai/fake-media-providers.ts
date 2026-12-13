@@ -1,5 +1,5 @@
 import type { BusinessContext } from "./copy-generator";
-import type { AccountAuditor, AuditInput, AuditMetrics, AuditReport, GeneratedMedia, ImageBrief, ImageGenerator, InputImage, VideoBrief, VideoGenerator } from "./media-types";
+import type { AccountAuditor, AuditInput, AuditMetrics, AuditReport, GeneratedMedia, ImageBrief, ImageGenerator, VideoGenerator, VideoRequest } from "./media-types";
 
 // مزوّدات وهمية للتجارب المحلية والاختبارات (AI_PROVIDER=fake) - مابتكلمش أي خدمة
 
@@ -30,8 +30,8 @@ export class FakeImageGenerator extends FailOnce implements ImageGenerator {
 export class FakeVideoGenerator extends FailOnce implements VideoGenerator {
   readonly model = "fake-video";
   delayMs = 50;
-  calls: { brief: { prompt: string; aspectRatio: VideoBrief["aspectRatio"]; image?: InputImage }; business: BusinessContext }[] = [];
-  async generate(brief: { prompt: string; aspectRatio: VideoBrief["aspectRatio"]; image?: InputImage }, business: BusinessContext): Promise<GeneratedMedia> {
+  calls: { brief: VideoRequest; business: BusinessContext }[] = [];
+  async generate(brief: VideoRequest, business: BusinessContext): Promise<GeneratedMedia> {
     this.calls.push({ brief, business });
     await new Promise((r) => setTimeout(r, this.delayMs));
     this.maybeFail();

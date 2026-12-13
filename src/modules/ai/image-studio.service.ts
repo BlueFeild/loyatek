@@ -1,11 +1,12 @@
 import { randomUUID } from "crypto";
-import { NotFoundError, ServiceUnavailableError } from "../../core/errors";
+import { NotFoundError, ServiceUnavailableError, ValidationError } from "../../core/errors";
 import type { CreditService } from "../credits/credit.service";
 import type { AssetStore } from "./ai-asset.repository";
 import type { GenerationStore } from "./ai-generation.repository";
 import type { BusinessProfileReader } from "./business-profile.repository";
 import { AI_COSTS } from "./ai-pricing";
-import type { ImageBrief, ImageGenerator } from "./media-types";
+import type { ImageBrief, ImageGenerator, InputImage } from "./media-types";
+import { OWN_MEDIA_LIMITS, sniffMatches } from "./own-media";
 
 // صانع الصور: يخصم الأول ← يولّد ← يحفظ الصورة (لو حاجة فشلت النقاط بترجع)
 export class ImageStudioService {
@@ -27,12 +28,13 @@ export class ImageStudioService {
     const business = await this.profiles.business(tenantId);
     if (!business) throw new NotFoundError("Company not found");
 
+    const referenceImage = brief.variationOf ? await this.reference(tenantId, brief.variationOf) : undefined;
     const cost = AI_COSTS.image;
     const id = randomUUID();
     const { result: asset, balance } = await this.credits.chargeFor({ tenantId, cost, reason: "AI_IMAGE", userId, refId: id }, async () => {
-      const media = await generator.generate(brief, business);
+      const media = await generator.generate({ ...brief, referenceImage }, business);
       // صورة المنتج نفسها مابتتخزنش في السجل (حجمها كبير) - بنسجل إنها اتبعتت بس
-      const { productImage, ...rest } = brief;
+      const { productImage, referenceImage: _ref, ...rest } = brief;
       await this.generations.create({
         id,
         tenantId,
@@ -47,6 +49,24 @@ export class ImageStudioService {
       return this.assets.save({ tenantId, generationId: id, kind: "image", mimeType: media.mimeType, base64: media.base64 });
     });
     return { id, assetId: asset.id, creditsUsed: cost, balance };
+  }
+
+  // الصورة الأصلية للتنويعة - لنفس الشركة بس
+  private async reference(tenantId: string, assetId: string): Promise<InputImage> {
+    const a = await this.assets.get(tenantId, assetId);
+    if (!a || a.kind !== "image") throw new ValidationError("Choose one of your AI images");
+    const mimeType = a.mimeType === "image/jpeg" || a.mimeType === "image/webp" ? a.mimeType : "image/png";
+    return { base64: a.data.toString("base64"), mimeType };
+  }
+
+  // المتصفح حط لوجو الشركة على الصورة ← النسخة دي بتحل محل الأصلية (مجانًا)
+  async replace(tenantId: string, id: string, mimeType: "image/jpeg" | "image/png", data: Buffer) {
+    const gen = await this.generations.find(tenantId, id);
+    if (!gen || gen.tool !== "image") throw new NotFoundError("Image not found");
+    if (data.length > OWN_MEDIA_LIMITS.imageMaxBytes) throw new ValidationError("The file is too big (max 8 MB).");
+    if (!sniffMatches(mimeType, data)) throw new ValidationError("This file doesn't look like a real picture or video.");
+    const asset = await this.assets.replace({ tenantId, generationId: id, kind: "image", mimeType, base64: data.toString("base64") });
+    return { id, assetId: asset.id };
   }
 
   history(tenantId: string) {

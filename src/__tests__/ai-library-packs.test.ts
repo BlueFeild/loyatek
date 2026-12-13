@@ -59,20 +59,20 @@ const png = { id: "a1", kind: "image", mimeType: "image/png", data: Buffer.from(
 describe("AiLibraryService", () => {
   it("copies an image asset as a data URL to the menu item", async () => {
     let got = "";
-    const svc = new AiLibraryService(fakeStore({ setMenuPhoto: async (_t, _i, d) => ((got = d), true) }), { save: async () => ({ id: "", size: 0 }), get: async () => png });
+    const svc = new AiLibraryService(fakeStore({ setMenuPhoto: async (_t, _i, d) => ((got = d), true) }), { get: async () => png });
     await svc.useAsPhoto("t1", "a1", "menu", "m1");
     expect(got).toBe(`data:image/png;base64,${Buffer.from("png").toString("base64")}`);
   });
   it("refuses videos, other companies' files and missing items", async () => {
-    const vid = new AiLibraryService(fakeStore(), { save: async () => ({ id: "", size: 0 }), get: async () => ({ ...png, kind: "video", mimeType: "video/mp4" }) });
+    const vid = new AiLibraryService(fakeStore(), { get: async () => ({ ...png, kind: "video", mimeType: "video/mp4" }) });
     await expect(vid.useAsPhoto("t1", "a1", "menu", "m1")).rejects.toMatchObject({ status: 400 });
-    const none = new AiLibraryService(fakeStore(), { save: async () => ({ id: "", size: 0 }), get: async () => null });
+    const none = new AiLibraryService(fakeStore(), { get: async () => null });
     await expect(none.useAsPhoto("t1", "a1", "menu", "m1")).rejects.toMatchObject({ status: 404 });
-    const noItem = new AiLibraryService(fakeStore({ addStorePhoto: async () => false }), { save: async () => ({ id: "", size: 0 }), get: async () => png });
+    const noItem = new AiLibraryService(fakeStore({ addStorePhoto: async () => false }), { get: async () => png });
     await expect(noItem.useAsPhoto("t1", "a1", "store", "p1")).rejects.toMatchObject({ status: 404 });
   });
   it("won't delete a video that is still being made", async () => {
-    const svc = new AiLibraryService(fakeStore({ remove: async () => "pending" }), { save: async () => ({ id: "", size: 0 }), get: async () => null });
+    const svc = new AiLibraryService(fakeStore({ remove: async () => "pending" }), { get: async () => null });
     await expect(svc.remove("t1", "g1")).rejects.toMatchObject({ status: 409 });
   });
 });

@@ -15,10 +15,12 @@ export interface BrandProfileStore {
 
 const frontendBase = () => (process.env.FRONTEND_BASE_URL || "https://digital.blue-field.co").replace(/\/+$/, "");
 
-function toProfile(row: { name: string; about: string; tone: string; dialect: string; logoDataUrl: string | null; colors: unknown; links: unknown }): BrandProfile {
+function toProfile(row: { name: string; about: string; audience: string; keywords: string; tone: string; dialect: string; logoDataUrl: string | null; colors: unknown; links: unknown }): BrandProfile {
   return {
     name: row.name,
     about: row.about,
+    audience: row.audience,
+    keywords: row.keywords,
     tone: row.tone,
     dialect: row.dialect,
     logoDataUrl: row.logoDataUrl,
@@ -39,7 +41,7 @@ export class PrismaBrandProfileStore implements BrandProfileStore {
   }
 
   async save(tenantId: string, input: BrandProfileInput) {
-    const data = { name: input.name, about: input.about, tone: input.tone, dialect: input.dialect, logoDataUrl: input.logoDataUrl, colors: input.colors, links: cleanLinks(input.links) };
+    const data = { name: input.name, about: input.about, audience: input.audience, keywords: input.keywords, tone: input.tone, dialect: input.dialect, logoDataUrl: input.logoDataUrl, colors: input.colors, links: cleanLinks(input.links) };
     const row = await this.db.aiBrandProfile.upsert({ where: { tenantId }, create: { tenantId, ...data }, update: data });
     return toProfile(row);
   }
@@ -62,7 +64,7 @@ export class PrismaBrandProfileStore implements BrandProfileStore {
       if (catalog) links.menu = `${frontendBase()}/menu/${tenant.slug}`;
       if (store) links.store = `${frontendBase()}/shop/${tenant.slug}`;
     }
-    return { name: tenant.name, about, tone: "friendly", dialect: "qatari", logoDataUrl: logo, colors, links };
+    return { name: tenant.name, about, audience: "", keywords: "", tone: "friendly", dialect: "qatari", logoDataUrl: logo, colors, links };
   }
 
   async realPrices(tenantId: string): Promise<RealPrice[]> {

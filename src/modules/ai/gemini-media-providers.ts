@@ -14,7 +14,7 @@ import {
   type ImageBrief,
   type ImageGenerator,
   type InputImage,
-  type VideoBrief,
+  type VideoRequest,
   type VideoGenerator,
 } from "./media-types";
 import { AUDIT_SYSTEM, buildAuditPrompt, buildImagePrompt, buildVideoPrompt } from "./media.prompts";
@@ -42,7 +42,8 @@ export class GeminiImageGenerator implements ImageGenerator {
 
   async generate(brief: ImageBrief, business: BusinessContext): Promise<GeneratedMedia> {
     const text = buildImagePrompt(brief, business);
-    const input: Part[] = brief.productImage ? [{ type: "text", text }, imagePart(brief.productImage)] : [{ type: "text", text }];
+    const photo = brief.productImage ?? brief.referenceImage;
+    const input: Part[] = photo ? [{ type: "text", text }, imagePart(photo)] : [{ type: "text", text }];
     let out: { data?: string; mime_type?: string } | undefined;
     try {
       const interaction = await this.client.interactions.create({
@@ -69,15 +70,15 @@ export class GeminiVideoGenerator implements VideoGenerator {
     this.model = model;
   }
 
-  async generate(brief: { prompt: string; aspectRatio: VideoBrief["aspectRatio"]; image?: InputImage }, business: BusinessContext): Promise<GeneratedMedia> {
-    const text = buildVideoPrompt(brief.prompt, business, Boolean(brief.image));
+  async generate(brief: VideoRequest, business: BusinessContext): Promise<GeneratedMedia> {
+    const text = buildVideoPrompt(brief.prompt, business, Boolean(brief.image), brief.motion);
     const input: Part[] = brief.image ? [imagePart(brief.image), { type: "text", text }] : [{ type: "text", text }];
     let out: { data?: string; mime_type?: string } | undefined;
     try {
       const interaction = await this.client.interactions.create({
         model: this.model,
         input,
-        response_format: { type: "video", aspect_ratio: brief.aspectRatio, resolution: "720p" },
+        response_format: { type: "video", aspect_ratio: brief.aspectRatio, resolution: "720p", duration: `${brief.durationSec}s` },
         store: false,
       }, NO_RETRY);
       out = interaction.output_video;

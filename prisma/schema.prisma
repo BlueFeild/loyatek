@@ -1822,6 +1822,9 @@ model AiBrandProfile {
   tenantId    String   @unique
   name        String
   about       String   @default("") @db.Text
+  // الجمهور المستهدف + كلمات البراند
+  audience    String   @default("")
+  keywords    String   @default("")
   tone        String   @default("friendly")
   dialect     String   @default("qatari")
   logoDataUrl String?  @db.Text
