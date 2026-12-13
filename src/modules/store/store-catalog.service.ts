@@ -8,6 +8,7 @@ import {
   MAX_TAGS,
   MAX_TERMS,
   ATTRIBUTE_PRESETS,
+  arabicName,
   missingPresetValues,
   type AttributePresetId,
   checkParent,
@@ -88,10 +89,11 @@ export class StoreCatalogService {
     return list.map((a) => ({
       id: a.id,
       name: a.name,
+      nameAr: arabicName(a.name, a.nameAr),
       slug: a.slug,
       display: a.display,
       sortOrder: a.sortOrder,
-      terms: a.terms.map((t) => ({ id: t.id, name: t.name, slug: t.slug, color: t.color, sortOrder: t.sortOrder, imageUrl: images.has(t.id) ? termImageUrl(slug, t.id, images.get(t.id)!) : null })),
+      terms: a.terms.map((t) => ({ id: t.id, name: t.name, nameAr: arabicName(t.name, t.nameAr), code: t.code, slug: t.slug, color: t.color, sortOrder: t.sortOrder, imageUrl: images.has(t.id) ? termImageUrl(slug, t.id, images.get(t.id)!) : null })),
     }));
   }
 
@@ -99,7 +101,7 @@ export class StoreCatalogService {
   async globals(tenantId: string): Promise<Map<string, GlobalAttrInfo>> {
     const [list, images] = await Promise.all([this.repo.attributes(tenantId), this.repo.termImageTags(tenantId)]);
     return new Map(
-      list.map((a) => [a.id, { id: a.id, name: a.name, slug: a.slug, display: a.display, terms: a.terms.map((t) => ({ id: t.id, name: t.name, slug: t.slug, color: t.color, hasImage: images.has(t.id) })) }])
+      list.map((a) => [a.id, { id: a.id, name: a.name, nameAr: arabicName(a.name, a.nameAr), slug: a.slug, display: a.display, terms: a.terms.map((t) => ({ id: t.id, name: t.name, nameAr: arabicName(t.name, t.nameAr), code: t.code, slug: t.slug, color: t.color, hasImage: images.has(t.id) })) }])
     );
   }
 
@@ -107,7 +109,7 @@ export class StoreCatalogService {
     if ((await this.repo.countAttributes(tenantId)) >= MAX_ATTRIBUTES) throw new AppError(400, "TOO_MANY", `Up to ${MAX_ATTRIBUTES} attributes.`);
     const existing = await this.repo.attributes(tenantId);
     if (existing.some((a) => a.name.toLowerCase() === input.name.toLowerCase())) throw new AppError(409, "DUPLICATE", `You already have an attribute called "${input.name}".`);
-    const a = await this.repo.createAttribute(tenantId, { name: input.name, slug: uniqueSlug(slugify(input.name, "attribute"), existing.map((x) => x.slug)), display: input.display ?? "button" });
+    const a = await this.repo.createAttribute(tenantId, { name: input.name, nameAr: input.nameAr ?? null, slug: uniqueSlug(slugify(input.name, "attribute"), existing.map((x) => x.slug)), display: input.display ?? "button" });
     return (await this.attributes(tenantId, slug)).find((x) => x.id === a.id)!;
   }
 
@@ -118,7 +120,7 @@ export class StoreCatalogService {
     let attr = existing.find((a) => a.name.toLowerCase() === def.name.toLowerCase());
     if (!attr) {
       if (existing.length >= MAX_ATTRIBUTES) throw new AppError(400, "TOO_MANY", `Up to ${MAX_ATTRIBUTES} attributes.`);
-      const created = await this.repo.createAttribute(tenantId, { name: def.name, slug: uniqueSlug(slugify(def.name, "attribute"), existing.map((x) => x.slug)), display: def.display });
+      const created = await this.repo.createAttribute(tenantId, { name: def.name, nameAr: def.nameAr, slug: uniqueSlug(slugify(def.name, "attribute"), existing.map((x) => x.slug)), display: def.display });
       attr = { ...created, terms: [] } as unknown as (typeof existing)[number];
     }
     const full = await this.repo.attribute(tenantId, attr.id);
@@ -129,7 +131,7 @@ export class StoreCatalogService {
       if (count >= MAX_TERMS) break;
       const s = uniqueSlug(slugify(v.name, "value"), slugs);
       slugs.push(s);
-      await this.repo.createTerm(tenantId, attr.id, { name: v.name, slug: s, color: v.color ?? null });
+      await this.repo.createTerm(tenantId, attr.id, { name: v.name, nameAr: v.nameAr ?? null, code: v.code ?? null, slug: s, color: v.color ?? null });
       count++;
     }
     return (await this.attributes(tenantId, slug)).find((x) => x.id === attr!.id)!;
@@ -139,7 +141,7 @@ export class StoreCatalogService {
     const existing = await this.repo.attributes(tenantId);
     if (!existing.some((a) => a.id === id)) throw new NotFoundError("Attribute not found");
     if (input.name && existing.some((a) => a.id !== id && a.name.toLowerCase() === input.name!.toLowerCase())) throw new AppError(409, "DUPLICATE", `You already have an attribute called "${input.name}".`);
-    await this.repo.updateAttribute(tenantId, id, { ...(input.name ? { name: input.name } : {}), ...(input.display ? { display: input.display } : {}) });
+    await this.repo.updateAttribute(tenantId, id, { ...(input.name ? { name: input.name } : {}), ...(input.nameAr !== undefined ? { nameAr: input.nameAr } : {}), ...(input.display ? { display: input.display } : {}) });
     return (await this.attributes(tenantId, slug)).find((x) => x.id === id)!;
   }
 
@@ -158,6 +160,8 @@ export class StoreCatalogService {
     await this.repo.createTerm(tenantId, attributeId, {
       name: input.name,
       slug: uniqueSlug(slugify(input.name, "value"), a.terms.map((t) => t.slug)),
+      nameAr: input.nameAr ?? null,
+      code: input.code ?? null,
       color: input.color ?? null,
       imageDataUrl: input.imageDataUrl ?? null,
     });
@@ -170,6 +174,8 @@ export class StoreCatalogService {
     if (input.name && a.terms.some((t) => t.id !== termId && t.name.toLowerCase() === input.name!.toLowerCase())) throw new AppError(409, "DUPLICATE", `"${input.name}" is already there.`);
     const data: Prisma.StoreAttributeTermUpdateManyMutationInput = {};
     if (input.name !== undefined) data.name = input.name;
+    if (input.nameAr !== undefined) data.nameAr = input.nameAr;
+    if (input.code !== undefined) data.code = input.code;
     if (input.color !== undefined) data.color = input.color;
     if (input.imageDataUrl !== undefined) data.imageDataUrl = input.imageDataUrl;
     await this.repo.updateTerm(tenantId, termId, data);

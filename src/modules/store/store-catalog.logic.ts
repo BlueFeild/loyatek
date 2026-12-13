@@ -164,10 +164,13 @@ export interface AttrTermInfo {
   slug: string;
   color: string | null;
   hasImage: boolean;
+  nameAr?: string | null;
+  code?: string | null;
 }
 export interface GlobalAttrInfo {
   id: string;
   name: string;
+  nameAr?: string | null;
   slug: string;
   display: string;
   terms: AttrTermInfo[];
@@ -179,7 +182,8 @@ export interface ResolvedAttr {
   display: string;
   visible: boolean;
   forVariations: boolean;
-  options: { id: string; label: string; color: string | null; termId: string | null; hasImage: boolean }[];
+  nameAr?: string | null;
+  options: { id: string; label: string; labelAr?: string | null; code?: string | null; color: string | null; termId: string | null; hasImage: boolean }[];
 }
 
 export function resolveAttrs(attrs: ProductAttr[], globals: Map<string, GlobalAttrInfo>): ResolvedAttr[] {
@@ -189,8 +193,8 @@ export function resolveAttrs(attrs: ProductAttr[], globals: Map<string, GlobalAt
       const g = globals.get(a.attributeId);
       if (!g) continue; // الخاصية اتمسحت
       const chosen = new Set(a.termIds);
-      const options = g.terms.filter((t) => chosen.has(t.id)).map((t) => ({ id: t.id, label: t.name, color: t.color, termId: t.id, hasImage: t.hasImage }));
-      if (options.length) out.push({ key: a.key, attributeId: g.id, name: g.name, display: g.display, visible: a.visible, forVariations: a.forVariations, options });
+      const options = g.terms.filter((t) => chosen.has(t.id)).map((t) => ({ id: t.id, label: t.name, labelAr: t.nameAr ?? null, code: t.code ?? null, color: t.color, termId: t.id, hasImage: t.hasImage }));
+      if (options.length) out.push({ key: a.key, attributeId: g.id, name: g.name, nameAr: g.nameAr ?? null, display: g.display, visible: a.visible, forVariations: a.forVariations, options });
     } else if (a.name && a.values.length) {
       out.push({ key: a.key, attributeId: null, name: a.name, display: "button", visible: a.visible, forVariations: a.forVariations, options: a.values.map((v) => ({ id: v, label: v, color: null, termId: null, hasImage: false })) });
     }
@@ -440,32 +444,71 @@ export function openableInShop(p: { status: string }): boolean {
 }
 
 // ======================= خصائص جاهزة (ضغطة واحدة) =======================
+// nameAr = اسم للعميل العربي، code = رمز قصير للـ SKU
+interface PresetValue {
+  name: string;
+  nameAr?: string;
+  color?: string;
+  code?: string;
+}
+interface AttributePreset {
+  name: string;
+  nameAr: string;
+  display: "button" | "color";
+  values: readonly PresetValue[];
+}
+const KIDS_AR = ["سنتين", "3 سنوات", "4 سنوات", "5 سنوات", "6 سنوات", "7 سنوات", "8 سنوات", "9 سنوات"];
+const plain = (list: string[]) => list.map((name) => ({ name }));
 export const ATTRIBUTE_PRESETS = {
-  size: { name: "Size", display: "button", values: ["XS", "S", "M", "L", "XL", "XXL"].map((name) => ({ name })) },
-  shoe: { name: "Shoe size", display: "button", values: ["36", "37", "38", "39", "40", "41", "42", "43", "44", "45", "46"].map((name) => ({ name })) },
+  size: { name: "Size", nameAr: "المقاس", display: "button", values: plain(["XS", "S", "M", "L", "XL", "XXL", "3XL"]) },
+  number: { name: "Number size", nameAr: "المقاس (أرقام)", display: "button", values: plain(["36", "38", "40", "42", "44", "46"]) },
+  abaya: { name: "Abaya size", nameAr: "مقاس العباية", display: "button", values: plain(["52", "54", "56", "58", "60"]) },
+  kids: { name: "Kids size", nameAr: "مقاس الأطفال", display: "button", values: KIDS_AR.map((nameAr, i) => ({ name: `${i + 2}Y`, nameAr })) },
+  shoe: { name: "Shoe size", nameAr: "مقاس الحذاء", display: "button", values: plain(["36", "37", "38", "39", "40", "41", "42", "43", "44", "45", "46"]) },
   color: {
     name: "Color",
+    nameAr: "اللون",
     display: "color",
     values: [
-      { name: "Black", color: "#111111" },
-      { name: "White", color: "#ffffff" },
-      { name: "Grey", color: "#9ca3af" },
-      { name: "Navy", color: "#1e3a8a" },
-      { name: "Blue", color: "#2563eb" },
-      { name: "Red", color: "#dc2626" },
-      { name: "Green", color: "#16a34a" },
-      { name: "Beige", color: "#e8d9c0" },
-      { name: "Brown", color: "#7c4a2d" },
-      { name: "Pink", color: "#f472b6" },
+      { name: "Black", nameAr: "أسود", color: "#111111", code: "BLK" },
+      { name: "White", nameAr: "أبيض", color: "#ffffff", code: "WHT" },
+      { name: "Grey", nameAr: "رمادي", color: "#9ca3af", code: "GRY" },
+      { name: "Navy", nameAr: "كحلي", color: "#1e3a8a", code: "NVY" },
+      { name: "Blue", nameAr: "أزرق", color: "#2563eb", code: "BLU" },
+      { name: "Red", nameAr: "أحمر", color: "#dc2626", code: "RED" },
+      { name: "Green", nameAr: "أخضر", color: "#16a34a", code: "GRN" },
+      { name: "Beige", nameAr: "بيج", color: "#e8d9c0", code: "BGE" },
+      { name: "Brown", nameAr: "بني", color: "#7c4a2d", code: "BRN" },
+      { name: "Pink", nameAr: "وردي", color: "#f472b6", code: "PNK" },
     ],
   },
-  material: { name: "Material", display: "button", values: ["Cotton", "Linen", "Polyester", "Wool", "Silk", "Leather", "Denim"].map((name) => ({ name })) },
-} as const satisfies Record<string, { name: string; display: "button" | "color"; values: readonly { name: string; color?: string }[] }>;
+  material: {
+    name: "Material",
+    nameAr: "الخامة",
+    display: "button",
+    values: [
+      { name: "Cotton", nameAr: "قطن" },
+      { name: "Linen", nameAr: "كتان" },
+      { name: "Polyester", nameAr: "بوليستر" },
+      { name: "Wool", nameAr: "صوف" },
+      { name: "Silk", nameAr: "حرير" },
+      { name: "Leather", nameAr: "جلد" },
+      { name: "Denim", nameAr: "جينز" },
+    ],
+  },
+} as const satisfies Record<string, AttributePreset>;
 export type AttributePresetId = keyof typeof ATTRIBUTE_PRESETS;
 export const ATTRIBUTE_PRESET_IDS = Object.keys(ATTRIBUTE_PRESETS) as AttributePresetId[];
+const PRESET_LIST: AttributePreset[] = Object.values(ATTRIBUTE_PRESETS);
+
+// اسم عربي معروف لخاصية/قيمة جاهزة (المتاجر القديمة اللي مالهاش nameAr بتترجم لوحدها)
+const KNOWN_AR = new Map<string, string>(
+  PRESET_LIST.flatMap((p) => [[p.name.toLowerCase(), p.nameAr] as [string, string], ...p.values.filter((v) => v.nameAr).map((v) => [v.name.toLowerCase(), v.nameAr!] as [string, string])])
+);
+export const arabicName = (name: string, nameAr: string | null | undefined): string | null => nameAr || KNOWN_AR.get(name.trim().toLowerCase()) || null;
 
 // القيم اللي لسه ناقصة من الجاهز (من غير تكرار - مش حساس لحالة الحروف)
-export function missingPresetValues(id: AttributePresetId, existing: readonly string[]): { name: string; color?: string }[] {
+export function missingPresetValues(id: AttributePresetId, existing: readonly string[]): PresetValue[] {
   const have = new Set(existing.map((x) => x.trim().toLowerCase()));
-  return ATTRIBUTE_PRESETS[id].values.filter((v) => !have.has(v.name.toLowerCase())).map((v) => ({ ...v }));
+  return (ATTRIBUTE_PRESETS[id] as AttributePreset).values.filter((v) => !have.has(v.name.toLowerCase())).map((v) => ({ ...v }));
 }

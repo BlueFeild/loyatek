@@ -3220,6 +3220,8 @@ model StoreProduct {
   relatedIds       String[]                @default([])
   upsellIds        String[]                @default([])
   purchaseNote     String?                 @db.Text
+  // دليل المقاسات (StoreSizeGuide) - اختياري
+  sizeGuideId      String?
   // PUBLISHED (ظاهر) | HIDDEN (بالرابط بس) | DRAFT (مسودة)؛ active = ينفع يتطلب (مش مسودة)
   status           String                  @default("PUBLISHED")
   active           Boolean                 @default(true)
@@ -3283,6 +3285,8 @@ model StoreAttribute {
   id        String               @id @default(uuid())
   tenantId  String
   name      String
+  // الاسم للعميل العربي (null = الاسم العادي)
+  nameAr    String?
   slug      String
   // button | color | image
   display   String               @default("button")
@@ -3300,6 +3304,9 @@ model StoreAttributeTerm {
   attributeId  String
   attribute    StoreAttribute @relation(fields: [attributeId], references: [id], onDelete: Cascade)
   name         String
+  nameAr       String?
+  // رمز قصير للـ SKU (BLK)
+  code         String?
   slug         String
   color        String?
   imageDataUrl String?        @db.Text
@@ -3309,6 +3316,27 @@ model StoreAttributeTerm {
   @@unique([attributeId, slug])
   @@index([tenantId])
   @@map("store_attribute_terms")
+}
+
+// دليل المقاسات: جدول قياسات بيتستخدم في أكتر من منتج
+model StoreSizeGuide {
+  id        String   @id @default(uuid())
+  tenantId  String
+  name      String
+  nameAr    String?
+  // cm | in
+  unit      String   @default("cm")
+  // [{name, nameAr}]
+  columns   Json
+  // [{size, values: []}]
+  rows      Json
+  note      String?
+  noteAr    String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([tenantId])
+  @@map("store_size_guides")
 }
 
 model StoreTag {

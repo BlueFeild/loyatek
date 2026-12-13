@@ -129,6 +129,7 @@ export const ATTR_DISPLAYS = ["button", "color", "image"] as const;
 export const attributeInput = z
   .object({
     name: z.string().trim().min(1, "Give the attribute a name (e.g. Color)").max(40),
+    nameAr: optText(40),
     display: z.enum(ATTR_DISPLAYS).optional(),
   })
   .strict();
@@ -136,6 +137,8 @@ export const attributePatch = attributeInput.partial().strict();
 export const termInput = z
   .object({
     name: z.string().trim().min(1, "Give the value a name").max(40),
+    nameAr: optText(40),
+    code: z.string().trim().toUpperCase().regex(/^[A-Z0-9]{0,6}$/, "The code is up to 6 English letters or numbers (e.g. BLK)").nullable().optional().transform((v) => (v === undefined ? undefined : v || null)),
     color: HEX.nullable().optional(),
     imageDataUrl: imageDataUrl(SMALL_IMAGE_MAX_CHARS, "The photo").nullable().optional(),
   })
@@ -172,6 +175,7 @@ const productBase = z.object({
   relatedIds: ids(12).optional(),
   upsellIds: ids(12).optional(),
   purchaseNote: optText(1000),
+  sizeGuideId: z.string().uuid().nullable().optional(),
   status: z.enum(PRODUCT_STATUSES).optional(),
   // قديم: active true/false = منشور/مسودة
   active: z.boolean().optional(),

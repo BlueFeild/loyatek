@@ -70,11 +70,11 @@ describe("store: public visibility", () => {
 });
 
 describe("store: ready-made attributes", () => {
-  it("size preset has XS–XXL, colours have swatches, only missing values are added", () => {
-    expect(ATTRIBUTE_PRESETS.size.values.map((v) => v.name)).toEqual(["XS", "S", "M", "L", "XL", "XXL"]);
+  it("size preset has XS–3XL, colours have swatches, only missing values are added", () => {
+    expect(ATTRIBUTE_PRESETS.size.values.map((v) => v.name)).toEqual(["XS", "S", "M", "L", "XL", "XXL", "3XL"]);
     expect(ATTRIBUTE_PRESETS.shoe.values[0].name).toBe("36");
     expect(ATTRIBUTE_PRESETS.shoe.values.at(-1)!.name).toBe("46");
     expect(ATTRIBUTE_PRESETS.color.values.every((v) => /^#[0-9a-f]{6}$/i.test(v.color))).toBe(true);
-    expect(missingPresetValues("size", ["m", "S"]).map((v) => v.name)).toEqual(["XS", "L", "XL", "XXL"]);
+    expect(missingPresetValues("size", ["m", "S"]).map((v) => v.name)).toEqual(["XS", "L", "XL", "XXL", "3XL"]);
   });
 });

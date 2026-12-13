@@ -48,6 +48,8 @@ import { normalizeCode, phoneKey, priceLines, quoteCart, stockToReturn, soldOutM
 import type { ShippingService } from "./shipping/shipping.service";
 import { pickOption, shippingOptions, type OptionsResult, type ShippingOption } from "./shipping/shipping.logic";
 import { lookInput, mergeLook, readLook } from "./store-look.logic";
+import { missingSkus, skuBase, type stockGridInput } from "./store-sizes.logic";
+import type { StoreSizeGuideService } from "./store-size-guides.service";
 import { StoreRepository } from "./store.repository";
 import { StoreCatalogRepository } from "./store-catalog.repository";
 import { StoreCatalogService, bannerUrl, categoryImageUrl, termImageUrl } from "./store-catalog.service";
@@ -118,7 +120,8 @@ export class StoreService {
     private readonly repo: StoreRepository,
     readonly catalogRepo: StoreCatalogRepository,
     // طرق الشحن + شركات الشحن (اختياري: من غيره = التوصيل القديم بس)
-    private readonly shipping?: ShippingService
+    private readonly shipping?: ShippingService,
+    private readonly sizeGuides?: StoreSizeGuideService
   ) {
     this.catalog = new StoreCatalogService(catalogRepo);
   }
@@ -193,6 +196,7 @@ export class StoreService {
       relatedIds: p.relatedIds,
       upsellIds: p.upsellIds,
       purchaseNote: p.purchaseNote,
+      sizeGuideId: p.sizeGuideId,
       status: p.status,
       active: p.active,
       featured: p.featured,
@@ -222,7 +226,8 @@ export class StoreService {
   }
 
   // كل الـ ids اللي جاية من العميل لازم تبقى بتاعة الشركة دي
-  private async checkRefs(tenantId: string, input: { categoryIds?: string[]; tagIds?: string[]; relatedIds?: string[]; upsellIds?: string[]; attributes?: ProductAttr[] }, selfId: string | null) {
+  private async checkRefs(tenantId: string, input: { categoryIds?: string[]; tagIds?: string[]; relatedIds?: string[]; upsellIds?: string[]; attributes?: ProductAttr[]; sizeGuideId?: string | null }, selfId: string | null) {
+    if (input.sizeGuideId) await this.sizeGuides?.assertOwned(tenantId, input.sizeGuideId);
     if (input.categoryIds?.length) {
       const cats = await this.catalogRepo.categories(tenantId);
       if (!input.categoryIds.every((id) => cats.some((c) => c.id === id))) throw new AppError(400, "BAD_CATEGORY", "One of the chosen categories doesn't exist.");
@@ -257,7 +262,7 @@ export class StoreService {
   // الحقول المشتركة بين الإضافة والتعديل (بما فيها الشكل القديم: comparePrice / active / categoryId)
   private productData(input: Partial<z.infer<typeof productInput>>, current: { price: number; salePrice: number | null } | null) {
     const data: Record<string, unknown> = {};
-    const copy = ["name", "type", "shortDescription", "description", "salePrice", "saleStart", "saleEnd", "sku", "stock", "lowStockAt", "backorders", "weightKg", "lengthCm", "widthCm", "heightCm", "relatedIds", "upsellIds", "purchaseNote", "featured"] as const;
+    const copy = ["name", "type", "shortDescription", "description", "salePrice", "saleStart", "saleEnd", "sku", "stock", "lowStockAt", "backorders", "weightKg", "lengthCm", "widthCm", "heightCm", "relatedIds", "upsellIds", "purchaseNote", "sizeGuideId", "featured"] as const;
     for (const k of copy) if (input[k] !== undefined) data[k] = input[k];
     if (input.price !== undefined) data.price = input.price;
     // شكل قديم: "السعر القديم" أعلى من السعر = السعر العادي، والسعر = التخفيض
@@ -371,6 +376,7 @@ export class StoreService {
       relatedIds: p.relatedIds,
       upsellIds: p.upsellIds,
       purchaseNote: p.purchaseNote,
+      sizeGuideId: p.sizeGuideId,
       // النسخة بتبدأ مسودة لحد ما التاجر يعدّلها
       status: "DRAFT",
       active: false,
@@ -430,6 +436,22 @@ export class StoreService {
       throw new AppError(400, "TOO_MANY_VARIATIONS", `That makes ${p.variations.length + missing.length} choices — the limit is ${MAX_VARIATIONS}. Use fewer values.`);
     if (missing.length) await this.catalogRepo.createVariations(tenantId, productId, missing.map((attrs) => ({ attrs, signature: signatureOf(attrs) })));
     return { added: missing.length, product: await this.product(tenantId, productId) };
+  }
+
+  // أكواد SKU تلقائية للاختيارات اللي ملهاش كود (لون + مقاس)
+  async fillSkus(tenantId: string, productId: string) {
+    const { p, resolved } = await this.variableContext(tenantId, productId);
+    const rows = missingSkus(skuBase(p), resolved, p.variations.map((v) => ({ id: v.id, attrs: readVariationAttrs(v.attrs), sku: v.sku })));
+    if (rows.length) await this.catalogRepo.setSkus(tenantId, productId, rows);
+    return { filled: rows.length, product: await this.product(tenantId, productId) };
+  }
+
+  // جدول المخزون (مقاس × لون) مرة واحدة - الرقم اللي اتغيّر بسبب بيع في نفس الوقت مابيتمسحش
+  async saveStockGrid(tenantId: string, productId: string, input: z.infer<typeof stockGridInput>) {
+    if (!(await this.repo.product(tenantId, productId))) throw new NotFoundError("Product not found");
+    let saved = 0;
+    for (const x of input.items) saved += (await this.catalogRepo.setStockIf(tenantId, productId, x.id, x.was, x.stock)).count;
+    return { saved, skipped: input.items.length - saved, product: await this.product(tenantId, productId) };
   }
 
   private async checkVariationFields(tenantId: string, productId: string, input: { photoId?: string | null; price?: number | null; salePrice?: number | null; saleStart?: Date | null; saleEnd?: Date | null }, current: { price: number | null; salePrice: number | null } | null, productPrice: number) {
@@ -666,7 +688,7 @@ export class StoreService {
       const attrs = readAttrs(p.attributes);
       const resolved = resolveAttrs(attrs, globals);
       const termIds = resolved.filter((a) => a.attributeId && (a.visible || a.forVariations)).flatMap((a) => a.options.map((o) => o.id));
-      const words = [p.name, p.sku ?? "", ...p.variations.map((v) => v.sku ?? ""), ...p.tagIds.map((t) => tags.get(t) ?? ""), ...resolved.flatMap((a) => a.options.map((o) => o.label))];
+      const words = [p.name, p.sku ?? "", ...p.variations.map((v) => v.sku ?? ""), ...p.tagIds.map((t) => tags.get(t) ?? ""), ...resolved.flatMap((a) => a.options.flatMap((o) => (o.labelAr ? [o.label, o.labelAr] : [o.label])))];
       return {
         id: p.id,
         name: p.name,
@@ -724,9 +746,10 @@ export class StoreService {
       .map((g) => ({
         id: g.id,
         name: g.name,
+        nameAr: g.nameAr ?? null,
         slug: g.slug,
         display: g.display,
-        terms: g.terms.filter((t) => used.has(t.id)).map((t) => ({ id: t.id, name: t.name, slug: t.slug, color: t.color, imageUrl: t.hasImage ? termImageUrl(slug, t.id, ctx.termImages.get(t.id)!) : null, count: used.get(t.id)! })),
+        terms: g.terms.filter((t) => used.has(t.id)).map((t) => ({ id: t.id, name: t.name, nameAr: t.nameAr ?? null, slug: t.slug, color: t.color, imageUrl: t.hasImage ? termImageUrl(slug, t.id, ctx.termImages.get(t.id)!) : null, count: used.get(t.id)! })),
       }))
       .filter((g) => g.terms.length > 0);
     const prices = items.map((it) => it.summary.minPrice).concat(items.map((it) => it.summary.maxPrice));
@@ -903,13 +926,14 @@ export class StoreService {
       // الخصائص اللي بتتختار (لون/مقاس) - بالترتيب
       choices: resolved
         .filter((a) => a.forVariations && variable)
-        .map((a) => ({ key: a.key, name: a.name, display: a.display, options: a.options.map((o) => ({ id: o.id, label: o.label, color: o.color, imageUrl: optionImage(o) })) })),
+        .map((a) => ({ key: a.key, name: a.name, nameAr: a.nameAr ?? null, display: a.display, options: a.options.map((o) => ({ id: o.id, label: o.label, labelAr: o.labelAr ?? null, color: o.color, imageUrl: optionImage(o) })) })),
       // مواصفات للعرض (الخامة...)
       specs: [
-        ...resolved.filter((a) => a.visible && !(a.forVariations && variable)).map((a) => ({ name: a.name, value: a.options.map((o) => o.label).join(", ") })),
-        ...(p.weightKg != null ? [{ name: "Weight", value: `${Number(p.weightKg)} kg` }] : []),
-        ...(p.lengthCm != null || p.widthCm != null || p.heightCm != null ? [{ name: "Dimensions", value: `${[p.lengthCm, p.widthCm, p.heightCm].map((x) => (x == null ? "—" : Number(x))).join(" × ")} cm` }] : []),
+        ...resolved.filter((a) => a.visible && !(a.forVariations && variable)).map((a) => ({ name: a.name, nameAr: a.nameAr ?? null, value: a.options.map((o) => o.label).join(", "), valueAr: a.options.map((o) => o.labelAr ?? o.label).join("، ") })),
+        ...(p.weightKg != null ? [{ name: "Weight", nameAr: "الوزن", value: `${Number(p.weightKg)} kg`, valueAr: `${Number(p.weightKg)} كجم` }] : []),
+        ...(p.lengthCm != null || p.widthCm != null || p.heightCm != null ? [{ name: "Dimensions", nameAr: "الأبعاد", value: `${[p.lengthCm, p.widthCm, p.heightCm].map((x) => (x == null ? "—" : Number(x))).join(" × ")} cm` }] : []),
       ],
+      sizeGuide: (await this.sizeGuides?.view(tenant.id, p.sizeGuideId)) ?? null,
       variations,
       photos: p.photos.map((ph) => photoUrl(slug, ph.id)),
       photoIds: p.photos.map((ph) => ph.id),
@@ -972,6 +996,7 @@ export class StoreService {
         categoryIds: p.categoryIds,
         coverPhotoId: p.photos[0]?.id ?? null,
         purchaseNote: p.purchaseNote,
+      sizeGuideId: p.sizeGuideId,
         attrs: resolveAttrs(readAttrs(p.attributes), globals),
         variations: p.variations.map(variationRow),
       }));

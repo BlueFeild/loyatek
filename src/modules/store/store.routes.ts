@@ -33,6 +33,8 @@ import {
   variationsBulkInput,
 } from "./store.logic";
 import { ATTRIBUTE_PRESET_IDS, type AttributePresetId } from "./store-catalog.logic";
+import { sizeGuideInput, stockGridInput } from "./store-sizes.logic";
+import { StoreSizeGuideRepository, StoreSizeGuideService } from "./store-size-guides.service";
 import { lookInput } from "./store-look.logic";
 import { CSV_MAX_CHARS } from "./store-csv.logic";
 import { StoreRepository } from "./store.repository";
@@ -46,7 +48,8 @@ import { shippingService } from "./shipping/shipping.wiring";
 // المتجر الإلكتروني: الراوترات بتتأكد من البيانات (zod) وتنادي الخدمة بس - المنطق في store.service.ts / store-catalog.service.ts
 const repo = new StoreRepository(prisma);
 const catalogRepo = new StoreCatalogRepository(prisma);
-export const storeService = new StoreService(repo, catalogRepo, shippingService);
+const sizeGuides = new StoreSizeGuideService(new StoreSizeGuideRepository(prisma));
+export const storeService = new StoreService(repo, catalogRepo, shippingService, sizeGuides);
 const svc = storeService;
 const cat = storeService.catalog;
 const csv = new StoreCsvService(repo, catalogRepo, cat);
@@ -97,6 +100,15 @@ storeRouter.post("/attributes/:id/terms", editors, async (req, res) => res.statu
 storeRouter.put("/attributes/:id/terms/order", editors, async (req, res) => res.json(await cat.orderTerms(tid(req), await slugOf(req), uuidParam(req.params.id), body(idOrderInput, req).ids)));
 storeRouter.patch("/attributes/:id/terms/:termId", editors, async (req, res) => res.json(await cat.updateTerm(tid(req), await slugOf(req), uuidParam(req.params.id), uuidParam(req.params.termId), body(termPatch, req))));
 storeRouter.delete("/attributes/:id/terms/:termId", editors, async (req, res) => res.json(await cat.deleteTerm(tid(req), await slugOf(req), uuidParam(req.params.id), uuidParam(req.params.termId))));
+
+// ---------- دليل المقاسات ----------
+storeRouter.get("/size-guides", async (req, res) => res.json(await sizeGuides.list(tid(req))));
+storeRouter.post("/size-guides", editors, async (req, res) => res.status(201).json(await sizeGuides.create(tid(req), body(sizeGuideInput, req))));
+storeRouter.put("/size-guides/:id", editors, async (req, res) => res.json(await sizeGuides.update(tid(req), uuidParam(req.params.id, "Size guide not found"), body(sizeGuideInput, req))));
+storeRouter.delete("/size-guides/:id", editors, async (req, res) => {
+  await sizeGuides.remove(tid(req), uuidParam(req.params.id, "Size guide not found"));
+  res.status(204).end();
+});
 
 // ---------- التاجز ----------
 storeRouter.get("/tags", async (req, res) => res.json(await cat.tags(tid(req))));
@@ -160,6 +172,8 @@ storeRouter.put("/products/:id/photos/order", editors, async (req, res) => res.j
 storeRouter.delete("/products/:id/photos/:photoId", editors, async (req, res) => res.json(await svc.deletePhoto(tid(req), uuidParam(req.params.id, "Product not found"), uuidParam(req.params.photoId, "Photo not found"))));
 // الاختيارات
 storeRouter.post("/products/:id/variations/generate", editors, async (req, res) => res.json(await svc.generateVariations(tid(req), uuidParam(req.params.id, "Product not found"))));
+storeRouter.post("/products/:id/variations/skus", editors, async (req, res) => res.json(await svc.fillSkus(tid(req), uuidParam(req.params.id, "Product not found"))));
+storeRouter.put("/products/:id/variations/stock", editors, async (req, res) => res.json(await svc.saveStockGrid(tid(req), uuidParam(req.params.id, "Product not found"), body(stockGridInput, req))));
 storeRouter.post("/products/:id/variations/bulk", editors, async (req, res) => res.json(await svc.bulkVariations(tid(req), uuidParam(req.params.id, "Product not found"), body(variationsBulkInput, req))));
 storeRouter.post("/products/:id/variations", editors, async (req, res) => res.status(201).json(await svc.addVariation(tid(req), uuidParam(req.params.id, "Product not found"), body(variationInput, req))));
 storeRouter.patch("/products/:id/variations/:vid", editors, async (req, res) => res.json(await svc.updateVariation(tid(req), uuidParam(req.params.id, "Product not found"), uuidParam(req.params.vid, "Choice not found"), body(variationPatch, req))));

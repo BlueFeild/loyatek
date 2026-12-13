@@ -2,7 +2,7 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 
 // Prisma بتاع الكتالوج (أقسام، خصائص + قيمها، تاجز، اختيارات، كوبونات، سلايدر) - كل استعلام متفلتر بالـ tenantId
 export type Tx = Prisma.TransactionClient;
-const TERM_META = { id: true, attributeId: true, name: true, slug: true, color: true, sortOrder: true } as const;
+const TERM_META = { id: true, attributeId: true, name: true, nameAr: true, code: true, slug: true, color: true, sortOrder: true } as const;
 
 export class StoreCatalogRepository {
   constructor(private readonly db: PrismaClient) {}
@@ -69,7 +69,7 @@ export class StoreCatalogRepository {
   attribute(tenantId: string, id: string) {
     return this.db.storeAttribute.findFirst({ where: { id, tenantId }, include: { terms: { select: TERM_META, orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }] } } });
   }
-  async createAttribute(tenantId: string, data: { name: string; slug: string; display: string }) {
+  async createAttribute(tenantId: string, data: { name: string; nameAr?: string | null; slug: string; display: string }) {
     const last = await this.db.storeAttribute.aggregate({ where: { tenantId }, _max: { sortOrder: true } });
     return this.db.storeAttribute.create({ data: { ...data, tenantId, sortOrder: (last._max.sortOrder ?? -1) + 1 } });
   }
@@ -85,7 +85,7 @@ export class StoreCatalogRepository {
   term(tenantId: string, id: string) {
     return this.db.storeAttributeTerm.findFirst({ where: { id, tenantId }, select: TERM_META });
   }
-  async createTerm(tenantId: string, attributeId: string, data: { name: string; slug: string; color?: string | null; imageDataUrl?: string | null }) {
+  async createTerm(tenantId: string, attributeId: string, data: { name: string; nameAr?: string | null; code?: string | null; slug: string; color?: string | null; imageDataUrl?: string | null }) {
     const last = await this.db.storeAttributeTerm.aggregate({ where: { tenantId, attributeId }, _max: { sortOrder: true } });
     return this.db.storeAttributeTerm.create({ data: { ...data, tenantId, attributeId, sortOrder: (last._max.sortOrder ?? -1) + 1 } });
   }
@@ -155,6 +155,13 @@ export class StoreCatalogRepository {
   }
   updateVariation(tenantId: string, productId: string, id: string, data: Prisma.StoreProductVariationUpdateManyMutationInput) {
     return this.db.storeProductVariation.updateMany({ where: { id, tenantId, productId }, data });
+  }
+  // المخزون بيتغير بس لو لسه نفس الرقم اللي التاجر شافه
+  setStockIf(tenantId: string, productId: string, id: string, was: number | null, stock: number | null) {
+    return this.db.storeProductVariation.updateMany({ where: { id, tenantId, productId, stock: was }, data: { stock } });
+  }
+  setSkus(tenantId: string, productId: string, rows: { id: string; sku: string }[]) {
+    return this.db.$transaction(rows.map((r) => this.db.storeProductVariation.updateMany({ where: { id: r.id, tenantId, productId }, data: { sku: r.sku } })));
   }
   updateVariations(tenantId: string, productId: string, ids: string[], data: Prisma.StoreProductVariationUpdateManyMutationInput) {
     return this.db.storeProductVariation.updateMany({ where: { id: { in: ids }, tenantId, productId }, data });
