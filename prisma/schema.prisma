@@ -1530,6 +1530,9 @@ model WhatsappMessage {
   campaignId    String?
   // رقم الشركة اللي الرسالة وصلت عليه / اتبعتت منه (phone number id عند Meta) - null = قبل الأرقام المتعددة
   phoneNumberId String?
+  // زر الرد السريع الذي ضغطه العميل على هذه الرسالة (Meta لا ترسل ضغطات روابط URL)
+  clickedButton String?
+  clickedAt     DateTime?
   createdAt     DateTime @default(now())
 
   @@index([tenantId, contactPhone, createdAt])
@@ -2938,6 +2941,8 @@ model WaLoginSettings {
   templateLang     String   @default("en")
   // لو الواتساب ماوصلش: نبعت الكود SMS من رصيد الـ SMS
   smsFallback      Boolean  @default(false)
+  // تدفقات الحساب المفعّلة على موقع التاجر: login, reset_password
+  flows            String[] @default(["login", "reset_password"])
   updatedAt        DateTime @default(now()) @updatedAt
 
   @@map("wa_login_settings")
@@ -2957,6 +2962,8 @@ model WaLoginCode {
   source    String    @default("api")
   // whatsapp | sms (اتبعت إزاي فعلًا)
   channel   String    @default("whatsapp")
+  // login | reset_password | booking (سبب طلب الكود)
+  purpose   String    @default("login")
   createdAt DateTime  @default(now())
 
   @@index([tenantId, phone, createdAt])
@@ -3884,4 +3891,57 @@ model ContentTranslation {
 
   @@unique([tenantId, lang, sourceHash])
   @@map("content_translations")
+}
+
+// مكتبة وسائط واتساب (2026-12-15): صور وفيديوهات التاجر لاستخدامها في الحملات والألبومات
+model WhatsappMedia {
+  id        String   @id @default(uuid())
+  tenantId  String
+  kind      String // image | video
+  name      String
+  mimeType  String
+  size      Int
+  data      Bytes
+  createdAt DateTime @default(now())
+
+  @@index([tenantId, createdAt])
+  @@map("whatsapp_media")
+}
+
+// طلب تسجيل اسم مرسل (Sender ID) - تراجعه إدارة المنصة
+model SmsSenderRequest {
+  id          String    @id @default(uuid())
+  tenantId    String
+  name        String
+  companyName String
+  crNumber    String
+  phone       String?
+  usage       String    @default("both") // both | otp | marketing
+  document    Bytes?
+  docMime     String?
+  docName     String?
+  status      String    @default("PENDING") // PENDING | APPROVED | REJECTED
+  note        String?
+  createdAt   DateTime  @default(now())
+  reviewedAt  DateTime?
+
+  @@index([tenantId, createdAt])
+  @@index([status])
+  @@map("sms_sender_requests")
+}
+
+// أكواد التحقق عبر SMS من موقع التاجر (API) - نخزن الـ hash فقط
+model SmsOtpCode {
+  id        String    @id @default(uuid())
+  tenantId  String
+  phone     String
+  purpose   String    @default("confirm_account") // confirm_account | forgot_password | confirm_payment
+  codeHash  String
+  expiresAt DateTime
+  attempts  Int       @default(0)
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([tenantId, phone, createdAt])
+  @@map("sms_otp_codes")
 }
