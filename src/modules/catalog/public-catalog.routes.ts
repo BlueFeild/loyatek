@@ -7,8 +7,7 @@ import { isSoldOut } from "./menu-hours";
 import { AppError } from "../../core/errors";
 import { Prisma } from "@prisma/client";
 import { isModuleLive } from "../../utils/platform-config";
-import { getTenantPaymentMethods } from "../checkout/myfatoorah";
-import { publicPaymentMethods } from "../payment-settings/payment-methods";
+import { getPublicPaymentMethods } from "../checkout/myfatoorah";
 import { getRates, isCurrencyCode, rateFor } from "../../utils/money";
 import { zodMessage } from "../../utils/validation";
 import { SlidingWindowLimiter, envNumber } from "../../utils/rate-limit";
@@ -41,7 +40,7 @@ publicCatalogRouter.get("/:slug/settings", async (req, res) => {
 
   const settings = await getOrCreateCatalogSettings(tenant.id);
   // طرق الدفع اللي العميل يختار منها (من غير اللينكات نفسها)
-  const paymentMethods = publicPaymentMethods(await getTenantPaymentMethods(tenant.id));
+  const paymentMethods = await getPublicPaymentMethods(tenant.id);
   // إيميل التاجر ورقم واتساب المطبخ وقوالب الرسايل ماتطلعش للعامة
   const { merchantEmail: _e, kitchenWhatsapp: _k, waMerchantTemplate: _m, waCustomerTemplate: _c, posLink: _p, openingHours, ordersPausedUntil: _pu, timezone: _tz, ...publicSettings } = settings;
   // بياخد طلبات دلوقتي؟ (مقفول / إيقاف مؤقت + إمتى يفتح)

@@ -5,12 +5,12 @@ import type { z } from "zod";
 import { AppError, NotFoundError } from "../../core/errors";
 import { createNotification } from "../notifications/notifications.service";
 import { isValidEmail, sendEmail } from "../../utils/email";
-import { formatUsdAs, getRates, getTenantMoney, isCurrencyCode, payableAmount, rateFor } from "../../utils/money";
+import { formatUsdAs, getRates, getTenantMoney, isCurrencyCode, rateFor } from "../../utils/money";
 import { isModuleLive } from "../../utils/platform-config";
 import { todayKeyInTimezone } from "../../utils/calendarDate";
 import { zonedDateHourToUtc } from "../../utils/timezone";
 import { checkTenantMyFatoorahPaymentStatus, getTenantPaymentMethods, paymentInvoiceMatch, startTenantPayment, verifyTenantGatewayPayment } from "../checkout/myfatoorah";
-import { confirmsOnOrder, isAutoGateway, pickPaymentMethod, publicPaymentMethods, shortReference, type PaymentMethod } from "../payment-settings/payment-methods";
+import { buildPaymentLink, chargeFor, confirmsOnOrder, isAutoGateway, pickPaymentMethod, publicPaymentMethods, shortReference, type PaymentMethod } from "../payment-settings/payment-methods";
 import { MAX_PHOTOS, MAX_PRODUCTS, canChangeStatus, decodeDataUrl, readAreas, type CheckoutInput, type OrderStatus, type QuoteInput } from "./store.logic";
 import type { productInput, productPatch, settingsInput, variationInput, variationPatch, variationsBulkInput } from "./store.logic";
 import {
@@ -774,7 +774,7 @@ export class StoreService {
       hasCoupons: coupons.some((c) => c.active && (!c.expiresAt || c.expiresAt > now)),
       currency,
       rate: rateFor(currency, rates),
-      paymentMethods: publicPaymentMethods(methods),
+      paymentMethods: publicPaymentMethods(methods, await getTenantMoney(tenant.id)),
       categories: this.categoryTree(ctx.categories, counts, slug, ctx.catImages).filter((c) => c.count > 0),
       tags: tags.filter((t) => items.some((it) => it.tagIds.includes(t.id))).map((t) => ({ id: t.id, name: t.name, slug: t.slug })),
       filters,
@@ -1139,7 +1139,8 @@ export class StoreService {
       if (!method) throw new AppError(400, "BAD_PAYMENT_METHOD", "Please choose one of the available payment methods.");
     }
     const money = ctx.money;
-    const payAmount = payableAmount(quote.total, money.currency, money.rates);
+    const charge = chargeFor(method, quote.total, money);
+    const payAmount = charge.amount;
     const lowAlerts: string[] = [];
     const byId = new Map(ctx.products.map((p) => [p.id, p]));
     const thresholds = new Map((await this.repo.productsByIds(tenant.id, [...byId.keys()])).map((p) => [p.id, p.lowStockAt ?? DEFAULT_LOW_STOCK]));
@@ -1216,7 +1217,7 @@ export class StoreService {
             taxIncluded: quote.taxIncluded,
             taxLabel: quote.taxLabel,
             total: quote.total,
-            currency: money.currency,
+            currency: charge.currency,
             payableAmount: payAmount,
             status: "NEW",
             paymentStatus: quote.total <= 0 ? "NOT_REQUIRED" : "UNPAID",
@@ -1242,7 +1243,7 @@ export class StoreService {
     if (method && (method.type === "LINK" || method.type === "MYFATOORAH" || method.type === "SKIPCASH")) {
       const pay = await startTenantPayment(tenant.id, method, {
         amount: payAmount,
-        currency: money.currency,
+        currency: charge.currency,
         customer: { name: input.customerName, phone: input.customerPhone, email: input.customerEmail ?? null },
         redirectionUrl: `${frontendBase}/shop/${slug}/order/${order.id}`,
         reference: shortReference(order.id),
@@ -1285,7 +1286,7 @@ export class StoreService {
       await sendEmail(
         s.merchantEmail,
         `New order #${order.number} — ${order.customerName} · ${total}`,
-        `New order #${order.number} from ${order.customerName} (${order.customerPhone})\n${how}${order.address ? `\n${order.address}` : ""}\n\n${lines}\n${extra ? `\n${extra}` : ""}\nTotal: ${total}\nPayment: ${order.paymentMethodLabel ?? "—"}${order.note ? `\n\nNote: ${order.note}` : ""}`
+        `New order #${order.number} from ${order.customerName} (${order.customerPhone})\n${how}${order.address ? `\n${order.address}` : ""}\n\n${lines}\n${extra ? `\n${extra}` : ""}\nTotal: ${total}\nPayment: ${order.paymentMethodLabel ?? "—"}${order.paymentStatus === "UNPAID" && order.paymentMethodLabel && !confirmsOnOrder(order.paymentMethodType) ? ` — not confirmed yet. Expected: ${order.currency ?? ""} ${Number(order.payableAmount ?? 0)}, reference ${shortReference(order.id)}. Check your account, then press "Mark paid".` : ""}${order.note ? `\n\nNote: ${order.note}` : ""}`
       ).catch(() => {});
     }
   }
@@ -1334,6 +1335,7 @@ export class StoreService {
         amount: num(o.payableAmount),
         currency: o.currency,
         reference: shortReference(o.id),
+        payUrl: m?.type === "INSTAPAY" && m.url ? buildPaymentLink(m.url, num(o.payableAmount) ?? 0, shortReference(o.id)) : null,
         paysOnDelivery: confirmsOnOrder(o.paymentMethodType),
         paymentUrl: o.paymentStatus === "UNPAID" && o.status !== "CANCELLED" ? o.myFatoorahPaymentUrl : null,
       };

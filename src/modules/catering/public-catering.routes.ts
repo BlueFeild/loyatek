@@ -8,8 +8,7 @@ import { readCatering } from "../catalog/catering";
 import { createOrder, confirmOrderPaymentIfPaid, getOrCreateCatalogSettings } from "../catalog/catalog.service";
 import { readOptionGroups, pickedOptionsSchema } from "../catalog/menu-options";
 import { publicMenuItem } from "../catalog/menu-pricing";
-import { getTenantPaymentMethods } from "../checkout/myfatoorah";
-import { publicPaymentMethods } from "../payment-settings/payment-methods";
+import { getPublicPaymentMethods } from "../checkout/myfatoorah";
 import { getRates, isCurrencyCode, rateFor } from "../../utils/money";
 import { zodMessage } from "../../utils/validation";
 import { SlidingWindowLimiter, envNumber } from "../../utils/rate-limit";
@@ -42,7 +41,7 @@ publicCateringRouter.get("/:slug", async (req, res) => {
   res.json({
     tenantId: tenant.id, brandName, logoDataUrl: settings.brandLogoDataUrl, themeColor: settings.themeColor,
     currency, rate: rateFor(currency, rates),
-    paymentRequired: settings.paymentRequired, paymentMethods: publicPaymentMethods(await getTenantPaymentMethods(tenant.id)),
+    paymentRequired: settings.paymentRequired, paymentMethods: await getPublicPaymentMethods(tenant.id),
     whatsappLogin: { required: await needsWaLogin(tenant, "catering") },
     packages: items.map(({ soldOutUntil: _su, ...i }) => ({ ...publicMenuItem(i, now), options: readOptionGroups(i.options), catering: readCatering(i.catering) })),
   });

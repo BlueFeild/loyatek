@@ -42,7 +42,7 @@ describe("طرق الدفع المتعددة للتاجر", () => {
 
   it("الصفحة العامة مابتكشفش اللينك نفسه", () => {
     const pub = publicPaymentMethods([{ id: "l", type: "LINK", label: "Tap", url: "https://tap.company/pay" }]);
-    expect(pub).toEqual([{ id: "l", type: "LINK", label: "Tap", details: null }]);
+    expect(pub).toMatchObject([{ id: "l", type: "LINK", label: "Tap", details: null }]);
     expect(JSON.stringify(pub)).not.toContain("tap.company");
   });
 

@@ -1,7 +1,7 @@
 import crypto from "crypto";
 import { z } from "zod";
 import { AppError, NotFoundError, ValidationError } from "../../core/errors";
-import { confirmsOnOrder, pickPaymentMethod, shortReference, type PaymentMethod } from "../payment-settings/payment-methods";
+import { confirmsOnOrder, isTransfer, paymentInstructionsFor, pickPaymentMethod, shortReference, type PaymentMethod } from "../payment-settings/payment-methods";
 import { allSeats, applyEventLayoutChanges, layoutSchema, priceSeats, readLayout, seatLabel, SeatLayoutError, tierSchema, type SeatLayout } from "./seat-layout";
 import { ACTIVE_ORDER, type SeatEventRow, type SeatOrderRow, type SeatRepository } from "./seat.repository";
 import { earlyBirdActive, priceOrder, promoAppliesTo, promoProblem, type PromoRule } from "./seat-pricing";
@@ -28,7 +28,10 @@ import {
 export interface SeatPayments {
   methods(tenantId: string): Promise<PaymentMethod[]>;
   // المبلغ بالدولار -> المبلغ اللي العميل يدفعه بعملة الشركة
-  payable(tenantId: string, usd: number): Promise<{ amount: number; currency: string }>;
+  // (أو بعملة طريقة الدفع لو ليها عملة خاصة)
+  payable(tenantId: string, usd: number, method?: { currency?: string } | null): Promise<{ amount: number; currency: string }>;
+  // التاجر يتبلّغ إن فيه تحويل محتاج مراجعة
+  awaitingTransfer?(orderId: string): void;
   start(
     tenantId: string,
     method: PaymentMethod,
@@ -524,14 +527,16 @@ export class SeatBookingService {
       throw new AppError(410, "HOLD_EXPIRED", "Your seats were released because time ran out — please pick them again.");
     }
 
-    const pay = paymentOn ? await this.payments.payable(tenantId, amount) : null;
-    const instructions = method && pay ? { type: method.type, label: method.label, details: method.details ?? null, amount: pay.amount, currency: pay.currency, reference: shortReference(order.id) } : null;
+    const pay = paymentOn ? await this.payments.payable(tenantId, amount, method) : null;
+    const instructions = method && pay ? paymentInstructionsFor(method, pay, order.id) : null;
+    if (pay) await this.repo.transition(order.id, {}, { payAmount: pay.amount, payCurrency: pay.currency });
 
     if (confirmedNow) {
       await this.notifyConfirmed(updated);
       return { order: publicOrder(updated, this.cat(event)), paymentUrl: null, paymentInstructions: instructions };
     }
-    if (method!.type === "BANK_TRANSFER") return { order: publicOrder(updated, this.cat(event)), paymentUrl: null, paymentInstructions: instructions };
+    if (isTransfer(method!.type) || method!.type === "LINK") this.payments.awaitingTransfer?.(order.id);
+    if (isTransfer(method!.type)) return { order: publicOrder(updated, this.cat(event)), paymentUrl: null, paymentInstructions: instructions };
 
     const started = await this.payments.start(tenantId, method!, {
       amount: pay!.amount,
@@ -782,7 +787,7 @@ export class SeatBookingService {
     try {
       const event = await this.repo.findEvent(order.tenantId, order.eventId);
       if (!event) return;
-      const pay = Number(order.amount) > 0 ? await this.payments.payable(order.tenantId, Number(order.amount)) : null;
+      const pay = Number(order.amount) <= 0 ? null : order.payAmount != null && order.payCurrency ? { amount: Number(order.payAmount), currency: order.payCurrency } : await this.payments.payable(order.tenantId, Number(order.amount));
       await this.notifier.confirmed(this.ticketInfo(order, event, pay ? `${pay.currency} ${pay.amount}` : null));
     } catch (err) {
       // الإشعار مايوقفش الحجز نفسه

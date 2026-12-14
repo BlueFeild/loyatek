@@ -28,6 +28,7 @@ import { publicOrderStatusRouter } from "./modules/catalog/public-order-status.r
 import { publicBookingRouter } from "./modules/booking/public-booking.routes";
 import { publicSeatsRouter, seatsRouter } from "./modules/seats/seat.routes";
 import { promoRouter, publicPromoRouter } from "./modules/promo/promo.routes";
+import { paymentProofRouter, publicPaymentProofRouter } from "./modules/payment-proof/payment-proof.routes";
 import { propertiesRouter, publicPropertiesRouter } from "./modules/properties/properties.routes";
 import { websiteRouter, publicWebsiteRouter } from "./modules/website/website.routes";
 import { websiteDomainRouter, publicWebsiteHostRouter } from "./modules/website/website-domains.routes";
@@ -157,6 +158,8 @@ app.use("/api/public/booking", publicBookingRouter);
 app.use("/api/public/seats", publicSeatsRouter);
 app.use("/api/promo-codes", promoRouter);
 app.use("/api/public/promo", publicPromoRouter);
+app.use("/api/public/payment-proof", publicPaymentProofRouter);
+app.use("/api/payment-proofs", paymentProofRouter);
 app.use("/api/properties", propertiesRouter);
 app.use("/api/public/properties", publicPropertiesRouter);
 app.use("/api/website/domain", websiteDomainRouter);

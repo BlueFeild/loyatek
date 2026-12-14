@@ -1,6 +1,8 @@
 import { prisma } from "../../config/db";
 import { getTenantPaymentMethods, startTenantPayment, verifyTenantGatewayPayment } from "../checkout/myfatoorah";
-import { getTenantMoney, payableAmount } from "../../utils/money";
+import { getTenantMoney } from "../../utils/money";
+import { chargeFor } from "../payment-settings/payment-methods";
+import { notifyAwaitingTransfer } from "../payment-proof/payment-proof.wiring";
 import { getOrCreateWhatsappSettings, recordWhatsappMessage, sendWhatsappTextMessage } from "../whatsapp/whatsapp.service";
 import { createNotification } from "../notifications/notifications.service";
 import { isValidEmail, sendEmail } from "../../utils/email";
@@ -13,9 +15,11 @@ export class TenantSeatPayments implements SeatPayments {
   methods(tenantId: string) {
     return getTenantPaymentMethods(tenantId);
   }
-  async payable(tenantId: string, usd: number) {
-    const money = await getTenantMoney(tenantId);
-    return { amount: payableAmount(usd, money.currency, money.rates), currency: money.currency };
+  async payable(tenantId: string, usd: number, method?: { currency?: string } | null) {
+    return chargeFor(method, usd, await getTenantMoney(tenantId));
+  }
+  awaitingTransfer(orderId: string) {
+    notifyAwaitingTransfer("seat", orderId);
   }
   start(tenantId: string, method: Parameters<typeof startTenantPayment>[1], input: Parameters<typeof startTenantPayment>[2]) {
     return startTenantPayment(tenantId, method, input);

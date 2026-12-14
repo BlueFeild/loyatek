@@ -5,8 +5,7 @@ import { requireModule } from "../../middleware/module-access";
 import { container } from "../../core/container";
 import { prisma } from "../../config/db";
 import { isModuleLive } from "../../utils/platform-config";
-import { getTenantPaymentMethods } from "../checkout/myfatoorah";
-import { publicPaymentMethods } from "../payment-settings/payment-methods";
+import { getPublicPaymentMethods } from "../checkout/myfatoorah";
 import { getRates, isCurrencyCode, rateFor } from "../../utils/money";
 import { zodMessage } from "../../utils/validation";
 import { checkoutInput, eventInput, eventPatch, venueInput } from "./seat-booking.service";
@@ -180,7 +179,7 @@ publicSeatsRouter.get("/:slug/events/:id", async (req, res) => {
     business: await business(tenant.id),
     currency,
     rate: rateFor(currency, await getRates()),
-    paymentMethods: publicPaymentMethods(await getTenantPaymentMethods(tenant.id)),
+    paymentMethods: await getPublicPaymentMethods(tenant.id),
     whatsappLogin: { required: await needsWaLogin(tenant, "tickets") },
   });
 });

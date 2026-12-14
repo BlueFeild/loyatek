@@ -1,5 +1,6 @@
 import { randomUUID } from "crypto";
 import { z } from "zod";
+import { CURRENCY_CODES, payableAmount, rateFor, type Rates } from "../../utils/money";
 
 // طرق الدفع اللي التاجر بيعرضها لعملاءه - ممكن أكتر من طريقة مع بعض،
 // والعميل بيختار وهو بيحجز/بيطلب:
@@ -7,11 +8,13 @@ import { z } from "zod";
 //  - MYFATOORAH: دفع أونلاين بمفتاح التاجر، والتأكيد تلقائي (للتجار القدام - لسه شغالة)
 //  - LINK: لينك دفع من أي مزوّد (SADAD / Dibsy / Tap / PayTabs / Stripe...)
 //  - BANK_TRANSFER: تحويل بنكي / Fawran / محفظة - بنعرض البيانات للعميل
+//  - FAWRAN: «فورًا» (قطر) - رقم/اسم مستعار + اسم الحساب، والعميل بيحوّل ويرفع صورة التحويل
+//  - INSTAPAY: إنستا باي (مصر) - لينك أو عنوان الدفع، وبنفس طريقة فورًا
 //  - CASH: كاش عند الوصول أو الاستلام - الحجز/الأوردر بيتأكد فورًا
 //  - CASH_OR_TRANSFER: اختيار واحد مدموج - العميل بيدفع كاش أو تحويل (براحته)
 //    عند الوصول/الاستلام؛ بنعرضله بيانات التحويل، والحجز/الأوردر بيتأكد فورًا زي الكاش
 // كل الطرق ماعدا SkipCash و MyFatoorah التاجر بيأكد فيها الدفع بنفسه بزرار "Mark paid"
-export const PAYMENT_METHOD_TYPES = ["SKIPCASH", "MYFATOORAH", "LINK", "BANK_TRANSFER", "CASH", "CASH_OR_TRANSFER"] as const;
+export const PAYMENT_METHOD_TYPES = ["SKIPCASH", "MYFATOORAH", "LINK", "BANK_TRANSFER", "FAWRAN", "INSTAPAY", "CASH", "CASH_OR_TRANSFER"] as const;
 export type PaymentMethodType = (typeof PAYMENT_METHOD_TYPES)[number];
 
 // الدفع بيحصل في المكان (كاش، أو كاش/تحويل) - الحجز/الأوردر بيتأكد فورًا
@@ -25,12 +28,19 @@ export function isAutoGateway(type: string | null | undefined): boolean {
   return type === "SKIPCASH" || type === "MYFATOORAH";
 }
 
+// تحويل: العميل بيشوف بيانات الحساب ويحوّل من موبايله، والحجز/الأوردر بيستنى التاجر يدوس "Mark paid"
+export function isTransfer(type: string | null | undefined): boolean {
+  return type === "BANK_TRANSFER" || type === "FAWRAN" || type === "INSTAPAY";
+}
+
 export interface PaymentMethod {
   id: string;
   type: PaymentMethodType;
   label: string;
   url?: string;
   details?: string;
+  // عملة الدفع بالطريقة دي (InstaPay = جنيه، فورًا = ريال). مش موجودة = عملة الشركة
+  currency?: (typeof CURRENCY_CODES)[number];
 }
 
 export const MAX_PAYMENT_METHODS = 10;
@@ -56,10 +66,12 @@ const methodSchema = z
     label: z.string().trim().min(1).max(60),
     url: httpsPaymentUrl.optional(),
     details: z.string().trim().max(500).optional(),
+    currency: z.enum(CURRENCY_CODES).nullish().transform((c) => c ?? undefined),
   })
   .superRefine((m, ctx) => {
     if (m.type === "LINK" && !m.url) ctx.addIssue({ code: "custom", path: ["url"], message: "A payment link needs its https:// link" });
-    if ((m.type === "BANK_TRANSFER" || m.type === "CASH_OR_TRANSFER") && !m.details)
+    if (m.type === "INSTAPAY" && !m.url && !m.details) ctx.addIssue({ code: "custom", path: ["details"], message: "Add your InstaPay link or address" });
+    if ((m.type === "BANK_TRANSFER" || m.type === "FAWRAN" || m.type === "CASH_OR_TRANSFER") && !m.details)
       ctx.addIssue({ code: "custom", path: ["details"], message: "Add the account details your customers transfer to" });
   });
 
@@ -75,8 +87,10 @@ export function normalizePaymentMethods(input: z.infer<typeof paymentMethodsInpu
     const id = m.id && !seen.has(m.id) ? m.id : randomUUID();
     seen.add(id);
     const out: PaymentMethod = { id, type: m.type, label: m.label };
-    if (m.type === "LINK") out.url = m.url;
-    if ((m.type === "BANK_TRANSFER" || m.type === "CASH" || m.type === "CASH_OR_TRANSFER") && m.details) out.details = m.details;
+    if ((m.type === "LINK" || m.type === "INSTAPAY") && m.url) out.url = m.url;
+    // SkipCash / MyFatoorah: العملة بتتحدد من البوابة نفسها
+    if (m.currency && !isAutoGateway(m.type)) out.currency = m.currency;
+    if ((isTransfer(m.type) || m.type === "CASH" || m.type === "CASH_OR_TRANSFER") && m.details) out.details = m.details;
     return out;
   });
 }
@@ -115,8 +129,33 @@ export function resolvePaymentMethods(settings: PaymentSettingsLike): PaymentMet
 
 // اللي العميل يشوفه في الصفحة العامة: من غير اللينك نفسه (بيتبعتله بعد
 // ما الحجز/الأوردر يتحفظ ومعاه رقم المرجع الصح)
-export function publicPaymentMethods(methods: PaymentMethod[]) {
-  return methods.map((m) => ({ id: m.id, type: m.type, label: m.label, details: m.details ?? null }));
+// money موجودة = بنرجّع كمان العملة المختلفة وسعرها (عشان الصفحة تعرض "ستدفع 1,320 جنيه" قبل التأكيد)
+export function publicPaymentMethods(methods: PaymentMethod[], money?: { currency: string; rates: Rates }) {
+  return methods.map((m) => {
+    const other = money && m.currency && m.currency !== money.currency ? m.currency : null;
+    return { id: m.id, type: m.type, label: m.label, details: m.details ?? null, currency: other, rate: other ? rateFor(other, money!.rates) : null };
+  });
+}
+
+// المبلغ اللي العميل يدفعه فعلًا بالطريقة دي (بعملة الطريقة، أو عملة الشركة)
+export function chargeFor(method: { currency?: string } | null | undefined, usd: number, money: { currency: string; rates: Rates }) {
+  const currency = method?.currency ?? money.currency;
+  return { amount: payableAmount(usd, currency, money.rates), currency };
+}
+
+// تعليمات الدفع اللي العميل بيشوفها بعد الحجز/الطلب (مصدر واحد لكل الخدمات)
+export function paymentInstructionsFor(method: PaymentMethod, charge: { amount: number; currency: string }, id: string) {
+  const reference = shortReference(id);
+  return {
+    type: method.type,
+    label: method.label,
+    details: method.details ?? null,
+    amount: charge.amount,
+    currency: charge.currency,
+    reference,
+    // InstaPay: زرار "ادفع الآن" بيفتح اللينك
+    payUrl: method.type === "INSTAPAY" && method.url ? buildPaymentLink(method.url, charge.amount, reference) : null,
+  };
 }
 
 // العميل اختار طريقة - لو مابعتش اختيار (أو داشبورد التاجر نفسه) بناخد

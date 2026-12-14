@@ -6,8 +6,9 @@ import { sendOrderReceivedTemplate } from "./order-whatsapp";
 import { renderMessageTemplate } from "../../utils/messageTemplate";
 import { createNotification } from "../notifications/notifications.service";
 import { startTenantPayment, getTenantPaymentMethods, verifyTenantGatewayPayment } from "../checkout/myfatoorah";
-import { confirmsOnOrder, pickPaymentMethod, shortReference, type PaymentMethod } from "../payment-settings/payment-methods";
-import { formatUsdAs, getTenantMoney, payableAmount } from "../../utils/money";
+import { chargeFor, confirmsOnOrder, isTransfer, paymentInstructionsFor, pickPaymentMethod, type PaymentMethod } from "../payment-settings/payment-methods";
+import { formatUsdAs, getTenantMoney } from "../../utils/money";
+import { notifyAwaitingTransfer } from "../payment-proof/payment-proof.wiring";
 import { isValidEmail, sendEmail } from "../../utils/email";
 import { emitEvent } from "../integrations/events";
 import { orderEventData } from "../integrations/event-data";
@@ -309,8 +310,10 @@ async function createOrderInner(input: CreateOrderInput) {
 
   // الإجمالي متخزن بالدولار - العميل بيدفع بعملة الشركة بسعر الصرف الحالي
   const money = await getTenantMoney(input.tenantId);
-  const payAmount = payableAmount(totalAmount, money.currency, money.rates);
-  const paymentInstructions = { type: method.type, label: method.label, details: method.details ?? null, amount: payAmount, currency: money.currency, reference: shortReference(order.id) };
+  // (أو بعملة طريقة الدفع نفسها لو التاجر محددها)
+  const charge = chargeFor(method, totalAmount, money);
+  const paymentInstructions = paymentInstructionsFor(method, charge, order.id);
+  await prisma.catalogOrder.update({ where: { id: order.id }, data: { payAmount: charge.amount, payCurrency: charge.currency } });
 
   // كاش عند الاستلام: الأوردر بيروح للمطبخ فورًا، والتاجر يدوس
   // "Mark paid" لما يستلم الفلوس
@@ -320,15 +323,16 @@ async function createOrderInner(input: CreateOrderInput) {
   }
 
   // تحويل بنكي: الأوردر مستني لحد ما التاجر يأكد إن التحويل وصل
-  if (method.type === "BANK_TRANSFER") {
+  if (isTransfer(method.type)) {
+    notifyAwaitingTransfer("menu", order.id);
     return { ...order, paymentUrl: null, paymentError: null, paymentInstructions };
   }
 
   // MyFatoorah أو لينك دفع - الأوردر محفوظ فعليًا بحالة AWAITING_PAYMENT،
   // وميوصلش إشعار للمطبخ إلا بعد ما الدفع يتأكد
   const payment = await startTenantPayment(input.tenantId, method, {
-    amount: payAmount,
-    currency: money.currency,
+    amount: charge.amount,
+    currency: charge.currency,
     redirectionUrl: `${input.redirectionUrlBase ?? ""}?orderId=${order.id}`,
     reference: order.id,
     customer: { name: input.customerName, phone: input.customerPhone },
@@ -346,6 +350,7 @@ async function createOrderInner(input: CreateOrderInput) {
     include: { items: true },
   });
 
+  if (method.type === "LINK") notifyAwaitingTransfer("menu", order.id);
   return { ...updated, paymentUrl: payment.paymentUrl, paymentError: null, paymentInstructions: null };
 }
 

@@ -944,6 +944,9 @@ model Booking {
   // CASH) واسمها وقت الحجز - عشان التاجر يعرف يستلم الفلوس إزاي
   paymentMethodType    String?
   paymentMethodLabel   String?
+  // المبلغ اللي العميل اتطلب منه فعلًا بعملة طريقة الدفع (مثلًا 1320 EGP)
+  payAmount            Decimal?          @db.Decimal(18, 3)
+  payCurrency          String?
   myFatoorahInvoiceId  String?
   myFatoorahPaymentId  String?
   myFatoorahPaymentUrl String?           @db.Text
@@ -1046,6 +1049,9 @@ model SeatOrder {
   paymentStatus        PaymentGateStatus @default(NOT_REQUIRED)
   paymentMethodType    String?
   paymentMethodLabel   String?
+  // المبلغ اللي العميل اتطلب منه فعلًا بعملة طريقة الدفع (مثلًا 1320 EGP)
+  payAmount            Decimal?          @db.Decimal(18, 3)
+  payCurrency          String?
   myFatoorahInvoiceId  String?
   myFatoorahPaymentId  String?
   myFatoorahPaymentUrl String?           @db.Text
@@ -1414,6 +1420,9 @@ model CatalogOrder {
   // طريقة الدفع اللي العميل اختارها واسمها وقت الطلب
   paymentMethodType    String?
   paymentMethodLabel   String?
+  // المبلغ اللي العميل اتطلب منه فعلًا بعملة طريقة الدفع (مثلًا 1320 EGP)
+  payAmount            Decimal?          @db.Decimal(18, 3)
+  payCurrency          String?
   myFatoorahInvoiceId  String?
   myFatoorahPaymentId  String?
   myFatoorahPaymentUrl String?           @db.Text
@@ -3845,4 +3854,20 @@ model AppleWalletPass {
 
   @@index([tenantId])
   @@map("apple_wallet_passes")
+}
+
+// صورة التحويل اللي العميل بيرفعها (فورًا / InstaPay / تحويل بنكي) - صورة واحدة لكل حجز/طلب (الأحدث)
+// kind: booking | menu | store | seat ، refId = رقم الحجز/الطلب
+model PaymentProof {
+  id        String   @id @default(uuid())
+  tenantId  String
+  kind      String
+  refId     String
+  mimeType  String
+  data      Bytes
+  createdAt DateTime @default(now())
+
+  @@unique([kind, refId])
+  @@index([tenantId, kind])
+  @@map("payment_proofs")
 }

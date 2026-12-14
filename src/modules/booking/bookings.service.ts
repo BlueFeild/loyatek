@@ -8,11 +8,12 @@ import { sendBookingTemplate, type TemplateLang } from "../whatsapp/booking-temp
 import { renderMessageTemplate } from "../../utils/messageTemplate";
 import { createNotification } from "../notifications/notifications.service";
 import { startTenantPayment, getTenantPaymentMethods, verifyTenantGatewayPayment } from "../checkout/myfatoorah";
-import { confirmsOnOrder, pickPaymentMethod, shortReference, type PaymentMethod } from "../payment-settings/payment-methods";
+import { chargeFor, confirmsOnOrder, isTransfer, paymentInstructionsFor, pickPaymentMethod, shortReference, type PaymentMethod } from "../payment-settings/payment-methods";
 import { calendarDateKey, formatCalendarDate, parseCalendarDate, todayCalendarDate, todayKeyInTimezone } from "../../utils/calendarDate";
 import { dayRange, openHoursForDay, weeklyOpenHours } from "./opening-hours";
 import { isValidEmail, sendEmail } from "../../utils/email";
-import { getTenantMoney, payableAmount } from "../../utils/money";
+import { getTenantMoney } from "../../utils/money";
+import { notifyAwaitingTransfer } from "../payment-proof/payment-proof.wiring";
 import { computeBookingAmount, hasPricedServices } from "./service-pricing";
 import { emitEvent } from "../integrations/events";
 import { bookingEventData } from "../integrations/event-data";
@@ -349,8 +350,10 @@ async function createBookingInner(input: CreateBookingInput & { redirectionUrlBa
 
   // المبلغ متخزن بالدولار - العميل بيدفع بعملة الشركة بسعر الصرف الحالي
   const money = await getTenantMoney(input.tenantId);
-  const payAmount = payableAmount(amount, money.currency, money.rates);
-  const paymentInstructions = { type: method.type, label: method.label, details: method.details ?? null, amount: payAmount, currency: money.currency, reference: shortReference(booking.id) };
+  // (أو بعملة طريقة الدفع نفسها لو التاجر محددها - InstaPay بالجنيه مثلًا)
+  const charge = chargeFor(method, amount, money);
+  const paymentInstructions = paymentInstructionsFor(method, charge, booking.id);
+  await prisma.booking.update({ where: { id: booking.id }, data: { payAmount: charge.amount, payCurrency: charge.currency } });
 
   // كاش عند الوصول: الميعاد بيتأكد فورًا (واتساب + إشعار)، والفلوس
   // بتتدفع في المكان - التاجر يدوس "Mark paid" لما يستلم
@@ -361,7 +364,8 @@ async function createBookingInner(input: CreateBookingInput & { redirectionUrlBa
 
   // تحويل بنكي: الميعاد محجوز بحالة AWAITING_PAYMENT، والعميل بيشوف
   // بيانات التحويل. بيتأكد لما التاجر يدوس "Mark paid"
-  if (method.type === "BANK_TRANSFER") {
+  if (isTransfer(method.type)) {
+    notifyAwaitingTransfer("booking", booking.id);
     return { ...booking, whatsappConfirmationSent: false, paymentUrl: null, paymentError: null, paymentInstructions };
   }
 
@@ -369,8 +373,8 @@ async function createBookingInner(input: CreateBookingInput & { redirectionUrlBa
   // (المكان محجوز فعليًا بفضل الـ unique constraint)، وبيتأكد بس بعد
   // ما الدفع ينجح (MyFatoorah تلقائي / اللينك بـ "Mark paid")
   const payment = await startTenantPayment(input.tenantId, method, {
-    amount: payAmount,
-    currency: money.currency,
+    amount: charge.amount,
+    currency: charge.currency,
     redirectionUrl: `${input.redirectionUrlBase ?? ""}?bookingId=${booking.id}`,
     reference: booking.id,
     customer: { name: input.customerName, phone: input.customerPhone, email: input.customerEmail },
@@ -389,6 +393,7 @@ async function createBookingInner(input: CreateBookingInput & { redirectionUrlBa
     include: { resource: true },
   });
 
+  if (method.type === "LINK") notifyAwaitingTransfer("booking", booking.id);
   return { ...updated, whatsappConfirmationSent: false, paymentUrl: payment.paymentUrl, paymentError: null, paymentInstructions: null };
 }
 

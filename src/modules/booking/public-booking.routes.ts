@@ -9,8 +9,7 @@ import { z } from "zod";
 import { prisma } from "../../config/db";
 import { getOrCreateSettings, getAvailableSlots, createBooking, confirmBookingPaymentIfPaid } from "./bookings.service";
 import { isModuleLive } from "../../utils/platform-config";
-import { getTenantPaymentMethods } from "../checkout/myfatoorah";
-import { publicPaymentMethods } from "../payment-settings/payment-methods";
+import { getPublicPaymentMethods } from "../checkout/myfatoorah";
 import { calendarDateKey, parseCalendarDate, todayKeyInTimezone } from "../../utils/calendarDate";
 import { getRates, isCurrencyCode, rateFor } from "../../utils/money";
 import { discountedServicePrices, publicServicePricing } from "./service-pricing";
@@ -46,7 +45,7 @@ publicBookingRouter.get("/:slug/settings", async (req, res) => {
 
   const settings = await getOrCreateSettings(tenant.id);
   // طرق الدفع اللي العميل يختار منها (من غير اللينكات نفسها)
-  const paymentMethods = publicPaymentMethods(await getTenantPaymentMethods(tenant.id));
+  const paymentMethods = await getPublicPaymentMethods(tenant.id);
   // بيانات التاجر الخاصة (رقمه وإيميله ورسالة إشعاره) ماتطلعش للعامة
   const { merchantWhatsapp: _w, merchantEmail: _e, waMerchantTemplate: _t, serviceDiscounts: _d, ...publicSettings } = settings;
   // مبلغ الحجز متخزن بالدولار - الصفحة بتعرضه بعملة الشركة بالسعر ده

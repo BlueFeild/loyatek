@@ -1,5 +1,5 @@
 import { prisma } from "../../config/db";
-import { buildPaymentLink, resolvePaymentMethods, type PaymentMethod } from "../payment-settings/payment-methods";
+import { buildPaymentLink, publicPaymentMethods, resolvePaymentMethods, type PaymentMethod } from "../payment-settings/payment-methods";
 import { getTenantMoney, payableAmount, toUsd } from "../../utils/money";
 import type { SkipCashCustomer } from "../payments/skipcash.service";
 
@@ -220,6 +220,12 @@ export async function checkTenantMyFatoorahPaymentStatus(
 // استخدمش الشاشة الجديدة)
 export async function getTenantPaymentMethods(tenantId: string): Promise<PaymentMethod[]> {
   return resolvePaymentMethods(await getOrCreateTenantPaymentSettings(tenantId));
+}
+
+// للصفحات العامة: من غير لينكات + عملة كل طريقة لو مختلفة عن عملة الشركة
+export async function getPublicPaymentMethods(tenantId: string) {
+  const [methods, money] = await Promise.all([getTenantPaymentMethods(tenantId), getTenantMoney(tenantId)]);
+  return publicPaymentMethods(methods, money);
 }
 
 // نقطة دخول موحّدة لدفع التاجر حسب الطريقة اللي العميل اختارها:
