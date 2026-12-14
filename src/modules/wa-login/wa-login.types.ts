@@ -1,6 +1,8 @@
 // خدمة "الدخول بالواتساب" - الواجهات اللي الـ service بيعتمد عليها (من غير Prisma ولا Meta)
 
-export type WaLoginSource = "booking" | "site" | "test" | "api" | "menu" | "store" | "tickets" | "wallet" | "properties";
+export type WaLoginSource = "booking" | "site" | "test" | "api" | "menu" | "store" | "tickets" | "wallet" | "properties" | "catering";
+// سبب طلب الكود - بيتسجل مع الكود وبيطلع في التوكن
+export type WaLoginPurpose = "login" | "reset_password" | "booking";
 
 export interface WaLoginSettingsView {
   enabled: boolean;
@@ -9,6 +11,8 @@ export interface WaLoginSettingsView {
   templateLang: "en" | "ar";
   // لو الواتساب ماوصلش نبعت الكود SMS (من رصيد الـ SMS بتاع الشركة)
   smsFallback?: boolean;
+  // تدفقات الحساب المفعّلة (login / reset_password). مش موجودة = الاتنين شغالين
+  flows?: string[];
 }
 
 export type WaLoginChannel = "whatsapp" | "sms";
@@ -18,6 +22,7 @@ export interface CodeAttempt {
   id: string;
   phone: string;
   source: string;
+  purpose?: string;
   channel: string;
   createdAt: Date;
   usedAt: Date | null;
@@ -36,15 +41,17 @@ export interface StoredCode {
   expiresAt: Date;
   attempts: number;
   usedAt: Date | null;
+  purpose?: string;
 }
 
 export interface WaLoginStore {
   settings(tenantId: string): Promise<WaLoginSettingsView>;
   saveSettings(tenantId: string, patch: Partial<WaLoginSettingsView>): Promise<WaLoginSettingsView>;
   countCodesSince(tenantId: string, by: { phone?: string; ip?: string }, since: Date): Promise<number>;
-  createCode(row: { tenantId: string; phone: string; codeHash: string; expiresAt: Date; ip: string | null; source: WaLoginSource; channel?: WaLoginChannel }): Promise<string>;
+  createCode(row: { tenantId: string; phone: string; codeHash: string; expiresAt: Date; ip: string | null; source: WaLoginSource; purpose?: WaLoginPurpose; channel?: WaLoginChannel }): Promise<string>;
   deleteCode(id: string): Promise<void>;
-  latestOpenCode(tenantId: string, phone: string, now: Date): Promise<StoredCode | null>;
+  // purpose = كود السبب ده بس (كود الدخول ماينفعش لإعادة كلمة السر)
+  latestOpenCode(tenantId: string, phone: string, now: Date, purpose?: WaLoginPurpose): Promise<StoredCode | null>;
   // بيزوّد المحاولات بشرط إنها لسه أقل من الحد (atomic) - false = خلصت المحاولات
   addAttempt(id: string, max: number): Promise<boolean>;
   // بيعلّم الكود إنه اتستخدم مرة واحدة بس (atomic) - false = اتستخدم قبل كده
@@ -80,4 +87,6 @@ export const WA_LOGIN_LIMITS = {
   perIp: 10,
   windowMs: 10 * 60 * 1000,
   tokenDays: 30,
+  // توكن "نسيت كلمة السر" قصير جدًا ومختلف عن توكن الدخول
+  resetTokenMinutes: 10,
 } as const;

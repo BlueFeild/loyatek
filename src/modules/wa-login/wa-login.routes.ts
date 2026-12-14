@@ -13,6 +13,9 @@ import { emitEvent } from "../integrations/events";
 import { buildWaLoginReport, WaLoginService } from "./wa-login.service";
 import { ledgerSmsOtpSender } from "./wa-login.sms";
 import { countryForPhone } from "../whatsapp/meta-rates";
+import { WA_LOGIN_FLOWS, WA_LOGIN_PURPOSES } from "./wa-login-flows";
+import { buildCostRows } from "./wa-login-costs";
+import { smsProvider, smsStore } from "./wa-login.sms";
 
 // C: بديل الـ SMS لكود الدخول
 container.waLogin.smsSender = ledgerSmsOtpSender();
@@ -29,6 +32,7 @@ const settingsSchema = z
     siteOrigins: z.array(ORIGIN).max(10).optional(),
     templateLang: z.enum(["en", "ar"]).optional(),
     smsFallback: z.boolean().optional(),
+    flows: z.array(z.enum(WA_LOGIN_FLOWS)).max(WA_LOGIN_FLOWS.length).optional(),
   })
   .strict();
 
@@ -37,7 +41,12 @@ waLoginRouter.get("/", async (req, res) => {
   const [settings, wa, tenant] = await Promise.all([
     container.waLoginStore.settings(tenantId),
     getOrCreateWhatsappSettings(tenantId),
-    prisma.tenant.findUnique({ where: { id: tenantId }, select: { slug: true } }),
+    prisma.tenant.findUnique({ where: { id: tenantId }, }),
+  ]);
+  const [extra, smsLive, sms] = await Promise.all([
+    container.waLoginStore.extraNumbers(tenantId),
+    tenant ? isModuleLive(tenant, "sms") : false,
+    smsStore.account(tenantId),
   ]);
   const template = await loginTemplateStatus(tenantId, settings.templateLang);
   const usage = await container.waLoginStore.usage(tenantId, new Date(Date.now() - 30 * 24 * 3600 * 1000));
@@ -51,6 +60,15 @@ waLoginRouter.get("/", async (req, res) => {
     usage,
     test: { sent: Boolean(lastTest), at: lastTest?.createdAt ?? null },
     slug: tenant?.slug ?? "",
+    businessName: tenant?.name ?? "",
+    phoneNumberId: wa.metaPhoneNumberId ?? null,
+    wabaId: wa.metaWabaId ?? null,
+    // الأكواد بتطلع من الرقم الأساسي دايمًا (القالب معتمد عليه)
+    numbers: [
+      ...(wa.isConnected || wa.displayPhoneNumber ? [{ id: "main", label: wa.verifiedName ?? tenant?.name ?? "", display: wa.displayPhoneNumber ?? null, connected: Boolean(wa.isConnected), main: true }] : []),
+      ...extra.map((n) => ({ id: n.id, label: n.label, display: n.displayPhoneNumber, connected: n.isConnected, main: false })),
+    ],
+    sms: { subscribed: smsLive, ready: Boolean(smsProvider()), balance: sms.balance, unlimited: Boolean(sms.unlimited) },
   });
 });
 
@@ -114,6 +132,15 @@ waLoginRouter.get("/report", async (req, res) => {
   );
 });
 
+// الاستهلاك الفعلي + رسوم Meta التقديرية: آخر 30 يوم باليوم، أو آخر 12 شهر بالشهر
+waLoginRouter.get("/costs", async (req, res) => {
+  const group = req.query.group === "month" ? "month" : "day";
+  const now = new Date();
+  const since = group === "month" ? new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 11, 1)) : new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - 29));
+  const [groups, rates] = await Promise.all([container.waLoginStore.usageGroups(req.auth!.tenantId, since, group), container.metaRatesService.estimator()]);
+  res.json({ group, currency: "USD", ...buildCostRows(groups, (prefix) => rates.rateFor(countryForPhone(prefix), "authentication")) });
+});
+
 const blockManagers = requireRole("OWNER", "ADMIN", "MANAGER");
 waLoginRouter.get("/blocks", blockManagers, async (req, res) => {
   res.json({ items: await container.waLoginStore.listBlocks(req.auth!.tenantId) });
@@ -141,7 +168,17 @@ waLoginRouter.delete("/blocks/:id", blockManagers, async (req, res) => {
 
 waLoginRouter.post("/test", requireRole("OWNER", "ADMIN", "MANAGER"), async (req, res) => {
   const phone = String(req.body?.phone ?? "");
-  res.json(await container.waLogin.start({ tenantId: req.auth!.tenantId, phone, ip: clientIp(req), source: "test" }));
+  const purpose = z.enum(WA_LOGIN_PURPOSES).optional().safeParse(req.body?.purpose);
+  if (!purpose.success) return res.status(400).json({ error: "Pick one of the scenarios.", code: "BAD_PURPOSE" });
+  res.json(await container.waLogin.start({ tenantId: req.auth!.tenantId, phone, ip: clientIp(req), source: "test", purpose: purpose.data }));
+});
+
+// التاجر يجرّب كتابة الكود اللي وصله (من غير ما نرجّع توكن)
+waLoginRouter.post("/test/verify", requireRole("OWNER", "ADMIN", "MANAGER"), async (req, res) => {
+  const parsed = verifySchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Enter the code from WhatsApp." });
+  const r = await container.waLogin.verify({ tenantId: req.auth!.tenantId, phone: parsed.data.phone, code: parsed.data.code, purpose: parsed.data.purpose });
+  res.json({ verified: true, purpose: r.purpose });
 });
 
 // ---------- العامة (صفحة الحجز + موقع التاجر) ----------
@@ -189,37 +226,48 @@ publicWaLoginRouter.use("/:slug", async (req: Request, res: Response, next: Next
   next();
 });
 
-const startSchema = z.object({ phone: z.string().min(6).max(32), source: z.enum(["booking", "site", "menu", "store", "tickets", "wallet", "properties"]).optional() });
-const verifySchema = z.object({ phone: z.string().min(6).max(32), code: z.string().min(4).max(12), source: z.string().trim().max(32).optional() });
+const purposeSchema = z.enum(WA_LOGIN_PURPOSES).optional();
+const startSchema = z.object({ phone: z.string().min(6).max(32), source: z.enum(["booking", "site", "menu", "store", "tickets", "wallet", "properties", "catering"]).optional(), purpose: purposeSchema });
+const verifySchema = z.object({ phone: z.string().min(6).max(32), code: z.string().min(4).max(12), source: z.string().trim().max(32).optional(), purpose: purposeSchema });
+const badPurpose = (err: z.ZodError) => err.issues.some((i) => i.path[0] === "purpose");
+const BAD_PURPOSE = { error: "Unknown purpose. Use login, reset_password or booking.", code: "BAD_PURPOSE" };
 
 publicWaLoginRouter.post("/:slug/start", async (req, res) => {
   const tenant = await liveTenant(req.params.slug);
   if (!tenant) return res.status(404).json({ error: "WhatsApp login isn't available for this business." });
   const parsed = startSchema.safeParse(req.body);
-  if (!parsed.success) return res.status(400).json({ error: "Enter your WhatsApp number." });
-  res.json(await container.waLogin.start({ tenantId: tenant.id, phone: parsed.data.phone, ip: clientIp(req), source: parsed.data.source ?? "site" }));
+  if (!parsed.success) return res.status(400).json(badPurpose(parsed.error) ? BAD_PURPOSE : { error: "Enter your WhatsApp number." });
+  res.json(await container.waLogin.start({ tenantId: tenant.id, phone: parsed.data.phone, ip: clientIp(req), source: parsed.data.source ?? "site", purpose: parsed.data.purpose }));
 });
 
 publicWaLoginRouter.post("/:slug/verify", async (req, res) => {
   const tenant = await liveTenant(req.params.slug);
   if (!tenant) return res.status(404).json({ error: "WhatsApp login isn't available for this business." });
   const parsed = verifySchema.safeParse(req.body);
-  if (!parsed.success) return res.status(400).json({ error: "Enter the code from WhatsApp." });
-  const result = await container.waLogin.verify({ tenantId: tenant.id, phone: parsed.data.phone, code: parsed.data.code });
+  if (!parsed.success) return res.status(400).json(badPurpose(parsed.error) ? BAD_PURPOSE : { error: "Enter the code from WhatsApp." });
+  const result = await container.waLogin.verify({ tenantId: tenant.id, phone: parsed.data.phone, code: parsed.data.code, purpose: parsed.data.purpose });
   // حدث للـ webhook بتاع التاجر (Zapier / السيستم بتاعه): عميل أكّد رقمه
   const source = /^[a-z_-]{1,32}$/.test(parsed.data.source ?? "") ? parsed.data.source! : "site";
-  emitEvent(tenant.id, "customer.verified", { phone: "+" + result.phone, at: new Date().toISOString(), source });
+  emitEvent(tenant.id, "customer.verified", { phone: "+" + result.phone, at: new Date().toISOString(), source, purpose: result.purpose });
   res.json(result);
 });
 
-// موقع التاجر يتأكد من التوكن على السيرفر بتاعه
+// موقع التاجر يتأكد من التوكن على السيرفر بتاعه.
+// من غير ?purpose = توكن دخول (أو تأكيد حجز) بس. لإعادة كلمة السر لازم ?purpose=reset_password،
+// وساعتها توكن الدخول العادي مرفوض
 publicWaLoginRouter.get("/:slug/me", async (req, res) => {
   const tenant = await liveTenant(req.params.slug);
   if (!tenant) return res.status(404).json({ error: "WhatsApp login isn't available for this business." });
   const token = String(req.headers.authorization ?? "").replace(/^Bearer\s+/i, "");
-  const phone = container.waLogin.readToken(tenant.id, token);
-  if (!phone) return res.status(401).json({ error: "Not signed in, or the sign-in expired." });
-  res.json({ phone: "+" + phone, verified: true });
+  const want = purposeSchema.safeParse(req.query.purpose);
+  if (!want.success) return res.status(400).json(BAD_PURPOSE);
+  const claims = container.waLogin.readClaims(tenant.id, token, want.data);
+  if (!claims) {
+    // توكن سليم بس لسبب تاني؟ كود واضح للمبرمج
+    const other = WA_LOGIN_PURPOSES.some((p) => container.waLogin.readClaims(tenant.id, token, p));
+    return res.status(401).json(other ? { error: "This token was issued for a different purpose.", code: "WRONG_PURPOSE" } : { error: "Not signed in, or the sign-in expired.", code: "TOKEN_INVALID" });
+  }
+  res.json({ phone: "+" + claims.phone, verified: true, purpose: claims.purpose, tokenId: claims.id, expiresAt: claims.expiresAt });
 });
 
 // صفحة الحجز: هل التاجر طالب تأكيد الرقم؟

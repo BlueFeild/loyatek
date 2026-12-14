@@ -1,7 +1,20 @@
-import { createHash, randomInt, timingSafeEqual } from "crypto";
+import { createHash, randomInt, randomUUID, timingSafeEqual } from "crypto";
 import jwt from "jsonwebtoken";
 import { AppError, ValidationError } from "../../core/errors";
-import { WA_LOGIN_LIMITS, type CodeAttempt, type OtpSender, type SmsOtpSender, type WaLoginChannel, type WaLoginSource, type WaLoginStore } from "./wa-login.types";
+import { WA_LOGIN_LIMITS, type CodeAttempt, type OtpSender, type SmsOtpSender, type WaLoginChannel, type WaLoginPurpose, type WaLoginSource, type WaLoginStore } from "./wa-login.types";
+import { assertFlowOn, purposeFor, rowPurpose } from "./wa-login-flows";
+
+// توكن إعادة كلمة السر له audience لوحده: أي كود قديم بيقرا توكن الدخول هيرفضه تلقائيًا، والعكس
+const AUD_LOGIN = "wa-login";
+const AUD_RESET = "wa-login-reset";
+
+export interface WaLoginClaims {
+  phone: string;
+  purpose: WaLoginPurpose;
+  // رقم التوكن (موقع التاجر يقدر يمنع استخدام توكن الإعادة مرتين)
+  id: string | null;
+  expiresAt: string | null;
+}
 
 // منطق الدخول بالواتساب: كود 6 أرقام (متخزّن hash بس) يوصل على واتساب التاجر،
 // صالح 5 دقايق، 5 محاولات، وحدود إرسال لكل رقم ولكل جهاز. لما يتأكد بنرجّع
@@ -27,9 +40,11 @@ export class WaLoginService {
     return createHash("sha256").update(`${tenantId}:${phone}:${code}`).digest("hex");
   }
 
-  async start(input: { tenantId: string; phone: string; ip: string | null; source: WaLoginSource }) {
+  async start(input: { tenantId: string; phone: string; ip: string | null; source: WaLoginSource; purpose?: WaLoginPurpose | null }) {
     const settings = await this.store.settings(input.tenantId);
     if (!settings.enabled && input.source !== "test") throw new AppError(403, "WA_LOGIN_OFF", "WhatsApp login isn't switched on for this business.");
+    const purpose = purposeFor(input.source, input.purpose);
+    assertFlowOn(settings.flows, purpose, input.source);
     const phone = WaLoginService.normalizePhone(input.phone);
     // رقم ممنوع من التاجر: نفس الرد دايمًا (من غير ما نبعت حاجة)
     if (await this.store.isBlocked?.(input.tenantId, phone)) {
@@ -52,6 +67,7 @@ export class WaLoginService {
       expiresAt: new Date(now.getTime() + WA_LOGIN_LIMITS.ttlMs),
       ip: input.ip,
       source: input.source,
+      purpose,
     });
     let channel: WaLoginChannel = "whatsapp";
     const sent = await this.sender.send(input.tenantId, phone, code, settings.templateLang);
@@ -67,15 +83,15 @@ export class WaLoginService {
       channel = "sms";
       await this.store.setChannel?.(id, "sms");
     }
-    return { phone, channel, expiresInSeconds: WA_LOGIN_LIMITS.ttlMs / 1000 };
+    return { phone, channel, purpose, expiresInSeconds: WA_LOGIN_LIMITS.ttlMs / 1000 };
   }
 
-  async verify(input: { tenantId: string; phone: string; code: string }) {
+  async verify(input: { tenantId: string; phone: string; code: string; purpose?: WaLoginPurpose }) {
     const phone = WaLoginService.normalizePhone(input.phone);
     const code = String(input.code ?? "").replace(/\D/g, "");
     if (code.length !== WA_LOGIN_LIMITS.codeLength) throw new ValidationError(`The code has ${WA_LOGIN_LIMITS.codeLength} numbers.`);
     const now = this.now();
-    const row = await this.store.latestOpenCode(input.tenantId, phone, now);
+    const row = await this.store.latestOpenCode(input.tenantId, phone, now, input.purpose);
     if (!row) throw new AppError(400, "CODE_EXPIRED", "This code expired. Ask for a new one.");
     if (!(await this.store.addAttempt(row.id, WA_LOGIN_LIMITS.maxAttempts))) {
       throw new AppError(429, "TOO_MANY_TRIES", "Too many wrong tries. Ask for a new code.");
@@ -84,16 +100,31 @@ export class WaLoginService {
     const b = Buffer.from(row.codeHash, "hex");
     if (a.length !== b.length || !timingSafeEqual(a, b)) throw new AppError(400, "WRONG_CODE", "That code isn't right. Check the WhatsApp message and try again.");
     if (!(await this.store.markUsed(row.id, now))) throw new AppError(400, "CODE_EXPIRED", "This code was already used. Ask for a new one.");
-    const token = jwt.sign({ t: input.tenantId, p: phone }, this.secret(), { audience: "wa-login", expiresIn: `${WA_LOGIN_LIMITS.tokenDays}d` });
-    return { token, phone };
+    const purpose = (row.purpose ?? "login") as WaLoginPurpose;
+    const reset = purpose === "reset_password";
+    const token = jwt.sign({ t: input.tenantId, p: phone, u: purpose }, this.secret(), {
+      audience: reset ? AUD_RESET : AUD_LOGIN,
+      jwtid: randomUUID(),
+      expiresIn: reset ? `${WA_LOGIN_LIMITS.resetTokenMinutes}m` : `${WA_LOGIN_LIMITS.tokenDays}d`,
+    });
+    return { token, phone, purpose };
   }
 
   // التوكن ده بتاع الشركة دي فعلًا؟ بيرجّع رقم العميل أو null
+  // (توكن إعادة كلمة السر مرفوض هنا - مش توكن دخول)
   readToken(tenantId: string, token: string | undefined | null): string | null {
+    return this.readClaims(tenantId, token)?.phone ?? null;
+  }
+
+  // want مش مكتوب = توكن دخول أو تأكيد حجز بس. توكن الإعادة لازم يتطلب بالاسم
+  readClaims(tenantId: string, token: string | undefined | null, want?: WaLoginPurpose): WaLoginClaims | null {
     if (!token) return null;
     try {
-      const data = jwt.verify(token, this.secret(), { audience: "wa-login" }) as { t?: string; p?: string };
-      return data.t === tenantId && data.p ? data.p : null;
+      const data = jwt.verify(token, this.secret(), { audience: want === "reset_password" ? AUD_RESET : AUD_LOGIN }) as { t?: string; p?: string; u?: string; jti?: string; exp?: number };
+      if (data.t !== tenantId || !data.p) return null;
+      const purpose = (data.u ?? "login") as WaLoginPurpose; // التوكنات القديمة من غير u = دخول
+      if (want && want !== purpose) return null;
+      return { phone: data.p, purpose, id: data.jti ?? null, expiresAt: data.exp ? new Date(data.exp * 1000).toISOString() : null };
     } catch {
       return null;
     }
@@ -115,9 +146,10 @@ export interface WaLoginReport {
   successPct: number;
   byChannel: { channel: string; sent: number; verified: number }[];
   bySource: { source: string; sent: number; verified: number }[];
+  byPurpose: { purpose: string; sent: number; verified: number }[];
   perDay: { day: string; sent: number; verified: number }[];
   metaCost: { currency: "USD"; total: number; byCountry: { country: string; messages: number; rate: number; cost: number }[] };
-  recent: { id: string; phone: string; source: string; channel: string; verified: boolean; at: string }[];
+  recent: { id: string; phone: string; source: string; channel: string; verified: boolean; at: string; purpose: string }[];
 }
 
 // +974 •••• 1234 (كود الدولة + آخر 4 أرقام بس)
@@ -149,6 +181,7 @@ export function buildWaLoginReport(
   const verified = real.filter((r) => r.usedAt).length;
   const byChannel = [...count(real, (r) => r.channel || "whatsapp")].map(([channel, v]) => ({ channel, ...v }));
   const bySource = [...count(real, (r) => r.source)].map(([source, v]) => ({ source, ...v })).sort((a, b) => b.sent - a.sent);
+  const byPurpose = [...count(real, (r) => rowPurpose(r))].map(([purpose, v]) => ({ purpose, ...v })).sort((a, b) => b.sent - a.sent);
   const dayMap = count(real, (r) => r.createdAt.toISOString().slice(0, 10));
   const perDay: WaLoginReport["perDay"] = [];
   for (let i = opts.days - 1; i >= 0; i--) {
@@ -169,7 +202,7 @@ export function buildWaLoginReport(
   const recent = [...rows]
     .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
     .slice(0, 50)
-    .map((r) => ({ id: r.id, phone: maskPhone(r.phone), source: r.source, channel: r.channel || "whatsapp", verified: Boolean(r.usedAt), at: r.createdAt.toISOString() }));
+    .map((r) => ({ id: r.id, phone: maskPhone(r.phone), source: r.source, channel: r.channel || "whatsapp", verified: Boolean(r.usedAt), at: r.createdAt.toISOString(), purpose: rowPurpose(r) }));
   return {
     days: opts.days,
     sent: real.length,
@@ -177,6 +210,7 @@ export function buildWaLoginReport(
     successPct: real.length ? Math.round((verified / real.length) * 1000) / 10 : 0,
     byChannel,
     bySource,
+    byPurpose,
     perDay,
     metaCost: { currency: "USD", total: r4(byCountry.reduce((s, x) => s + x.cost, 0)), byCountry },
     recent,

@@ -1,17 +1,20 @@
-import type { PrismaClient } from "@prisma/client";
-import type { StoredCode, WaLoginChannel, WaLoginSettingsView, WaLoginSource, WaLoginStore } from "./wa-login.types";
+import { Prisma, type PrismaClient } from "@prisma/client";
+import type { StoredCode, WaLoginChannel, WaLoginPurpose, WaLoginSettingsView, WaLoginSource, WaLoginStore } from "./wa-login.types";
+import { cleanFlows } from "./wa-login-flows";
+import type { UsageGroup } from "./wa-login-costs";
 
 // Prisma بس - مفيش منطق هنا
 export class PrismaWaLoginStore implements WaLoginStore {
   constructor(private readonly db: PrismaClient) {}
 
-  private view(row: { enabled: boolean; requireOnBooking: boolean; siteOrigins: string[]; templateLang: string; smsFallback?: boolean } | null): WaLoginSettingsView {
+  private view(row: { enabled: boolean; requireOnBooking: boolean; siteOrigins: string[]; templateLang: string; smsFallback?: boolean; flows?: string[] } | null): WaLoginSettingsView {
     return {
       enabled: row?.enabled ?? false,
       requireOnBooking: row?.requireOnBooking ?? false,
       siteOrigins: row?.siteOrigins ?? [],
       templateLang: row?.templateLang === "ar" ? "ar" : "en",
       smsFallback: row?.smsFallback ?? false,
+      flows: cleanFlows(row?.flows),
     };
   }
 
@@ -28,7 +31,7 @@ export class PrismaWaLoginStore implements WaLoginStore {
     return this.db.waLoginCode.count({ where: { tenantId, createdAt: { gte: since }, ...(by.phone ? { phone: by.phone } : {}), ...(by.ip ? { ip: by.ip } : {}) } });
   }
 
-  async createCode(row: { tenantId: string; phone: string; codeHash: string; expiresAt: Date; ip: string | null; source: WaLoginSource; channel?: WaLoginChannel }) {
+  async createCode(row: { tenantId: string; phone: string; codeHash: string; expiresAt: Date; ip: string | null; source: WaLoginSource; purpose?: WaLoginPurpose; channel?: WaLoginChannel }) {
     return (await this.db.waLoginCode.create({ data: row, select: { id: true } })).id;
   }
 
@@ -36,11 +39,11 @@ export class PrismaWaLoginStore implements WaLoginStore {
     await this.db.waLoginCode.delete({ where: { id } }).catch(() => {});
   }
 
-  latestOpenCode(tenantId: string, phone: string, now: Date): Promise<StoredCode | null> {
+  latestOpenCode(tenantId: string, phone: string, now: Date, purpose?: WaLoginPurpose): Promise<StoredCode | null> {
     return this.db.waLoginCode.findFirst({
-      where: { tenantId, phone, usedAt: null, expiresAt: { gt: now } },
+      where: { tenantId, phone, usedAt: null, expiresAt: { gt: now }, ...(purpose ? { purpose } : {}) },
       orderBy: { createdAt: "desc" },
-      select: { id: true, codeHash: true, expiresAt: true, attempts: true, usedAt: true },
+      select: { id: true, codeHash: true, expiresAt: true, attempts: true, usedAt: true, purpose: true },
     });
   }
 
@@ -76,8 +79,23 @@ export class PrismaWaLoginStore implements WaLoginStore {
       where: { tenantId, createdAt: { gte: since } },
       orderBy: { createdAt: "desc" },
       take: 20000,
-      select: { id: true, phone: true, source: true, channel: true, createdAt: true, usedAt: true },
+      select: { id: true, phone: true, source: true, purpose: true, channel: true, createdAt: true, usedAt: true },
     });
+  }
+
+  // الاستهلاك متجمّع باليوم أو الشهر (التجميع في قاعدة البيانات - من غير حد للصفوف)
+  usageGroups(tenantId: string, since: Date, group: "day" | "month") {
+    const unit = group === "month" ? Prisma.sql`'month'` : Prisma.sql`'day'`;
+    return this.db.$queryRaw<UsageGroup[]>`
+      SELECT to_char(date_trunc(${unit}, "createdAt"), 'YYYY-MM-DD') AS period, "channel", left("phone", 3) AS prefix, ("source" = 'test') AS test,
+             count(*)::int AS sent, count("usedAt")::int AS verified
+      FROM "wa_login_codes" WHERE "tenantId" = ${tenantId} AND "createdAt" >= ${since}
+      GROUP BY 1, 2, 3, 4`;
+  }
+
+  // أرقام واتساب الشركة (الأساسي بيتبعت منه الكود، والباقي للعرض بس)
+  extraNumbers(tenantId: string) {
+    return this.db.whatsappNumber.findMany({ where: { tenantId }, orderBy: { createdAt: "asc" }, select: { id: true, label: true, displayPhoneNumber: true, isConnected: true } });
   }
 
   listBlocks(tenantId: string) {

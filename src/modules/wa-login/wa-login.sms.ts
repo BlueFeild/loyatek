@@ -8,6 +8,9 @@ import { countSegments, normalizePhone } from "../sms/sms-text";
 import { smsUnitCounter, type SmsUnitCounter } from "../sms/sms-pricing.service";
 import type { SmsOtpSender } from "./wa-login.types";
 
+export { smsProvider };
+export const smsStore = new PrismaSmsStore();
+
 // كود الدخول بالـ SMS (بديل لما الواتساب مايوصلش): نفس قواعد باقي الـ SMS -
 // لازم اشتراك SMS + مزوّد شغّال + رصيد، العميل اللي بعت STOP مايوصلوش، الخصم قبل الإرسال واسترجاع لو فشل.
 export function loginSmsText(code: string, business: string, lang: "en" | "ar") {
