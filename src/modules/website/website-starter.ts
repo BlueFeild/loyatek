@@ -478,6 +478,7 @@ export function buildStarterContent(input: GenerateInput, real: RealData, aboutT
   return {
     sections: [{ id: "hero", on: true }, ...order.map((id) => ({ id, on: on.has(id) }))],
     variants: {},
+    labels: {},
     hero: { title: fill(st.title, name, city, lang).slice(0, 120), subtitle: (input.tagline.trim() || st.subtitle).slice(0, 300), buttons, background: photos.length ? "photo" : "gradient", videoUrl: null, posterPhotoId: null },
     about: { heading: L.about, text: (aboutText?.trim() || fill(st.about, name, city, lang)).slice(0, 3000), photoId: photos[0] ?? null },
     services: { heading: st.servicesHeading, intro: "", items: services },

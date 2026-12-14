@@ -24,3 +24,12 @@ describe("content translations", () => {
     expect(saveSchema.safeParse({ items: [{ text: "Tea", lang: "ar", value: "" }] }).success).toBe(true);
   });
 });
+
+describe("website fixed labels", () => {
+  it("keeps the owner's menu names and refuses odd keys", async () => {
+    const { contentSchema, readContent } = await import("../modules/website/website.schemas");
+    expect(readContent({ labels: { "sections.team": "Our doctors" } }).labels).toEqual({ "sections.team": "Our doctors" });
+    expect(readContent({}).labels).toEqual({});
+    expect(contentSchema.safeParse({ labels: { "a.b.c": "x" } }).success).toBe(false);
+  });
+});

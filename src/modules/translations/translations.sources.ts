@@ -71,6 +71,7 @@ export const SOURCES: Record<TranslationService, Source> = {
     const c = readContent(s?.content);
     return [
       await brand(tenantId, s?.brandName), e("Page", "Google title", s?.seoTitle), e("Page", "Google description", s?.seoDescription),
+      ...Object.values(c.labels).map((text) => e("Page", "Text", text)),
       ...WEBSITE_GROUPS.flatMap(([key, group]) => websiteTexts(c[key]).map((text) => e(group, "Text", text))),
     ];
   },

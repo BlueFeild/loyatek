@@ -118,6 +118,11 @@ const contentSchemaRaw = z
       })
       .strict()
       .default({}),
+    // الكلام الثابت في القالب لما التاجر يغيّره (أسماء القائمة، الأزرار...): {"sections.team": "Our doctors"}؛ فاضي = الكلام الأصلي
+    labels: z
+      .record(z.string().regex(/^[a-zA-Z0-9]{1,30}(\.[a-z]{1,20})?$/), text(80))
+      .refine((v) => Object.keys(v).length <= 100, "Too many labels")
+      .default({}),
     hero: heroSchema,
     about: z.object({ heading: text(80).default(""), text: text(3000).default(""), photoId }).strict().default({}),
     services: z
