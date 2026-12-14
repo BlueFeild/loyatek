@@ -42,6 +42,7 @@ import { StoreCatalogRepository } from "./store-catalog.repository";
 import { StoreService, tooManyOrders } from "./store.service";
 import { clientIp } from "../../utils/visitor-country";
 import { StoreCsvService } from "./store-csv.service";
+import { StoreCurrencyService, storeCurrencyInput } from "./store-currency.service";
 import { orderShipmentRouter, shippingRouter } from "./shipping/shipping.routes";
 import { shippingService } from "./shipping/shipping.wiring";
 
@@ -53,6 +54,7 @@ export const storeService = new StoreService(repo, catalogRepo, shippingService,
 const svc = storeService;
 const cat = storeService.catalog;
 const csv = new StoreCsvService(repo, catalogRepo, cat);
+const currencySvc = new StoreCurrencyService(prisma);
 
 function body<T extends z.ZodTypeAny>(schema: T, req: Request): z.infer<T> {
   const parsed = schema.safeParse(req.body);
@@ -75,6 +77,7 @@ const staff = requireRole("OWNER", "ADMIN", "MANAGER", "STAFF");
 
 storeRouter.get("/settings", async (req, res) => res.json(await svc.getSettings(tid(req))));
 storeRouter.patch("/settings", editors, async (req, res) => res.json(await svc.saveSettings(tid(req), body(settingsInput, req))));
+storeRouter.post("/currency", requireRole("OWNER", "ADMIN"), async (req, res) => res.json(await currencySvc.change(tid(req), body(storeCurrencyInput, req))));
 storeRouter.patch("/look", editors, async (req, res) => res.json(await svc.saveLook(tid(req), body(lookInput, req))));
 
 // ---------- الأقسام ----------
