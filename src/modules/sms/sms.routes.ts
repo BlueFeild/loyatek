@@ -7,6 +7,9 @@ import { ValidationError } from "../../core/errors";
 import { smsService } from "./sms.module";
 import { smsAutoRouter } from "./sms-auto.routes";
 import { SMS_BODY_MAX } from "./sms-text";
+import { adminSenderRouter, smsStudioRouter } from "./sms-studio.routes";
+import { senderRequestService } from "./sms-studio.wiring";
+import { SMS_CUSTOM_PACK } from "./sms-packs";
 import { getSmsPackPricing } from "../../utils/platform-config";
 import { FALLBACK_HOME } from "./sms-rates";
 import { smsHome, smsRates } from "./sms-pricing.service";
@@ -17,6 +20,8 @@ export const smsRouter = Router();
 smsRouter.use(requireAuth, requireModule("sms"));
 // رسايل تلقائية من الخدمات التانية (2026-12-03)
 smsRouter.use("/auto", smsAutoRouter);
+// لوحة الأرقام، أكواد التحقق، اسم المرسل، جهات الاتصال (2026-12-15)
+smsRouter.use(smsStudioRouter);
 const canSend = requireRole("OWNER", "ADMIN", "MANAGER");
 
 function parse<S extends z.ZodTypeAny>(schema: S, body: unknown): z.output<S> {
@@ -35,8 +40,11 @@ smsRouter.get("/overview", async (req, res) => {
 });
 
 // باقات الرسايل الإضافية بعملة الدولة (الشراء نفسه من /api/checkout/sms-pack-orders)
+// ?messages=N = سعر كمية يكتبها التاجر (الحساب في السيرفر برضه)
 smsRouter.get("/packs", async (req, res) => {
-  res.json(await getSmsPackPricing(visitorCountry(req, req.query.country).country, await smsHome(req.auth!.tenantId)));
+  const { messages } = parse(z.object({ messages: z.coerce.number().int().min(SMS_CUSTOM_PACK.min).max(SMS_CUSTOM_PACK.max).optional() }), req.query);
+  const pricing = await getSmsPackPricing(visitorCountry(req, req.query.country).country, await smsHome(req.auth!.tenantId), messages);
+  res.json({ ...pricing, customRange: SMS_CUSTOM_PACK });
 });
 
 smsRouter.get("/settings", async (req, res) => {
@@ -128,6 +136,9 @@ smsRouter.get("/campaigns/:id/report", async (req, res) => {
 export const adminSmsRouter = Router();
 adminSmsRouter.use(requireAuth, requireSuperAdmin);
 
+// طلبات اسم المرسل (قبل /:tenantId)
+adminSmsRouter.use("/sender-requests", adminSenderRouter);
+
 adminSmsRouter.get("/:tenantId", async (req, res) => {
   res.json(await smsService.adminView(req.params.tenantId));
 });
@@ -135,7 +146,9 @@ adminSmsRouter.get("/:tenantId", async (req, res) => {
 // السوبر أدمن بيسجّل اسم المرسل للشركة (بعد ما يتأكد إنه اسمها فعلًا) - null = يتشال
 adminSmsRouter.patch("/:tenantId/sender", async (req, res) => {
   const { senderName } = parse(z.object({ senderName: z.string().max(40).nullable() }), req.body);
+  const before = (await smsService.adminView(req.params.tenantId)).senderName;
   await smsService.updateSender(req.params.tenantId, senderName);
+  if (before && !senderName?.trim()) await senderRequestService.revokeByName(req.params.tenantId, before);
   res.json(await smsService.adminView(req.params.tenantId));
 });
 

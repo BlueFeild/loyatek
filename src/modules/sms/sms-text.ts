@@ -112,5 +112,5 @@ export function renderSmsBody(body: string, name: string): string {
     .replace(/ +([,!.،؟?])/g, "$1");
 }
 
-// اسم المرسل: 3-11 حرف/رقم إنجليزي ويبدأ بحرف
-export const SENDER_NAME_RE = /^[A-Za-z][A-Za-z0-9]{2,10}$/;
+// اسم المرسل: 3-11 (حروف إنجليزي / أرقام / مسافات في النص) وفيه حرف واحد على الأقل
+export const SENDER_NAME_RE = /^(?=.*[A-Za-z])[A-Za-z0-9][A-Za-z0-9 ]{1,9}[A-Za-z0-9]$/;

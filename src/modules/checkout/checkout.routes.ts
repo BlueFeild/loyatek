@@ -7,7 +7,7 @@ import { modulesOrderAmount, extraCompanyAmount, extraCompanyQuote } from "./pri
 import { companyFeeDue } from "./company-fee";
 import { fixSmsHome } from "../sms/sms-pricing.service";
 import { getAiCreditPackPricing, getRegionalPricing, getSmsPackPricing, isModuleLive, pricingForCycle } from "../../utils/platform-config";
-import { findPack } from "../sms/sms-packs";
+import { findPack, SMS_CUSTOM_PACK } from "../sms/sms-packs";
 import { visitorCountry } from "../../utils/visitor-country";
 import { ALL_MODULES, normalizeModules } from "../../utils/modules";
 
@@ -138,15 +138,17 @@ checkoutRouter.post("/extra-company-orders", requireRole("OWNER"), async (req, r
 
 // شراء باقة رسايل SMS إضافية (2026-12-03): السعر من السيرفر بس (platform_settings.smsPacks)،
 // الرصيد بيتضاف مرة واحدة لما الدفع يتأكد (activateSubscriptionOrder)
+// packId = باقة جاهزة، أو messages = كمية يكتبها التاجر (السعر برضه من السيرفر)
 const smsPackOrderSchema = z.object({
-  packId: z.string().trim().min(1).max(20),
+  packId: z.string().trim().min(1).max(20).optional(),
+  messages: z.number().int().min(SMS_CUSTOM_PACK.min).max(SMS_CUSTOM_PACK.max).optional(),
   country: z.string().regex(/^[A-Za-z]{2}$/).optional(),
   phone: z.string().trim().max(30).optional(),
 });
 checkoutRouter.post("/sms-pack-orders", requireRole("OWNER", "ADMIN"), async (req, res) => {
   const parsed = smsPackOrderSchema.safeParse(req.body);
-  if (!parsed.success) return res.status(400).json({ error: "Please choose a pack." });
-  const { packId, country, phone } = parsed.data;
+  if (!parsed.success || (parsed.data.packId === undefined) === (parsed.data.messages === undefined)) return res.status(400).json({ error: "Please choose a pack." });
+  const { packId, messages, country, phone } = parsed.data;
   const tenant = await prisma.tenant.findUnique({ where: { id: req.auth!.tenantId } });
   if (!tenant) return res.status(404).json({ error: "Tenant not found" });
   // من غير خدمة الـ SMS الرصيد مالوش لازمة
@@ -155,10 +157,10 @@ checkoutRouter.post("/sms-pack-orders", requireRole("OWNER", "ADMIN"), async (re
   if (provider === "SKIPCASH" && !validCheckoutPhone(phone)) return res.status(400).json(PHONE_REQUIRED);
   const visitor = visitorCountry(req, country).country;
   const gone = { error: "This pack isn't available anymore — please refresh the page.", code: "UNKNOWN_PACK" };
-  if (!findPack((await getSmsPackPricing(visitor)).packs, packId)) return res.status(400).json(gone);
+  if (packId && !findPack((await getSmsPackPricing(visitor)).packs, packId)) return res.status(400).json(gone);
   // أول شراء بيثبّت دولة الشركة، والسعر بيتحسب على اللي اتثبّت فعلًا
-  const pricing = await getSmsPackPricing(visitor, await fixSmsHome(tenant.id, visitor));
-  const pack = findPack(pricing.packs, packId);
+  const pricing = await getSmsPackPricing(visitor, await fixSmsHome(tenant.id, visitor), messages);
+  const pack = packId ? findPack(pricing.packs, packId) : pricing.custom;
   if (!pack) return res.status(400).json(gone);
   const money = await moneyForProvider({ ...orderMoney(pack.price, pricing), amountUsd: pack.priceUsd }, provider);
   const order = await prisma.subscriptionOrder.create({

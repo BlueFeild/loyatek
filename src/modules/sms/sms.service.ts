@@ -70,7 +70,7 @@ export class SmsService {
 
   async updateSender(tenantId: string, senderName: string | null) {
     const v = senderName?.trim() || null;
-    if (v && !SENDER_NAME_RE.test(v)) throw new ValidationError("Sender name: 3–11 English letters or digits, starting with a letter (no spaces).");
+    if (v && !SENDER_NAME_RE.test(v)) throw new ValidationError("Sender name: 3–11 English letters, digits or spaces, with at least one letter.");
     await this.store.setSenderName(tenantId, v);
     return this.settings(tenantId);
   }

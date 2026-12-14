@@ -80,8 +80,11 @@ describe("misc", () => {
   });
   it("sender name rule", () => {
     expect(SENDER_NAME_RE.test("BlueField")).toBe(true);
-    expect(SENDER_NAME_RE.test("Blue Field")).toBe(false);
-    expect(SENDER_NAME_RE.test("1Blue")).toBe(false);
+    expect(SENDER_NAME_RE.test("Blue Field")).toBe(true);
+    expect(SENDER_NAME_RE.test("1Blue")).toBe(true);
+    expect(SENDER_NAME_RE.test("12345")).toBe(false);
+    expect(SENDER_NAME_RE.test(" Blue")).toBe(false);
+    expect(SENDER_NAME_RE.test("بلو")).toBe(false);
     expect(SENDER_NAME_RE.test("Ab")).toBe(false);
     expect(SENDER_NAME_RE.test("Abcdefghijkl")).toBe(false);
   });

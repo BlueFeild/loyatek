@@ -8,6 +8,7 @@ import { tenantGraceDays } from "../../utils/platform-config";
 import { zodMessage } from "../../utils/validation";
 import { postInputSchema } from "../social/social.schemas";
 import { SOCIAL_LIMITS, SOCIAL_MEDIA_TYPES } from "../social/social-types";
+import { smsPublicApiRouter } from "../sms/sms-studio.routes";
 import { assertSafeUrl, pinnedRequest } from "./webhook-signing";
 
 // الـ API العام للبرامج الخارجية (Make / Zapier / سيستم التاجر): Authorization: Bearer bf_live_...
@@ -61,6 +62,9 @@ publicApiRouter.get("/me", async (req, res) => {
   });
   res.json({ company: { id: t!.id, name: t!.name, currency: t!.displayCurrency }, modules: getEffectiveModules(t!, new Date(), await tenantGraceDays(t!)) });
 });
+
+// ---------- رسايل SMS وأكواد التحقق ----------
+publicApiRouter.use("/sms", needModule("sms"), smsPublicApiRouter);
 
 // ---------- السوشيال ----------
 publicApiRouter.get("/social/accounts", needModule("social"), async (req, res) => {

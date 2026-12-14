@@ -56,6 +56,8 @@ export interface MessageInput {
   provider?: string | null;
   providerId?: string | null;
   error?: string | null;
+  // نوع الرسالة في السجل (otp_confirm_account ...) - نفس عمود الرسايل التلقائية
+  autoEvent?: string | null;
 }
 
 export interface SmsStore {
@@ -188,7 +190,7 @@ export class PrismaSmsStore implements SmsStore {
         orderBy: { createdAt: "desc" },
         skip: (q.page - 1) * q.pageSize,
         take: q.pageSize,
-        select: { id: true, campaignId: true, to: true, body: true, segments: true, status: true, error: true, errorCode: true, deliveredAt: true, createdAt: true },
+        select: { id: true, campaignId: true, to: true, body: true, segments: true, status: true, error: true, errorCode: true, deliveredAt: true, createdAt: true, autoEvent: true },
       }),
       prisma.smsMessage.count({ where }),
     ]);

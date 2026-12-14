@@ -268,21 +268,24 @@ export async function newTrialExpiry(): Promise<Date | null> {
 
 // باقات رسايل SMS بعملة الزائر - المصدر الوحيد لسعر الباقة. home = دولة الشركة اللي الرصيد
 // بيتحسب بسعرها (sms_settings.homeCountry) - لو مش متحددة = دولة الزائر
-export async function getSmsPackPricing(countryRaw?: string | null, homeCountry?: string | null) {
+// customMessages = كمية كتبها التاجر بنفسه (نفس الحساب بالظبط، بترجع في custom)
+export async function getSmsPackPricing(countryRaw?: string | null, homeCountry?: string | null, customMessages?: number) {
   const config = await getPlatformConfig();
   const p = await getRegionalPricing(countryRaw);
   const rates = await getRates();
   const sms = new SmsRates(config.smsRates, config.smsMarginPct);
   const home = sms.known(homeCountry ?? p.country ?? FALLBACK_HOME);
+  const priced = (messages: number) => {
+    const priceUsd = sms.packPrice(messages, home);
+    return { priceUsd, price: p.currency === "USD" ? priceUsd : roundNice(payableAmount(priceUsd, p.currency, rates)) };
+  };
   return {
     country: p.country,
     homeCountry: home,
     currency: p.currency,
     usdRate: p.usdRate,
-    packs: config.smsPacks.map((pk) => {
-      const priceUsd = sms.packPrice(pk.messages, home);
-      return { ...pk, priceUsd, price: p.currency === "USD" ? priceUsd : roundNice(payableAmount(priceUsd, p.currency, rates)) };
-    }),
+    packs: config.smsPacks.map((pk) => ({ ...pk, ...priced(pk.messages) })),
+    custom: customMessages ? { id: "custom", messages: customMessages, ...priced(customMessages) } : null,
   };
 }
 

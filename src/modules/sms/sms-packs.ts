@@ -7,6 +7,9 @@ export interface SmsPack {
   messages: number;
 }
 
+// كمية يكتبها التاجر بنفسه (حاسبة الشحن): أقل وأكبر عدد رسايل في الطلب الواحد
+export const SMS_CUSTOM_PACK = { min: 100, max: 50_000 };
+
 export const DEFAULT_SMS_PACKS: SmsPack[] = [
   { id: "p100", messages: 100 },
   { id: "p500", messages: 500 },
