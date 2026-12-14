@@ -160,7 +160,7 @@ export class WeekPlanService {
           accountIds: p.targets.map((t) => t.accountId),
           when: "schedule",
           scheduledAt: at,
-          ...(p.options?.tiktok ? { options: { tiktok: p.options.tiktok } } : {}),
+          ...(p.options ? { options: p.options.mediaIds && p.options.mediaIds[0] !== p.media?.id ? { ...p.options, kind: undefined, mediaIds: undefined, instagramMediaIds: undefined } : p.options } : {}),
         });
         results.push({ id: p.id, ok: true });
       } catch (err) {

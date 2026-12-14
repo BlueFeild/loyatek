@@ -32,6 +32,10 @@ export interface ApprovalView {
   approvalBy: string | null;
   approvalAt: Date | null;
   media: { kind: string; publicKey: string } | null;
+  // صور الألبوم بالترتيب
+  album?: { kind: string; publicKey: string }[];
+  kind?: string;
+  firstComment?: string | null;
   targets: { platform: string; accountName: string }[];
   business: string;
 }
@@ -129,7 +133,13 @@ export class PrismaPlannerRepository implements PlannerStore {
       },
     });
     if (!p) return null;
+    const options = (p.options as PostOptions | null) ?? {};
+    const ids = options.mediaIds && options.mediaIds[0] === p.mediaId ? options.mediaIds : [];
+    const rows = ids.length ? await this.db.socialMedia.findMany({ where: { tenantId: p.tenantId, id: { in: ids } }, select: { id: true, kind: true, publicKey: true } }) : [];
     return {
+      album: ids.flatMap((id) => rows.filter((r) => r.id === id).map((r) => ({ kind: r.kind, publicKey: r.publicKey }))),
+      kind: options.kind ?? "post",
+      firstComment: options.firstComment ?? null,
       id: p.id,
       tenantId: p.tenantId,
       caption: p.caption,

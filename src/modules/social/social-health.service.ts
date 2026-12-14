@@ -186,6 +186,8 @@ export interface BestTimeResult {
   // أقرب 3 مواعيد جاية (ISO) - زرار "Use this time"
   next: string[];
   basedOn: number;
+  // خريطة الأسبوع: أعلى 3 ساعات في كل يوم (يوم من غير بيانات = قايمة فاضية)، peak = من أحسن المواعيد
+  week: { day: number; hours: { hour: number; peak: boolean }[] }[];
 }
 
 const MIN_POSTS = 5;
@@ -196,6 +198,29 @@ const MIN_INBOUND = 20;
 export function defaultSlots(timezone: string): BestTimeSlot[] {
   if (timezone === "Africa/Cairo") return [{ day: 4, hour: 21 }, { day: 5, hour: 14 }, { day: 0, hour: 21 }];
   return [{ day: 4, hour: 20 }, { day: 5, hour: 13 }, { day: 0, hour: 20 }];
+}
+
+// الأوقات المعتادة في البلد لكل يوم (بتتعرض على إنها "معتادة" مش بيانات التاجر)
+function defaultWeek(timezone: string): Map<string, number> {
+  const evening = timezone === "Africa/Cairo" ? 21 : 20;
+  const map = new Map<string, number>();
+  for (let day = 0; day < 7; day++) {
+    for (const [hour, score] of [[13, day === 5 ? 3 : 1], [17, 1], [evening, 2]] as const) map.set(`${day}:${hour}`, score);
+  }
+  return map;
+}
+
+function weekMap(scores: Map<string, number>, slots: BestTimeSlot[]): BestTimeResult["week"] {
+  return Array.from({ length: 7 }, (_, day) => ({
+    day,
+    hours: [...scores.entries()]
+      .map(([k, v]) => ({ day: Number(k.split(":")[0]), hour: Number(k.split(":")[1]), v }))
+      .filter((x) => x.day === day && x.v > 0)
+      .sort((a, b) => b.v - a.v || a.hour - b.hour)
+      .slice(0, 3)
+      .sort((a, b) => a.hour - b.hour)
+      .map((x) => ({ hour: x.hour, peak: slots.some((s) => s.day === day && s.hour === x.hour) })),
+  }));
 }
 
 function localDayHour(at: Date, tz: string): BestTimeSlot {
@@ -218,6 +243,7 @@ export function computeBestTime(input: { posts: { publishedAt: Date; comments: n
   let source: BestTimeSource = "default";
   let slots: BestTimeSlot[] = [];
   let basedOn = 0;
+  let used = new Map<string, number>();
 
   const totalComments = input.posts.reduce((s, p) => s + p.comments, 0);
   if (input.posts.length >= MIN_POSTS && totalComments >= MIN_POST_COMMENTS) {
@@ -232,6 +258,7 @@ export function computeBestTime(input: { posts: { publishedAt: Date; comments: n
     }
     const avg = new Map([...sum.entries()].map(([k, v]) => [k, v / (count.get(k) ?? 1)]));
     slots = topSlots(new Map([...avg.entries()].filter(([, v]) => v > 0)));
+    used = avg;
     source = "posts";
     basedOn = input.posts.length;
   }
@@ -243,6 +270,7 @@ export function computeBestTime(input: { posts: { publishedAt: Date; comments: n
       scores.set(k, (scores.get(k) ?? 0) + 1);
     }
     slots = topSlots(scores);
+    used = scores;
     source = "inbox";
     basedOn = input.inbound.length;
   }
@@ -250,8 +278,9 @@ export function computeBestTime(input: { posts: { publishedAt: Date; comments: n
     slots = defaultSlots(tz);
     source = "default";
     basedOn = 0;
+    used = defaultWeek(tz);
   }
-  return { source, timezone: tz, slots, next: nextOccurrences(slots, tz, input.now), basedOn };
+  return { source, timezone: tz, slots, next: nextOccurrences(slots, tz, input.now), basedOn, week: weekMap(used, slots) };
 }
 
 // أقرب ميعاد جاي لكل خانة (بعد ساعة على الأقل من دلوقتي) مترتبين

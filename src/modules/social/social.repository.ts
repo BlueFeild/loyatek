@@ -62,6 +62,8 @@ export interface PostView {
   createdAt: Date;
   options: PostOptions | null;
   media: { id: string; kind: string } | null;
+  // كل ملفات البوست بالترتيب + مسار العرض (صور الألبوم / الملف الوحيد)
+  files?: { id: string; kind: string; path: string }[];
   targets: TargetView[];
   repeatEvery: string | null;
   repeatUntil: Date | null;
@@ -306,7 +308,7 @@ export class PrismaSocialRepository implements SocialStore {
 
   async getPost(tenantId: string, id: string) {
     const p = await this.db.socialPost.findFirst({ where: { id, tenantId }, include: postInclude });
-    return p ? toView(p) : null;
+    return p ? (await this.withFiles(tenantId, [toView(p)]))[0] : null;
   }
 
   async listPosts(tenantId: string, range: { from?: Date; to?: Date }) {
@@ -317,7 +319,17 @@ export class PrismaSocialRepository implements SocialStore {
       orderBy: { createdAt: "desc" },
       take: 200,
     });
-    return rows.map(toView);
+    return this.withFiles(tenantId, rows.map(toView));
+  }
+
+  // ملفات كل بوست بالترتيب في استعلام واحد (من غير البايتات)
+  private async withFiles(tenantId: string, posts: PostView[]): Promise<PostView[]> {
+    const idsOf = (p: PostView) => (p.options?.mediaIds && p.options.mediaIds[0] === p.media?.id ? p.options.mediaIds : p.media ? [p.media.id] : []);
+    const all = [...new Set(posts.flatMap(idsOf))];
+    if (!all.length) return posts;
+    const rows = await this.db.socialMedia.findMany({ where: { tenantId, id: { in: all } }, select: { id: true, kind: true, publicKey: true } });
+    const byId = new Map(rows.map((r) => [r.id, { id: r.id, kind: r.kind, path: `/api/public/social/media/${r.publicKey}` }]));
+    return posts.map((p) => ({ ...p, files: idsOf(p).flatMap((id) => byId.get(id) ?? []) }));
   }
 
   async deletePost(tenantId: string, id: string) {

@@ -12,6 +12,11 @@ export const SOCIAL_LIMITS = {
   instagramCaptionMax: 2200,
   imageMaxBytes: 8 * 1024 * 1024,
   videoMaxBytes: 100 * 1024 * 1024,
+  // ألبوم الصور (انستجرام: carousel من 2 لـ 10)
+  albumMin: 2,
+  albumMax: 10,
+  blueskyAlbumMax: 4,
+  firstCommentMax: 2000,
   // أقصى ميعاد للجدولة
   scheduleMaxDays: 90,
   // بوست فضل PUBLISHING أكتر من كده (السيرفر اتعاد تشغيله) = اتقطع
@@ -71,15 +76,26 @@ export interface PublishMedia {
   load?: () => Promise<Buffer>;
 }
 
+// نوع المحتوى: بوست عادي / ألبوم صور / ريلز (فيديو) / ستوري 24 ساعة
+export const POST_KINDS = ["post", "album", "reel", "story"] as const;
+export type PostKind = (typeof POST_KINDS)[number];
+
 export interface PublishContent {
   caption: string;
+  // أول ملف (أو الوحيد). الألبوم كله في items بالترتيب
   media: PublishMedia | null;
+  items?: PublishMedia[];
+  kind?: PostKind;
+  // بيتكتب بعد ما البوست ينزل (فيسبوك وانستجرام بس)
+  firstComment?: string;
   options?: PostOptions;
 }
 
 export interface PublishResult {
   externalPostId: string;
   permalink: string | null;
+  // البوست نزل بس فيه حاجة صغيرة ماتمتش (مثلًا أول تعليق) - بتظهر للتاجر كملاحظة، مش كفشل
+  note?: string | null;
 }
 
 export interface SocialPublisher {
@@ -103,6 +119,12 @@ export interface PostOptions {
   tiktok?: TikTokOptions;
   // نسخة الصورة المقصوصة لانستجرام (4:5 أو 1:1) - فيسبوك وباقي المنصات بياخدوا الأصل
   instagramMediaId?: string;
+  kind?: PostKind;
+  // ملفات الألبوم بالترتيب (الأول = mediaId بتاع البوست)
+  mediaIds?: string[];
+  // نسخة انستجرام المقصوصة لكل صورة في الألبوم بنفس الترتيب (null = الأصل)
+  instagramMediaIds?: (string | null)[];
+  firstComment?: string;
 }
 
 export interface TikTokCreatorInfo {

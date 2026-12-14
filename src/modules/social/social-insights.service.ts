@@ -41,6 +41,19 @@ function dedupe(list: { platform: string; reason: string | null }[]) {
   return list.filter((x) => (seen.has(x.platform) ? false : (seen.add(x.platform), true)));
 }
 
+// الوصول والتفاعل لكل منصة (للجدول في التقرير) - البوستات اللي ليها أرقام بس
+export function insightsByPlatform(rows: InsightRow[]) {
+  const out: Record<string, { posts: number; reach: number; engagement: number }> = {};
+  for (const r of rows) {
+    if (!r.numbers?.available) continue;
+    const p = (out[r.platform] ??= { posts: 0, reach: 0, engagement: 0 });
+    p.posts++;
+    p.reach += r.numbers.reach ?? 0;
+    p.engagement += engagementOf(r.numbers);
+  }
+  return out;
+}
+
 export function monthBounds(month: string): { from: Date; to: Date } | null {
   const m = /^(\d{4})-(\d{2})$/.exec(month);
   if (!m) return null;

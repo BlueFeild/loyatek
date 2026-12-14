@@ -55,12 +55,26 @@ export function buildReport(input: ReportInput) {
 
   const spendByCurrency: Record<string, number> = {};
   for (const a of input.ads) spendByCurrency[a.currency] = round1((spendByCurrency[a.currency] ?? 0) + a.spend);
+  const adsByPlatform: Record<string, { campaigns: number; reach: number; spendByCurrency: Record<string, number> }> = {};
+  for (const a of input.ads) {
+    const p = (adsByPlatform[a.platform] ??= { campaigns: 0, reach: 0, spendByCurrency: {} });
+    p.campaigns++;
+    p.reach += a.reach;
+    p.spendByCurrency[a.currency] = round1((p.spendByCurrency[a.currency] ?? 0) + a.spend);
+  }
+  // أسابيع الشهر: 1-7، 8-14، 15-21، 22-28، 29-آخره
+  const weekly = Array.from({ length: 5 }, () => ({ published: 0, messages: 0 }));
+  const weekOf = (d: Date) => Math.floor((d.getUTCDate() - 1) / 7);
+  for (const t of published) if (t.publishedAt) weekly[weekOf(t.publishedAt)].published++;
+  for (const m of inbound) weekly[weekOf(m.createdAt)].messages++;
+
   const sum = (k: "impressions" | "reach" | "clicks" | "conversations") => input.ads.reduce((n, a) => n + a[k], 0);
 
   const waIn = input.whatsapp.find((w) => w.direction === "IN")?.count ?? 0;
   const waOut = input.whatsapp.find((w) => w.direction === "OUT")?.count ?? 0;
 
   return {
+    weekly,
     publishing: {
       published: published.length,
       failed: input.targets.filter((t) => t.status === "FAILED").length,
@@ -81,6 +95,7 @@ export function buildReport(input: ReportInput) {
       avgFirstReplyMinutes: waits.length ? round1(waits.reduce((a, b) => a + b, 0) / waits.length) : null,
     },
     ads: {
+      byPlatform: adsByPlatform,
       campaigns: input.ads.length,
       spendByCurrency,
       impressions: sum("impressions"),

@@ -140,6 +140,7 @@ export class SocialAdsService {
     if (!target) throw new NotFoundError("Post not found");
     if (target.platform !== "FACEBOOK" && target.platform !== "INSTAGRAM") throw new ValidationError("Only Facebook and Instagram posts can be boosted for now.");
     if (target.status !== "PUBLISHED" || !target.externalPostId) throw new ValidationError("Only a published post can be boosted.");
+    if (target.story) throw new ValidationError("A story can't be boosted — pick a normal post, album or reel.");
     if (target.accountStatus !== "ACTIVE") throw new ValidationError("This page needs to be connected again before you can boost its posts.");
     const pageId = target.platform === "INSTAGRAM" ? target.accountParentId : target.accountExternalId;
     if (!pageId) throw new ValidationError("This Instagram account isn't linked to a Facebook Page — connect it again.");

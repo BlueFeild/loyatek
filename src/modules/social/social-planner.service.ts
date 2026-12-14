@@ -141,6 +141,9 @@ export class SocialPlannerService {
       approvalBy: p.approvalBy,
       approvalAt: p.approvalAt,
       media: p.media ? { kind: p.media.kind, url: this.opts.publicMediaUrl(p.media.publicKey) } : null,
+      album: (p.album ?? []).map((m) => ({ kind: m.kind, url: this.opts.publicMediaUrl(m.publicKey) })),
+      kind: p.kind ?? "post",
+      firstComment: p.firstComment ?? null,
       targets: p.targets,
       canDecide: ["DRAFT", "SCHEDULED", "FAILED"].includes(p.status) && p.approvalStatus !== null,
     };

@@ -1,8 +1,8 @@
 import crypto from "crypto";
 import { AppError, NotFoundError, ValidationError } from "../../core/errors";
-import type { PostPatch, SocialStore } from "./social.repository";
+import type { MediaRef, PostPatch, SocialStore } from "./social.repository";
 import type { PostInput } from "./social.schemas";
-import { SOCIAL_LIMITS, SOCIAL_MEDIA_TYPES, SocialPlatformError, type PostOptions, type SocialPublisher } from "./social-types";
+import { SOCIAL_LIMITS, SOCIAL_MEDIA_TYPES, SocialPlatformError, type PostOptions, type PublishMedia, type SocialPublisher } from "./social-types";
 import { SocialTokenService } from "./social-token.service";
 import { BLUESKY_LIMITS, graphemeLength } from "./bluesky.gateway";
 
@@ -99,8 +99,18 @@ export class SocialPostService {
       if (a.status !== "ACTIVE") throw new ValidationError("One of the chosen accounts needs to be connected again (Connect Facebook & Instagram).");
     }
 
-    const media = input.mediaId ? await this.store.mediaRef(tenantId, input.mediaId) : null;
-    if (input.mediaId && !media) throw new ValidationError("The photo/video wasn't found — upload it again.");
+    // الألبوم: كل الملفات لازم تكون بتاعة نفس الشركة، والأول هو mediaId بتاع البوست
+    const mediaIds = input.options?.mediaIds?.length ? input.options.mediaIds : input.mediaId ? [input.mediaId] : [];
+    if (new Set(mediaIds).size !== mediaIds.length) throw new ValidationError("The same photo is in the album twice.");
+    const files: MediaRef[] = [];
+    for (const mid of mediaIds) {
+      const ref = await this.store.mediaRef(tenantId, mid);
+      if (!ref) throw new ValidationError("The photo/video wasn't found — upload it again.");
+      files.push(ref);
+    }
+    const media = files[0] ?? null;
+    const kind = input.options?.kind;
+    this.checkKind(kind, files, accounts.map((a) => a.platform));
     const toInstagram = accounts.some((a) => a.platform === "INSTAGRAM");
     if (toInstagram && !media) throw new ValidationError("Instagram needs a photo or a video.");
     if (!media && !caption) throw new ValidationError("Write something or add a photo/video.");
@@ -112,9 +122,16 @@ export class SocialPostService {
       if (graphemeLength(caption) > BLUESKY_LIMITS.textMax) throw new ValidationError(`Bluesky posts can be up to ${BLUESKY_LIMITS.textMax} characters.`);
     }
     const options: PostOptions = {};
+    if (kind && kind !== "post") options.kind = kind;
+    if (files.length > 1) options.mediaIds = files.map((f) => f.id);
+    const firstComment = input.options?.firstComment?.trim();
+    if (firstComment && kind !== "story") {
+      if (!accounts.some((a) => a.platform === "FACEBOOK" || a.platform === "INSTAGRAM")) throw new ValidationError("The first comment works on Facebook and Instagram only.");
+      options.firstComment = firstComment;
+    }
     if (accounts.some((a) => a.platform === "TIKTOK")) {
       if (!media) throw new ValidationError("TikTok needs a video or a photo.");
-      if (media.kind === "image" && media.mimeType !== "image/jpeg") throw new ValidationError("TikTok photos must be JPG — upload the photo again.");
+      if (files.some((f) => f.kind === "image" && f.mimeType !== "image/jpeg")) throw new ValidationError("TikTok photos must be JPG — upload the photo again.");
       if (caption.length > TIKTOK_CAPTION_MAX) throw new ValidationError(`TikTok captions can be up to ${TIKTOK_CAPTION_MAX} characters.`);
       const t = input.options?.tiktok;
       // شرط تيك توك: التاجر يختار بنفسه مين يشوف البوست (مفيش اختيار افتراضي)
@@ -125,7 +142,16 @@ export class SocialPostService {
 
     // نسخة مقصوصة لانستجرام (المتصفح بيعملها) - لازم تكون صورة بتاعة نفس الشركة
     const igMediaId = input.options?.instagramMediaId;
-    if (igMediaId && toInstagram && media?.kind === "image") {
+    if (files.length > 1 && toInstagram && input.options?.instagramMediaIds?.some(Boolean)) {
+      const copies: (string | null)[] = [];
+      for (let i = 0; i < files.length; i++) {
+        const copyId = input.options.instagramMediaIds[i] ?? null;
+        const ig = copyId ? await this.store.mediaRef(tenantId, copyId) : null;
+        if (copyId && (!ig || ig.kind !== "image")) throw new ValidationError("The Instagram photo wasn't found — upload the photo again.");
+        copies.push(ig?.id ?? null);
+      }
+      options.instagramMediaIds = copies;
+    } else if (igMediaId && toInstagram && media?.kind === "image" && files.length === 1) {
       const ig = await this.store.mediaRef(tenantId, igMediaId);
       if (!ig || ig.kind !== "image") throw new ValidationError("The Instagram photo wasn't found — upload the photo again.");
       options.instagramMediaId = ig.id;
@@ -151,7 +177,50 @@ export class SocialPostService {
       if (repeatUntil && repeatUntil.getTime() <= start.getTime()) throw new ValidationError("“Repeat until” must be after the first publish time.");
       if (repeatUntil && repeatUntil.getTime() > start.getTime() + REPEAT_MAX_DAYS * 86400000) throw new ValidationError("A post can repeat for up to one year.");
     }
-    return { caption, mediaId: media?.id ?? null, accountIds, options: options.tiktok || options.instagramMediaId ? options : null, status: input.when === "draft" ? ("DRAFT" as const) : ("SCHEDULED" as const), scheduledAt, repeatEvery, repeatUntil };
+    return { caption, mediaId: media?.id ?? null, accountIds, options: Object.keys(options).length ? options : null, status: input.when === "draft" ? ("DRAFT" as const) : ("SCHEDULED" as const), scheduledAt, repeatEvery, repeatUntil };
+  }
+
+  // نوع المحتوى مع الملفات والمنصات: بنرفض بوضوح قبل الحفظ بدل ما المنصة ترفض وقت النشر
+  private checkKind(kind: PostOptions["kind"], files: MediaRef[], platforms: string[]) {
+    const { albumMin, albumMax, blueskyAlbumMax } = SOCIAL_LIMITS;
+    if (kind === "album" || files.length > 1) {
+      if (kind && kind !== "album") throw new ValidationError("Choose “Photo album” to post more than one photo.");
+      if (files.length < albumMin) throw new ValidationError(`An album needs at least ${albumMin} photos.`);
+      if (files.length > albumMax) throw new ValidationError(`An album can have up to ${albumMax} photos.`);
+      if (files.some((f) => f.kind !== "image")) throw new ValidationError("Albums take photos only — use a reel for the video.");
+      if (platforms.includes("BLUESKY") && files.length > blueskyAlbumMax) throw new ValidationError(`Bluesky takes up to ${blueskyAlbumMax} photos — remove some or untick Bluesky.`);
+    }
+    if (kind === "reel" && files[0]?.kind !== "video") throw new ValidationError("A reel needs a video.");
+    if (kind === "story") {
+      if (!files.length) throw new ValidationError("A story needs a photo or a video.");
+      if (platforms.some((p) => p !== "FACEBOOK" && p !== "INSTAGRAM")) throw new ValidationError("Stories can be posted to Facebook and Instagram only — untick the other accounts.");
+      if (files[0].kind === "video" && platforms.includes("FACEBOOK")) throw new ValidationError("Facebook stories take a photo here — untick Facebook or use a photo.");
+    }
+  }
+
+  // الملف زي ما المنصات محتاجاه: لينك عام + تحميل البايتات
+  private toPublishMedia(m: MediaRef): PublishMedia {
+    return {
+      kind: m.kind,
+      url: `${this.publicBaseUrl()}/api/public/social/media/${m.publicKey}`,
+      mimeType: m.mimeType,
+      load: async () => {
+        const data = await this.store.mediaData(m.id);
+        if (!data) throw new SocialPlatformError("The photo/video file is missing — upload it again.");
+        return data;
+      },
+    };
+  }
+
+  // صور الألبوم بالترتيب (نسخة انستجرام المقصوصة لو موجودة)
+  private async albumItems(tenantId: string, ids: string[]): Promise<PublishMedia[]> {
+    const out: PublishMedia[] = [];
+    for (const id of ids) {
+      const ref = await this.store.mediaRef(tenantId, id);
+      if (!ref) throw new SocialPlatformError("One of the album photos is missing — upload it again.");
+      out.push(this.toPublishMedia(ref));
+    }
+    return out;
   }
 
   // ---------- النشر ----------
@@ -190,21 +259,12 @@ export class SocialPostService {
     const m = post.media;
     // انستجرام: النسخة المقصوصة لو موجودة (فيسبوك وباقي المنصات بياخدوا الأصل)
     const igRef = post.options?.instagramMediaId ? await this.store.mediaRef(post.tenantId, post.options.instagramMediaId) : null;
-    const igMedia = igRef
-      ? { kind: igRef.kind, url: `${this.publicBaseUrl()}/api/public/social/media/${igRef.publicKey}`, mimeType: igRef.mimeType }
-      : null;
-    const media = m
-      ? {
-          kind: m.kind,
-          url: `${this.publicBaseUrl()}/api/public/social/media/${m.publicKey}`,
-          mimeType: m.mimeType,
-          load: async () => {
-            const data = await this.store.mediaData(m.id);
-            if (!data) throw new SocialPlatformError("The photo/video file is missing — upload it again.");
-            return data;
-          },
-        }
-      : null;
+    const igMedia = igRef ? this.toPublishMedia(igRef) : null;
+    const media = m ? this.toPublishMedia(m) : null;
+    const { kind, firstComment } = post.options ?? {};
+    // الألبوم بيتحسب بس لو أول صورة فيه هي ملف البوست (لو الملف اتغيّر من مكان تاني = بوست عادي)
+    const ids = post.options?.mediaIds;
+    const albumIds = m && ids && ids.length > 1 && ids[0] === m.id ? ids : null;
 
     let ok = 0;
     let failed = 0;
@@ -221,12 +281,22 @@ export class SocialPostService {
       }
       try {
         const accessToken = await this.tokens.accessToken(account);
+        const toIg = account.platform === "INSTAGRAM";
+        const igIds = post.options?.instagramMediaIds;
+        const items = albumIds ? await this.albumItems(post.tenantId, toIg && igIds ? albumIds.map((x, i) => igIds[i] ?? x) : albumIds) : undefined;
         const r = await this.publisher.publish(
           { platform: account.platform, externalId: account.externalId, username: account.username, accessToken },
-          { caption: post.caption, media: account.platform === "INSTAGRAM" && igMedia ? igMedia : media, options: post.options ?? undefined }
+          {
+            caption: post.caption,
+            media: items ? items[0] : toIg && igMedia ? igMedia : media,
+            options: post.options ?? undefined,
+            ...(items ? { items } : {}),
+            ...(kind ? { kind } : {}),
+            ...(firstComment ? { firstComment } : {}),
+          }
         );
         ok++;
-        await this.store.finishTarget(t.id, { status: "PUBLISHED", externalPostId: r.externalPostId, permalink: r.permalink, error: null, publishedAt: this.now() });
+        await this.store.finishTarget(t.id, { status: "PUBLISHED", externalPostId: r.externalPostId, permalink: r.permalink, error: r.note ? r.note.slice(0, 500) : null, publishedAt: this.now() });
       } catch (err) {
         failed++;
         const message = err instanceof Error ? err.message : "Publishing failed";

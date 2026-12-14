@@ -7,7 +7,7 @@ import { TikTokGateway } from "./tiktok.gateway";
 import { PrismaWeekPlanRepository } from "./social-week-plan.repository";
 import { WeekPlanService } from "./social-week-plan.service";
 import { PrismaInsightsRepository } from "./social-insights.repository";
-import { SocialInsightsService } from "./social-insights.service";
+import { insightsByPlatform, SocialInsightsService } from "./social-insights.service";
 import { MetaInsightsSource, RoutingInsightsSource, TikTokInsightsSource } from "./social-insights.gateways";
 import { setReportPostNumbers } from "./social-report.service";
 
@@ -32,7 +32,7 @@ export const socialInsightsService = new SocialInsightsService(
 // التقرير الشهري (اللي بيتبعت للعميل) فيه أرقام البوستات كمان
 setReportPostNumbers(async (tenantId, month) => {
   const r = await socialInsightsService.report(tenantId, month);
-  return { totals: r.totals, best: r.best ? { caption: r.best.caption, platform: r.best.platform, permalink: r.best.permalink, engagement: r.best.engagement, reach: r.best.numbers?.reach ?? null } : null };
+  return { byPlatform: insightsByPlatform(r.rows), totals: r.totals, best: r.best ? { caption: r.best.caption, platform: r.best.platform, permalink: r.best.permalink, engagement: r.best.engagement, reach: r.best.numbers?.reach ?? null } : null };
 });
 
 // خطة الأسبوع بتاخد أحسن ساعة من حساب "أحسن وقت للنشر" (أول ميعاد مقترح)

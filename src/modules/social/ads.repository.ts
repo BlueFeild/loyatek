@@ -25,6 +25,8 @@ export interface BoostTarget {
   accountStatus: string;
   // ملف البوست عندنا (لإعلان واتساب بنعمل الإعلان من نفس الصورة)
   media: { kind: string; publicKey: string } | null;
+  // ستوري (بتختفي بعد 24 ساعة) مابتتموّلش
+  story?: boolean;
 }
 
 export interface AdCampaignRow {
@@ -173,7 +175,7 @@ export class PrismaAdsRepository implements AdsStore {
         status: true,
         externalPostId: true,
         permalink: true,
-        post: { select: { caption: true, media: { select: { kind: true, publicKey: true } } } },
+        post: { select: { caption: true, options: true, media: { select: { kind: true, publicKey: true } } } },
         account: { select: { id: true, name: true, platform: true, externalId: true, parentId: true, status: true } },
       },
     });
@@ -191,6 +193,7 @@ export class PrismaAdsRepository implements AdsStore {
       accountParentId: t.account.parentId,
       accountStatus: t.account.status,
       media: t.post.media ?? null,
+      story: (t.post.options as { kind?: string } | null)?.kind === "story",
     };
   }
 

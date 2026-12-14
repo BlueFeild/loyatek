@@ -182,7 +182,7 @@ export class TikTokGateway implements TikTokConnector, SocialPublisher {
     } else {
       const init = await this.api("/v2/post/publish/content/init/", token, {
         post_info: { ...postInfo, title: content.caption.slice(0, 90), description: content.caption.slice(0, 4000), auto_add_music: true },
-        source_info: { source: "PULL_FROM_URL", photo_cover_index: 0, photo_images: [content.media.url] },
+        source_info: { source: "PULL_FROM_URL", photo_cover_index: 0, photo_images: (content.items?.length ? content.items : [content.media]).map((m) => m.url) },
         post_mode: "DIRECT_POST",
         media_type: "PHOTO",
       });

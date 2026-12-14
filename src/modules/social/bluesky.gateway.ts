@@ -108,11 +108,15 @@ export class BlueskyGateway implements SocialPublisher {
 
     let embed: Record<string, unknown> | undefined;
     if (content.media) {
-      const bytes = content.media.load ? await content.media.load() : null;
-      if (!bytes) throw new SocialPlatformError("The photo file is missing — upload it again.");
-      if (bytes.length > BLUESKY_LIMITS.imageMaxBytes) throw new SocialPlatformError("Bluesky photos must be under 1 MB — use a smaller photo.");
-      const up = await xrpc<{ blob: unknown }>("com.atproto.repo.uploadBlob", { token: s.accessJwt, body: bytes, contentType: content.media.mimeType || "image/jpeg" });
-      embed = { $type: "app.bsky.embed.images", images: [{ alt: "", image: up.blob }] };
+      const images: { alt: string; image: unknown }[] = [];
+      for (const m of content.items?.length ? content.items : [content.media]) {
+        const bytes = m.load ? await m.load() : null;
+        if (!bytes) throw new SocialPlatformError("The photo file is missing — upload it again.");
+        if (bytes.length > BLUESKY_LIMITS.imageMaxBytes) throw new SocialPlatformError("Bluesky photos must be under 1 MB — use a smaller photo.");
+        const up = await xrpc<{ blob: unknown }>("com.atproto.repo.uploadBlob", { token: s.accessJwt, body: bytes, contentType: m.mimeType || "image/jpeg" });
+        images.push({ alt: "", image: up.blob });
+      }
+      embed = { $type: "app.bsky.embed.images", images };
     }
     const facets = buildFacets(text);
     const record: Record<string, unknown> = { $type: "app.bsky.feed.post", text, createdAt: new Date().toISOString() };

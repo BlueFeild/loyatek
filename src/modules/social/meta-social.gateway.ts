@@ -108,15 +108,49 @@ export class MetaSocialGateway implements MetaAccountConnector, SocialPublisher,
 
   // ---------- النشر ----------
   async publish(account: PublishAccount, content: PublishContent): Promise<PublishResult> {
-    if (account.platform === "FACEBOOK") return this.publishFacebook(account, content);
-    if (account.platform === "INSTAGRAM") return this.publishInstagram(account, content);
-    throw new SocialPlatformError(`Publishing to ${account.platform} isn't supported yet`);
+    let result: PublishResult;
+    if (account.platform === "FACEBOOK") result = await this.publishFacebook(account, content);
+    else if (account.platform === "INSTAGRAM") result = await this.publishInstagram(account, content);
+    else throw new SocialPlatformError(`Publishing to ${account.platform} isn't supported yet`);
+    const note = await this.addFirstComment(account, result.externalPostId, content);
+    return note ? { ...result, note } : result;
+  }
+
+  // أول تعليق: بعد ما البوست ينزل. لو فشل البوست يفضل "نزل" وبنقول للتاجر يكتبه بإيده
+  private async addFirstComment(a: PublishAccount, postId: string, c: PublishContent): Promise<string | null> {
+    const message = c.firstComment?.trim();
+    if (!message || c.kind === "story") return null;
+    try {
+      await this.graph(`/${postId}/comments`, { method: "POST", token: a.accessToken, body: { message } });
+      return null;
+    } catch (err) {
+      return `Published, but the first comment wasn't added: ${(err as Error).message}`;
+    }
+  }
+
+  // صورة مرفوعة على الصفحة من غير نشر (للألبوم والستوري)
+  private async uploadHiddenPhoto(a: PublishAccount, url: string): Promise<string> {
+    const r = await this.graph(`/${a.externalId}/photos`, { method: "POST", token: a.accessToken, body: { url, published: false } });
+    return String(r.id);
   }
 
   private async publishFacebook(a: PublishAccount, c: PublishContent): Promise<PublishResult> {
     const token = a.accessToken;
     if (!c.media) {
       const r = await this.graph(`/${a.externalId}/feed`, { method: "POST", token, body: { message: c.caption } });
+      return { externalPostId: String(r.id), permalink: `https://www.facebook.com/${r.id}` };
+    }
+    if (c.kind === "story") {
+      if (c.media.kind !== "image") throw new SocialPlatformError("Facebook stories take a photo here — use a reel for the video.");
+      const photoId = await this.uploadHiddenPhoto(a, c.media.url);
+      const r = await this.graph(`/${a.externalId}/photo_stories`, { method: "POST", token, body: { photo_id: photoId } });
+      return { externalPostId: String(r.post_id ?? r.id ?? photoId), permalink: null };
+    }
+    const items = c.items ?? [];
+    if (items.length > 1) {
+      const attached: { media_fbid: string }[] = [];
+      for (const m of items) attached.push({ media_fbid: await this.uploadHiddenPhoto(a, m.url) });
+      const r = await this.graph(`/${a.externalId}/feed`, { method: "POST", token, body: { message: c.caption, attached_media: attached } });
       return { externalPostId: String(r.id), permalink: `https://www.facebook.com/${r.id}` };
     }
     if (c.media.kind === "image") {
@@ -131,8 +165,19 @@ export class MetaSocialGateway implements MetaAccountConnector, SocialPublisher,
   private async publishInstagram(a: PublishAccount, c: PublishContent): Promise<PublishResult> {
     if (!c.media) throw new SocialPlatformError("Instagram needs a photo or a video.");
     const token = a.accessToken;
-    const body: Record<string, unknown> =
-      c.media.kind === "image" ? { image_url: c.media.url, caption: c.caption } : { media_type: "REELS", video_url: c.media.url, caption: c.caption, share_to_feed: true };
+    const items = c.items ?? [];
+    let body: Record<string, unknown>;
+    if (c.kind === "story") body = { media_type: "STORIES", ...(c.media.kind === "image" ? { image_url: c.media.url } : { video_url: c.media.url }) };
+    else if (items.length > 1) {
+      // ألبوم: حاوية لكل صورة، وبعدين حاوية CAROUSEL بالترتيب
+      const children: string[] = [];
+      for (const m of items) {
+        const child = await this.graph(`/${a.externalId}/media`, { method: "POST", token, body: { image_url: m.url, is_carousel_item: true } });
+        children.push(String(child.id));
+      }
+      for (const id of children) await this.waitUntilReady(id, token);
+      body = { media_type: "CAROUSEL", children: children.join(","), caption: c.caption };
+    } else body = c.media.kind === "image" ? { image_url: c.media.url, caption: c.caption } : { media_type: "REELS", video_url: c.media.url, caption: c.caption, share_to_feed: true };
     const container = await this.graph(`/${a.externalId}/media`, { method: "POST", token, body });
     const containerId = String(container.id);
     await this.waitUntilReady(containerId, token);

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { SOCIAL_LIMITS } from "./social-types";
+import { POST_KINDS, SOCIAL_LIMITS } from "./social-types";
 import { AD_GENDERS, AD_LIMITS, AD_OBJECTIVES } from "./ads-types";
 import { imageDataUrlSchema } from "../../utils/image-data-url";
 
@@ -31,7 +31,16 @@ export const postInputSchema = z
     // now = انشر دلوقتي، schedule = في ميعاد، draft = احفظ بس
     when: z.enum(["now", "schedule", "draft"]),
     scheduledAt: z.coerce.date().optional(),
-    options: z.object({ tiktok: tiktokOptionsSchema.optional(), instagramMediaId: z.string().uuid().nullable().optional() }).optional(),
+    options: z
+      .object({
+        tiktok: tiktokOptionsSchema.optional(),
+        instagramMediaId: z.string().uuid().nullable().optional(),
+        kind: z.enum(POST_KINDS).optional(),
+        mediaIds: z.array(z.string().uuid()).max(SOCIAL_LIMITS.albumMax, `An album can have up to ${SOCIAL_LIMITS.albumMax} photos.`).optional(),
+        instagramMediaIds: z.array(z.string().uuid().nullable()).max(SOCIAL_LIMITS.albumMax).optional(),
+        firstComment: z.string().trim().max(SOCIAL_LIMITS.firstCommentMax, `The first comment can be up to ${SOCIAL_LIMITS.firstCommentMax} characters.`).optional(),
+      })
+      .optional(),
     // بوست متكرر (بيتعمل اللي بعده لوحده بعد ما ينزل)
     repeatEvery: z.enum(["DAILY", "WEEKLY", "MONTHLY"]).nullable().optional(),
     repeatUntil: z.coerce.date().nullable().optional(),
