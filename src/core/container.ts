@@ -43,6 +43,14 @@ import { PrismaAgentBooker } from "../modules/whatsapp/agent-booking";
 import { FlowService } from "../modules/whatsapp/flow.service";
 import { WhatsappNumbersService } from "../modules/whatsapp/whatsapp-numbers.service";
 import { AccountHealthService, MetaAccountHealthGateway } from "../modules/whatsapp/account-health";
+import { WhatsappMediaService } from "../modules/whatsapp/media.service";
+import { PrismaMediaRepository } from "../modules/whatsapp/media.repository";
+import { MetaChatMediaGateway } from "../modules/whatsapp/media.gateway";
+import { ReachService } from "../modules/whatsapp/reach.service";
+import { PrismaReachRepository } from "../modules/whatsapp/reach.repository";
+import { CampaignAudienceService } from "../modules/whatsapp/audience.service";
+import { PrismaAudienceRepository } from "../modules/whatsapp/audience.repository";
+import { ReplySuggestService } from "../modules/whatsapp/reply-suggest.service";
 import { MetaFlowMessenger, PrismaFlowRepository } from "../modules/whatsapp/flow.repository";
 import { PrismaContactBookRepository } from "../modules/whatsapp/contact-book.repository";
 import { getConversationContacts, getUnifiedContacts } from "../modules/whatsapp/whatsapp.service";
@@ -180,6 +188,11 @@ export const container = {
   sequenceService: new SequenceService(new PrismaSequenceRepository(prisma), new MetaSequenceSender(whatsappNumbers)),
   team: new TeamService(new PrismaTeamRepository(prisma), new EmailTeamMailer()),
   inboxTools: new InboxToolsService(new PrismaInboxToolsRepository(prisma), new MetaInboxMessenger(whatsappNumbers)),
+  // تصميم واتساب الجديد: مكتبة الوسائط، تتبع الوصول، جمهور الحملة، اقتراح رد
+  whatsappMedia: new WhatsappMediaService(new PrismaMediaRepository(prisma), new MetaChatMediaGateway(prisma, whatsappNumbers)),
+  whatsappReach: new ReachService(new PrismaReachRepository(prisma)),
+  whatsappAudience: new CampaignAudienceService(new PrismaAudienceRepository(prisma), new MetaRatesService(new PrismaMetaRatesStore(prisma))),
+  whatsappSuggest: new ReplySuggestService(new PrismaAiAgentRepository(prisma), providers.copy, creditService, generations),
   flowService: new FlowService(flowRepository, new MetaFlowMessenger(whatsappNumbers)),
   aiAgentService: new AiAgentService(new PrismaAiAgentRepository(prisma), new MetaAgentMessenger(whatsappNumbers), providers.agent, creditService, new PrismaAgentBooker(prisma)),
   socialAccountService: new SocialAccountService(socialStore, metaSocial, { tiktok, tokens: socialTokens, publicApiBaseUrl, frontendBaseUrl, adsAuth: socialAdsService, bluesky }),

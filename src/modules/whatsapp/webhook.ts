@@ -34,6 +34,8 @@ export interface IncomingMessage {
   referral?: AdReferral;
   // id الزرار / الاختيار اللي داس عليه (رسالة interactive أو زرار قالب)
   replyId?: string;
+  // id رسالتنا اللي العميل رد عليها / داس على زرارها
+  contextId?: string;
 }
 export interface AdReferral {
   sourceId: string;
@@ -84,7 +86,7 @@ export function parseWebhookPayload(body: any): WebhookBatch[] {
           ref && (ref.source_id || ref.headline)
             ? { sourceId: String(ref.source_id ?? ""), sourceType: String(ref.source_type ?? "ad"), headline: String(ref.headline ?? "").slice(0, 200), body: String(ref.body ?? "").slice(0, 500) }
             : undefined;
-        messages.push({ from: String(m.from), id: String(m.id), name: names.get(String(m.from)) || undefined, text: String(text), type: String(m.type), ...(referral ? { referral } : {}), ...(replyId ? { replyId: String(replyId) } : {}) });
+        messages.push({ from: String(m.from), id: String(m.id), name: names.get(String(m.from)) || undefined, text: String(text), type: String(m.type), ...(referral ? { referral } : {}), ...(replyId ? { replyId: String(replyId) } : {}), ...(m.context?.id ? { contextId: String(m.context.id) } : {}) });
       }
       const echoes: EchoMessage[] = [];
       for (const m of value.message_echoes ?? []) {
@@ -213,6 +215,8 @@ export async function handleWebhook(tenantId: string, body: any) {
       const already = await prisma.whatsappMessage.findUnique({ where: { waMessageId: m.id } });
       if (already) continue; // Meta بتعيد بعت نفس الرسالة أحيانًا
       await recordWhatsappMessage({ tenantId, direction: "IN", contactPhone: m.from, contactName: m.name, body: m.text, kind: m.type, waMessageId: m.id, phoneNumberId: viaNumber });
+      // ضغطة زرار رد سريع على رسالة حملة ← تتسجل في تقرير الوصول
+      if (m.contextId) await container.whatsappReach.noteTap(tenantId, m).catch((err) => console.warn(`[whatsapp-webhook] click: ${(err as Error)?.message}`));
       emitEvent(tenantId, "whatsapp.message.received", { id: m.id, from: m.from, name: m.name ?? null, type: m.type, text: m.text, phoneNumberId: viaNumber ?? null, fromAd: Boolean(m.referral) });
       // جه من إعلان ← بنسجّل الإعلان على المحادثة (يظهر في Team Inbox والإحصائيات وفي الإعلان نفسه)
       if (m.referral) await recordAdSource(tenantId, m.from.replace(/[^\d]/g, ""), m.referral);

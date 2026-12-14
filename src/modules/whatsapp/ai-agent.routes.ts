@@ -3,7 +3,7 @@ import { z } from "zod";
 import { requireRole } from "../../middleware/auth";
 import { container } from "../../core/container";
 import { ValidationError } from "../../core/errors";
-import { AGENT_DIALECTS, AGENT_LIMITS } from "../ai/agent-types";
+import { AGENT_DIALECTS, AGENT_HANDOFFS, AGENT_LIMITS, AGENT_TONES } from "../ai/agent-types";
 
 // موظف واتساب الذكي (/api/whatsapp/ai-agent) - التحقق هنا، المنطق في AiAgentService
 export const aiAgentRouter = Router();
@@ -22,6 +22,8 @@ const settingsSchema = z.object({
   enabled: z.boolean().optional(),
   knowledge: z.string().max(AGENT_LIMITS.maxKnowledgeChars, `Keep the business info under ${AGENT_LIMITS.maxKnowledgeChars} characters.`).optional(),
   dialect: z.enum(AGENT_DIALECTS).optional(),
+  tone: z.enum(AGENT_TONES).optional(),
+  handoff: z.enum(AGENT_HANDOFFS).optional(),
   maxRepliesPerHour: z.number().int().min(1).max(30).optional(),
 });
 

@@ -1,4 +1,4 @@
-import { AGENT_LIMITS, type AgentDialect, type AgentInput } from "./agent-types";
+import { AGENT_LIMITS, type AgentDialect, type AgentInput, type AgentTone } from "./agent-types";
 
 const DIALECT_RULE: Record<AgentDialect, string> = {
   auto: "Reply in the same language and dialect the customer writes in (Arabic dialect → same dialect, English → English).",
@@ -7,6 +7,12 @@ const DIALECT_RULE: Record<AgentDialect, string> = {
   msa: "Reply in simple Modern Standard Arabic, unless the customer writes in English (then reply in English).",
   egyptian: "Reply in friendly Egyptian Arabic dialect, unless the customer writes in English (then reply in English).",
   english: "Reply in English, unless the customer writes in Arabic (then reply in simple Arabic).",
+};
+
+const TONE_RULE: Record<AgentTone, string> = {
+  friendly: "",
+  formal: "Tone: formal and respectful, no slang and no emojis.",
+  short: "Tone: very brief — answer in one or two short lines, straight to the point.",
 };
 
 // تعليمات ثابتة للموظف الذكي - أهم قاعدة: مايخترعش أي معلومة مش موجودة في بيانات الشركة
@@ -30,6 +36,9 @@ export function buildAgentPrompt(input: AgentInput): string {
   const lines: string[] = [];
   lines.push(`Business: ${b.name} (${b.industry}). Prices are in ${b.currency}.`);
   lines.push(DIALECT_RULE[b.dialect] ?? DIALECT_RULE.auto);
+  if (b.tone && TONE_RULE[b.tone]) lines.push(TONE_RULE[b.tone]);
+  // اختيار التاجر: مايتحوّلش لموظف لمجرد إن المعلومة ناقصة - بس لو العميل طلب أو اشتكى
+  if (b.handoff === "asked") lines.push("Owner's hand-over rule (overrides the rule about missing answers): if an answer is not in the data, say politely that you don't have this information and offer the links or to connect them with the team if they want; keep handoff=false. Set handoff=true only when the customer asks for a person, complains, or raises a payment/refund or order problem.");
   if (b.knowledge.trim()) lines.push(`\nOwner's notes (trusted facts):\n${b.knowledge.trim().slice(0, AGENT_LIMITS.maxKnowledgeChars)}`);
   if (b.menu.length) {
     lines.push("\nMenu / products:");

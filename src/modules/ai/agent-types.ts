@@ -5,6 +5,11 @@ import { z } from "zod";
 
 export const AGENT_DIALECTS = ["auto", "qatari", "gulf", "msa", "egyptian", "english"] as const;
 export type AgentDialect = (typeof AGENT_DIALECTS)[number];
+// نبرة الرد + إمتى يتحوّل لموظف (بيدخلوا في تعليمات الموديل فعلًا)
+export const AGENT_TONES = ["friendly", "formal", "short"] as const;
+export type AgentTone = (typeof AGENT_TONES)[number];
+export const AGENT_HANDOFFS = ["unknown", "asked"] as const;
+export type AgentHandoff = (typeof AGENT_HANDOFFS)[number];
 
 export interface AgentBusinessContext {
   name: string;
@@ -19,6 +24,8 @@ export interface AgentBusinessContext {
   bookingHours: string | null;
   links: { booking: string | null; menu: string | null; links: string | null };
   dialect: AgentDialect;
+  tone?: AgentTone;
+  handoff?: AgentHandoff;
   // مواعيد فاضية حقيقية (الأيام الجاية) - الموظف يقدر يحجز من المحادثة لو canBookInChat
   booking: AgentBookingInfo | null;
 }

@@ -1,6 +1,6 @@
 import { randomUUID } from "crypto";
 import { InsufficientCreditsError, NotFoundError, ServiceUnavailableError, ValidationError } from "../../core/errors";
-import { AGENT_DIALECTS, AGENT_LIMITS, type AgentDialect, type AgentResponder, type AgentTurn } from "../ai/agent-types";
+import { AGENT_DIALECTS, AGENT_HANDOFFS, AGENT_LIMITS, AGENT_TONES, type AgentDialect, type AgentResponder, type AgentTurn } from "../ai/agent-types";
 import { AI_COSTS } from "../ai/ai-pricing";
 import type { CreditService } from "../credits/credit.service";
 import type { AgentBooker, AgentBookResult } from "./agent-booking";
@@ -59,6 +59,8 @@ export class AiAgentService {
       enabled: input.enabled ?? current.enabled,
       knowledge: (input.knowledge ?? current.knowledge).slice(0, AGENT_LIMITS.maxKnowledgeChars),
       dialect: (AGENT_DIALECTS as readonly string[]).includes(input.dialect ?? "") ? (input.dialect as AgentDialect) : current.dialect,
+      tone: input.tone && AGENT_TONES.includes(input.tone) ? input.tone : current.tone,
+      handoff: input.handoff && AGENT_HANDOFFS.includes(input.handoff) ? input.handoff : current.handoff,
       maxRepliesPerHour: Math.min(30, Math.max(1, Math.round(input.maxRepliesPerHour ?? current.maxRepliesPerHour))),
     };
     if (next.enabled && !this.isAvailable) throw new ServiceUnavailableError("The AI assistant isn't switched on for the platform yet — please contact support.");

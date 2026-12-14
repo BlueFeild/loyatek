@@ -55,6 +55,9 @@ import { inboxToolsRouter } from "./inbox-tools.routes";
 import { whatsappNumbersRouter } from "./whatsapp-numbers.routes";
 import { offersRouter } from "./offers";
 import { accountHealthRouter } from "./account-health.routes";
+import { whatsappMediaRouter } from "./media.routes";
+import { reachRouter } from "./reach.routes";
+import { audienceRouter } from "./audience.routes";
 import { PrismaContactBookRepository } from "./contact-book.repository";
 import { normalizePhone, normalizeTags } from "./contact-book.service";
 import { RETARGET_GROUPS, RETARGET_LABEL, pickRetarget, summarizeCampaign } from "./campaign-report";
@@ -91,6 +94,10 @@ whatsappRouter.use("/numbers", whatsappNumbersRouter);
 whatsappRouter.use("/offers", offersRouter);
 // صحة الحساب (اسم العرض / الجودة / حد المحادثات / توثيق البيزنس) - /api/whatsapp/health
 whatsappRouter.use("/health", accountHealthRouter);
+// مكتبة الوسائط + تتبع الوصول + جمهور الحملة (معاينة وتثبيت)
+whatsappRouter.use("/media", whatsappMediaRouter);
+whatsappRouter.use("/reach", reachRouter);
+whatsappRouter.use("/audience", audienceRouter);
 
 // --- Settings (ربط حساب Meta الحقيقي) ---
 
@@ -480,6 +487,21 @@ whatsappRouter.post("/conversations/:phone/reply", requireRole("OWNER", "ADMIN",
   if (!result.ok) return res.status(400).json({ error: result.error, message: row });
   // موظف رد بنفسه ← الموظف الذكي يسكت على المحادثة دي شوية
   await container.aiAgentService.humanReplied(req.auth!.tenantId, phone).catch(() => {});
+  res.json(row);
+});
+
+// "اقتراح رد" بالذكاء الاصطناعي: 3 ردود (1 رصيد) - الموظف يختار ويعدّل ويبعت بنفسه
+whatsappRouter.post("/conversations/:phone/suggest", requireRole("OWNER", "ADMIN", "MANAGER", "STAFF"), async (req, res) => {
+  res.json(await container.whatsappSuggest.suggest(req.auth!.tenantId, req.auth!.userId ?? null, req.params.phone));
+});
+
+// صورة / فيديو من المكتبة في المحادثة (جوه نافذة الـ24 ساعة)
+const chatMediaSchema = z.object({ mediaId: z.string().uuid(), caption: z.string().trim().max(1024).default("") });
+whatsappRouter.post("/conversations/:phone/media", requireRole("OWNER", "ADMIN", "MANAGER", "STAFF"), async (req, res) => {
+  const parsed = chatMediaSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Choose a photo or a video from the library." });
+  const row = await container.whatsappMedia.sendToChat(req.auth!.tenantId, req.params.phone, parsed.data.mediaId, parsed.data.caption);
+  await container.aiAgentService.humanReplied(req.auth!.tenantId, req.params.phone.replace(/[^\d]/g, "")).catch(() => {});
   res.json(row);
 });
 

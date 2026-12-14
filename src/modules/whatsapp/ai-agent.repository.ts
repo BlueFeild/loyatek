@@ -1,6 +1,6 @@
 import { PrismaClient } from "@prisma/client";
-import type { AgentBusinessContext, AgentDialect, AgentTurn } from "../ai/agent-types";
-import { AGENT_LIMITS } from "../ai/agent-types";
+import type { AgentBusinessContext, AgentDialect, AgentHandoff, AgentTone, AgentTurn } from "../ai/agent-types";
+import { AGENT_DIALECTS, AGENT_HANDOFFS, AGENT_LIMITS, AGENT_TONES } from "../ai/agent-types";
 import { formatUsdAs, getRates } from "../../utils/money";
 import { activeServiceDiscounts, priceView } from "../../utils/discount";
 import { discountedServicePrices } from "../booking/service-pricing";
@@ -13,10 +13,25 @@ export interface AgentSettings {
   enabled: boolean;
   knowledge: string;
   dialect: AgentDialect;
+  tone: AgentTone;
+  handoff: AgentHandoff;
   maxRepliesPerHour: number;
 }
 
-export const DEFAULT_AGENT_SETTINGS: AgentSettings = { enabled: false, knowledge: "", dialect: "auto", maxRepliesPerHour: 8 };
+export const DEFAULT_AGENT_SETTINGS: AgentSettings = { enabled: false, knowledge: "", dialect: "auto", tone: "friendly", handoff: "unknown", maxRepliesPerHour: 8 };
+
+// عمود dialect بيشيل "اللهجة|النبرة|قاعدة التحويل" (القيم القديمة = اللهجة بس)
+export function packStyle(s: Pick<AgentSettings, "dialect" | "tone" | "handoff">): string {
+  return s.tone === "friendly" && s.handoff === "unknown" ? s.dialect : `${s.dialect}|${s.tone}|${s.handoff}`;
+}
+export function unpackStyle(raw: string): Pick<AgentSettings, "dialect" | "tone" | "handoff"> {
+  const [d, t, h] = raw.split("|");
+  return {
+    dialect: (AGENT_DIALECTS as readonly string[]).includes(d) ? (d as AgentDialect) : "auto",
+    tone: (AGENT_TONES as readonly string[]).includes(t) ? (t as AgentTone) : "friendly",
+    handoff: (AGENT_HANDOFFS as readonly string[]).includes(h) ? (h as AgentHandoff) : "unknown",
+  };
+}
 
 export type ConversationStatus = "open" | "handoff" | "closed";
 
@@ -79,11 +94,12 @@ export class PrismaAiAgentRepository implements AiAgentStore {
   async settings(tenantId: string): Promise<AgentSettings> {
     const s = await this.db.whatsappAiAgent.findUnique({ where: { tenantId } });
     if (!s) return { ...DEFAULT_AGENT_SETTINGS };
-    return { enabled: s.enabled, knowledge: s.knowledge, dialect: s.dialect as AgentDialect, maxRepliesPerHour: s.maxRepliesPerHour };
+    return { enabled: s.enabled, knowledge: s.knowledge, ...unpackStyle(s.dialect), maxRepliesPerHour: s.maxRepliesPerHour };
   }
 
   async saveSettings(tenantId: string, s: AgentSettings) {
-    await this.db.whatsappAiAgent.upsert({ where: { tenantId }, create: { tenantId, ...s }, update: s });
+    const row = { enabled: s.enabled, knowledge: s.knowledge, dialect: packStyle(s), maxRepliesPerHour: s.maxRepliesPerHour };
+    await this.db.whatsappAiAgent.upsert({ where: { tenantId }, create: { tenantId, ...row }, update: row });
     return s;
   }
 
@@ -113,6 +129,8 @@ export class PrismaAiAgentRepository implements AiAgentStore {
       currency,
       knowledge: settings.knowledge,
       dialect: settings.dialect,
+      tone: settings.tone,
+      handoff: settings.handoff,
       menu: items.map((i) => {
         const v = priceView(Number(i.price), i.discountPct, i.discountEndsAt, now);
         return { name: i.name, price: withDiscount(formatUsdAs(v.finalPrice, currency, rates), v.discountPct), category: i.category.name, description: i.description };
