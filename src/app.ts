@@ -28,6 +28,7 @@ import { publicOrderStatusRouter } from "./modules/catalog/public-order-status.r
 import { publicBookingRouter } from "./modules/booking/public-booking.routes";
 import { publicSeatsRouter, seatsRouter } from "./modules/seats/seat.routes";
 import { promoRouter, publicPromoRouter } from "./modules/promo/promo.routes";
+import { publicTranslationsRouter, translationsRouter } from "./modules/translations/translations.routes";
 import { paymentProofRouter, publicPaymentProofRouter } from "./modules/payment-proof/payment-proof.routes";
 import { propertiesRouter, publicPropertiesRouter } from "./modules/properties/properties.routes";
 import { websiteRouter, publicWebsiteRouter } from "./modules/website/website.routes";
@@ -109,7 +110,7 @@ const strictCors = cors({
   },
   credentials: true,
 });
-app.use((req, res, next) => (req.path.startsWith("/api/public/website/") ? openCors(req, res, next) : strictCors(req, res, next)));
+app.use((req, res, next) => (req.path.startsWith("/api/public/website/") || /^\/api\/public\/translations\/[^/]+\/website$/.test(req.path) ? openCors(req, res, next) : strictCors(req, res, next)));
 // حد أعلى مرفوع عشان يستوعب الصور المرفوعة كـ base64 (لوجو، صور أصناف، غلاف فئات...)
 // نسخة خام من الطلب - لازمة للتأكد من توقيع Meta على webhook الواتساب
 const keepRawBody = (req: unknown, _res: unknown, buf: Buffer) => {
@@ -160,6 +161,8 @@ app.use("/api/promo-codes", promoRouter);
 app.use("/api/public/promo", publicPromoRouter);
 app.use("/api/public/payment-proof", publicPaymentProofRouter);
 app.use("/api/payment-proofs", paymentProofRouter);
+app.use("/api/public/translations", publicTranslationsRouter);
+app.use("/api/translations", translationsRouter);
 app.use("/api/properties", propertiesRouter);
 app.use("/api/public/properties", publicPropertiesRouter);
 app.use("/api/website/domain", websiteDomainRouter);

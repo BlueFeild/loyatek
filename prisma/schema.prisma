@@ -3871,3 +3871,17 @@ model PaymentProof {
   @@index([tenantId, kind])
   @@map("payment_proofs")
 }
+
+// ترجمة نصوص التاجر (كل الخدمات): المفتاح = النص الأصلي نفسه. مفيش ترجمة = النص الأصلي بيظهر
+model ContentTranslation {
+  id         String   @id @default(uuid())
+  tenantId   String
+  lang       String
+  sourceHash String
+  source     String   @db.Text
+  value      String   @db.Text
+  updatedAt  DateTime @default(now()) @updatedAt
+
+  @@unique([tenantId, lang, sourceHash])
+  @@map("content_translations")
+}
