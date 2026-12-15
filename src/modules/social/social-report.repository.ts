@@ -15,6 +15,8 @@ export interface ReportStore {
   settings(tenantId: string): Promise<ReportSettingsView>;
   updateSettings(tenantId: string, data: Prisma.SocialReportSettingsUpdateInput): Promise<void>;
   rotate(tenantId: string): Promise<void>;
+  note(tenantId: string, month: string): Promise<string | null>;
+  saveNote(tenantId: string, month: string, text: string): Promise<void>;
   rows(tenantId: string, range: { from: Date; to: Date }, prev: { from: Date; to: Date }): Promise<ReportRows>;
   tenantByToken(token: string): Promise<string | null>;
   dueMonthly(period: string, limit: number): Promise<{ tenantId: string; shareToken: string; recipients: string[]; brand: string }[]>;
@@ -43,6 +45,19 @@ export class PrismaReportRepository implements ReportStore {
 
   async rotate(tenantId: string) {
     await this.updateSettings(tenantId, { shareToken: newToken() });
+  }
+
+  async note(tenantId: string, month: string) {
+    const n = await this.db.socialReportNote.findUnique({ where: { tenantId_month: { tenantId, month } }, select: { text: true } });
+    return n?.text ?? null;
+  }
+
+  async saveNote(tenantId: string, month: string, text: string) {
+    if (!text) {
+      await this.db.socialReportNote.deleteMany({ where: { tenantId, month } });
+      return;
+    }
+    await this.db.socialReportNote.upsert({ where: { tenantId_month: { tenantId, month } }, create: { tenantId, month, text }, update: { text } });
   }
 
   async rows(tenantId: string, range: { from: Date; to: Date }, prev: { from: Date; to: Date }): Promise<ReportRows> {

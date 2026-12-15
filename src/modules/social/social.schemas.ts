@@ -62,6 +62,8 @@ export const reportSettingsSchema = z.object({
   monthlyEmail: z.boolean().optional(),
 });
 
+export const reportNotesSchema = z.object({ month: z.string().max(7), notes: z.string().max(3000) });
+
 // موافقة العميل
 export const approvalRequestSchema = z.object({ email: z.string().trim().email("Enter a valid email").max(200).optional() });
 export const approvalDecisionSchema = z.object({

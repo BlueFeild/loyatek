@@ -2886,6 +2886,17 @@ model SocialReportSettings {
   @@map("social_report_settings")
 }
 
+// ملخص الفريق على تقرير شهر معيّن (بيظهر للعميل في اللينك)
+model SocialReportNote {
+  tenantId  String
+  month     String
+  text      String   @db.Text
+  updatedAt DateTime @updatedAt
+
+  @@id([tenantId, month])
+  @@map("social_report_notes")
+}
+
 // مفتاح API للشركة (Make / Zapier / برامجهم). بنخزن الـ hash بس، والمفتاح بيظهر مرة واحدة
 model ApiKey {
   id          String    @id @default(uuid())

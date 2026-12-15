@@ -7,7 +7,7 @@ import { container } from "../../core/container";
 import { NotFoundError } from "../../core/errors";
 import { zodMessage } from "../../utils/validation";
 import { assetEtag, planAssetResponse } from "../ai/asset-http";
-import { approvalDecisionSchema, approvalRequestSchema, connectBlueskySchema, rescheduleSchema, reportSettingsSchema, commentRulePatchSchema, commentRuleSchema, connectMetaSchema, listPostsSchema, postInputSchema, replySchema, suggestSchema, threadListSchema, threadRefSchema, uploadMediaSchema } from "./social.schemas";
+import { approvalDecisionSchema, approvalRequestSchema, connectBlueskySchema, rescheduleSchema, reportNotesSchema, reportSettingsSchema, commentRulePatchSchema, commentRuleSchema, connectMetaSchema, listPostsSchema, postInputSchema, replySchema, suggestSchema, threadListSchema, threadRefSchema, uploadMediaSchema } from "./social.schemas";
 import { verifyMetaSignature } from "../whatsapp/webhook";
 import { SOCIAL_LIMITS } from "./social-types";
 import { adsRouter } from "./ads.routes";
@@ -143,6 +143,12 @@ socialRouter.patch("/report/settings", canConnect, async (req, res) => {
   const parsed = reportSettingsSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: zodMessage(parsed.error) });
   res.json(await socialReportService.updateSettings(req.auth!.tenantId, parsed.data));
+});
+
+socialRouter.put("/report/notes", canPost, async (req, res) => {
+  const parsed = reportNotesSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: zodMessage(parsed.error) });
+  res.json(await socialReportService.saveNotes(req.auth!.tenantId, parsed.data.month, parsed.data.notes));
 });
 
 socialRouter.post("/report/share-link", canConnect, async (req, res) => {

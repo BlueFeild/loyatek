@@ -164,6 +164,14 @@ export class SocialReportService {
     return this.store.settings(tenantId);
   }
 
+  // ملخص الفريق على شهر معيّن (فاضي = يتمسح) - بيظهر للعميل في اللينك
+  async saveNotes(tenantId: string, month: string, text: string) {
+    if (!monthRange(month)) throw new ValidationError("Choose a month like 2026-11.");
+    const notes = text.trim();
+    await this.store.saveNote(tenantId, month, notes);
+    return { month, notes: notes || null };
+  }
+
   reportUrl(token: string, month: string) {
     return `${this.opts.frontendBaseUrl()}/report/${token}?month=${month}`;
   }
@@ -172,7 +180,7 @@ export class SocialReportService {
     const range = monthRange(month);
     if (!range) throw new ValidationError("Choose a month like 2026-11.");
     const prev = monthRange(previousMonth(range.from))!;
-    const [settings, rows] = await Promise.all([this.store.settings(tenantId), this.store.rows(tenantId, range, prev)]);
+    const [settings, rows, notes] = await Promise.all([this.store.settings(tenantId), this.store.rows(tenantId, range, prev), this.store.note(tenantId, month)]);
     if (!rows.company) throw new NotFoundError("Company not found");
     return {
       month,
@@ -180,6 +188,7 @@ export class SocialReportService {
       company: rows.company,
       accounts: rows.accounts,
       generatedAt: this.now(),
+      notes,
       ...buildReport(rows),
       postNumbers: postNumbersSource ? await postNumbersSource(tenantId, month).catch(() => null) : null,
     };
