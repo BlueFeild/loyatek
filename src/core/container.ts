@@ -37,6 +37,9 @@ import { WhatsappOrderReadyNotifier } from "../modules/catalog/order-whatsapp";
 import { ContactBookService } from "../modules/whatsapp/contact-book.service";
 import { CommentAutomationService } from "../modules/social/comment-automation.service";
 import { PrismaCommentRuleRepository } from "../modules/social/comment-rules.repository";
+import { StoreAgentService } from "../modules/store/store-agent.service";
+import { StoreRepository } from "../modules/store/store.repository";
+import { StoreCatalogRepository } from "../modules/store/store-catalog.repository";
 import { AiAgentService } from "../modules/whatsapp/ai-agent.service";
 import { MetaAgentMessenger, PrismaAiAgentRepository } from "../modules/whatsapp/ai-agent.repository";
 import { PrismaAgentBooker } from "../modules/whatsapp/agent-booking";
@@ -156,6 +159,8 @@ const seatRepository = new SeatRepository(prisma);
 const seatSettings = new SeatSettingsStore();
 const seats = new SeatBookingService(seatRepository, new TenantSeatPayments(), new SeatTicketNotifier(seatSettings), seatSettings);
 
+const storeAgent = new StoreAgentService(new StoreRepository(prisma), new StoreCatalogRepository(prisma));
+
 export const container = {
   creditService,
   // لإضافة نقاط جوه transaction تانية (تفعيل اشتراك)
@@ -192,9 +197,9 @@ export const container = {
   whatsappMedia: new WhatsappMediaService(new PrismaMediaRepository(prisma), new MetaChatMediaGateway(prisma, whatsappNumbers)),
   whatsappReach: new ReachService(new PrismaReachRepository(prisma)),
   whatsappAudience: new CampaignAudienceService(new PrismaAudienceRepository(prisma), new MetaRatesService(new PrismaMetaRatesStore(prisma))),
-  whatsappSuggest: new ReplySuggestService(new PrismaAiAgentRepository(prisma), providers.copy, creditService, generations),
+  whatsappSuggest: new ReplySuggestService(new PrismaAiAgentRepository(prisma), providers.copy, creditService, generations, storeAgent),
   flowService: new FlowService(flowRepository, new MetaFlowMessenger(whatsappNumbers)),
-  aiAgentService: new AiAgentService(new PrismaAiAgentRepository(prisma), new MetaAgentMessenger(whatsappNumbers), providers.agent, creditService, new PrismaAgentBooker(prisma)),
+  aiAgentService: new AiAgentService(new PrismaAiAgentRepository(prisma), new MetaAgentMessenger(whatsappNumbers), providers.agent, creditService, new PrismaAgentBooker(prisma), undefined, storeAgent),
   socialAccountService: new SocialAccountService(socialStore, metaSocial, { tiktok, tokens: socialTokens, publicApiBaseUrl, frontendBaseUrl, adsAuth: socialAdsService, bluesky }),
   socialPostService,
   socialPlanner,

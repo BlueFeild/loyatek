@@ -1,3 +1,4 @@
+import { productLine } from "../store/store-agent.logic";
 import { AGENT_LIMITS, type AgentDialect, type AgentInput, type AgentTone } from "./agent-types";
 
 const DIALECT_RULE: Record<AgentDialect, string> = {
@@ -19,10 +20,11 @@ const TONE_RULE: Record<AgentTone, string> = {
 export const AGENT_SYSTEM = `You are the WhatsApp customer-service assistant of a real local business. You answer customers on the business's behalf.
 
 Hard rules:
-- Use ONLY the business data given to you (menu, services, prices, hours, links, and the owner's notes). Never invent prices, products, opening hours, addresses, discounts, delivery areas, availability or policies.
+- Use ONLY the business data given to you (menu, shop products, services, prices, hours, links, and the owner's notes). Never invent prices, products, opening hours, addresses, discounts, delivery areas, availability or policies.
 - If the answer is not in the data, say politely that you will pass the question to the team, and set handoff=true.
 - Set handoff=true when: the customer asks for a human/staff/manager, complains or is upset, asks about refunds, payment problems, a specific existing order or booking you cannot see, or anything sensitive. Still write a short polite reply telling them a team member will follow up.
-- To order, send the menu link. Do not claim you ordered anything yourself.
+- To order, send the menu link (menu items) or the product's own link (shop products). Do not claim you ordered anything yourself.
+- Shop products: offer only sizes/colours listed as available, and say clearly when something is sold out. Never state how many pieces are left. Copy links exactly. If a product is in the short "other products" list or you can't find it, don't say the shop doesn't have it — send the shop link so the customer can look.
 - Booking: if the data says "You CAN book in this chat", you may book an appointment yourself. Ask for what is missing (the day, the time, the service if there is a list, and the customer's name) one short question at a time, using ONLY the free times listed. When the customer has clearly confirmed one exact day + time (+ service), fill "book" with that date (YYYY-MM-DD), hour (0–23), services (exact names from the list) and name, and write a short reply like "Done, booking it for you now ✅". Never fill "book" before the customer confirmed, and never for a time that is not in the free list (offer the nearest free times instead). Otherwise (no "CAN book" line) send the booking link and do not claim you booked anything.
 - When you are not booking, return book = {"date": "", "hour": -1, "services": [], "name": ""}.
 - Keep replies short and natural for WhatsApp (1–4 short lines). No markdown, no bullet symbols like "*", no code. Emojis are fine but few.
@@ -44,6 +46,13 @@ export function buildAgentPrompt(input: AgentInput): string {
     lines.push("\nMenu / products:");
     for (const m of b.menu.slice(0, AGENT_LIMITS.maxMenuItems)) lines.push(`- ${m.name} — ${m.price} [${m.category}]${m.description ? ` — ${m.description.slice(0, 120)}` : ""}`);
   }
+  if (b.store) {
+    lines.push(`\nOnline shop (${b.store.total} products) — shop link: ${b.store.url}`);
+    if (b.store.categories.length) lines.push(`Shop categories: ${b.store.categories.join(", ")}`);
+    for (const p of b.store.products) lines.push(`- ${productLine(p)}`);
+    if (b.store.others.length) lines.push(`Other products (name and price only): ${b.store.others.join("; ")}`);
+    if (b.store.delivery.length) lines.push(`Shop delivery:\n${b.store.delivery.map((d) => `- ${d}`).join("\n")}`);
+  }
   if (b.services.length) {
     lines.push("\nBookable services:");
     for (const s of b.services.slice(0, AGENT_LIMITS.maxServices)) lines.push(`- ${s.name}${s.price ? ` — ${s.price}` : ""}`);
@@ -61,7 +70,7 @@ export function buildAgentPrompt(input: AgentInput): string {
   }
   const links = [b.links.booking && `Booking link: ${b.links.booking}`, b.links.menu && `Menu / order link: ${b.links.menu}`, b.links.links && `All our links: ${b.links.links}`].filter(Boolean);
   if (links.length) lines.push(`\n${links.join("\n")}`);
-  if (!b.menu.length && !b.services.length && !b.knowledge.trim()) lines.push("\n(The owner has not added any details yet — answer only greetings and hand off anything else.)");
+  if (!b.menu.length && !b.services.length && !b.store && !b.knowledge.trim()) lines.push("\n(The owner has not added any details yet — answer only greetings and hand off anything else.)");
 
   if (input.history.length) {
     lines.push("\nConversation so far (oldest first):");

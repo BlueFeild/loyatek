@@ -28,7 +28,37 @@ export interface AgentBusinessContext {
   handoff?: AgentHandoff;
   // مواعيد فاضية حقيقية (الأيام الجاية) - الموظف يقدر يحجز من المحادثة لو canBookInChat
   booking: AgentBookingInfo | null;
+  // المتجر الإلكتروني (لو مفتوح وفيه منتجات) - بيتملي من AgentShop في الخدمة
+  store?: AgentStoreInfo | null;
 }
+
+export interface AgentStoreProduct {
+  name: string;
+  price: string;
+  category: string;
+  soldOut: boolean;
+  // "Color Black → Size: S, M"
+  available: string[];
+  unavailable: string[];
+  description: string;
+  link: string;
+}
+export interface AgentStoreInfo {
+  url: string;
+  total: number;
+  // الأقرب لكلام العميل بالتفاصيل، والباقي اسم وسعر بس
+  products: AgentStoreProduct[];
+  others: string[];
+  categories: string[];
+  delivery: string[];
+}
+// منين بتيجي منتجات المتجر: message = كلام العميل دلوقتي، earlier = كلامه قبل كده
+export interface AgentShop {
+  info(tenantId: string, message: string, earlier: string, now: Date): Promise<AgentStoreInfo | null>;
+}
+// كلام العميل بس من المحادثة (عشان "والأسود؟" يفضل على نفس المنتج)
+export const customerWords = (history: AgentTurn[]) => history.filter((t) => t.from === "customer").slice(-4).map((t) => t.text).join(" ").slice(0, 1500);
+
 
 export interface AgentBookingInfo {
   // false = الحجز محتاج دفع أونلاين ← الموظف يبعت لينك الحجز بس

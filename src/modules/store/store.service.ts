@@ -66,7 +66,7 @@ type ProductRow = NonNullable<Awaited<ReturnType<StoreRepository["product"]>>>;
 type OrderRow = NonNullable<Awaited<ReturnType<StoreRepository["order"]>>>;
 type VariationDb = ProductRow["variations"][number];
 
-function deliveryConfig(s: SettingsRow): DeliveryConfig {
+export function deliveryConfig(s: SettingsRow): DeliveryConfig {
   return {
     deliveryEnabled: s.deliveryEnabled,
     deliveryFee: Number(s.deliveryFee),
@@ -97,7 +97,7 @@ function variationRow(v: VariationDb): VariationRow {
 function saleOf(p: ProductRow) {
   return { price: Number(p.price), salePrice: num(p.salePrice), saleStart: p.saleStart, saleEnd: p.saleEnd };
 }
-function cardInput(p: ProductRow) {
+export function cardInput(p: ProductRow) {
   return { ...saleOf(p), id: p.id, type: p.type, stock: p.stock, backorders: p.backorders, variations: p.variations.map(variationRow) };
 }
 

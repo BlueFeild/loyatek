@@ -1,6 +1,6 @@
 import { randomUUID } from "crypto";
 import { InsufficientCreditsError, NotFoundError, ServiceUnavailableError, ValidationError } from "../../core/errors";
-import { AGENT_DIALECTS, AGENT_HANDOFFS, AGENT_LIMITS, AGENT_TONES, type AgentDialect, type AgentResponder, type AgentTurn } from "../ai/agent-types";
+import { AGENT_DIALECTS, AGENT_HANDOFFS, AGENT_LIMITS, AGENT_TONES, type AgentDialect, customerWords, type AgentResponder, type AgentShop, type AgentTurn } from "../ai/agent-types";
 import { AI_COSTS } from "../ai/ai-pricing";
 import type { CreditService } from "../credits/credit.service";
 import type { AgentBooker, AgentBookResult } from "./agent-booking";
@@ -35,13 +35,20 @@ export class AiAgentService {
     private readonly responder: AgentResponder | null,
     private readonly credits: CreditService,
     private readonly booker: AgentBooker | null = null,
-    private readonly now: () => Date = () => new Date()
+    private readonly now: () => Date = () => new Date(),
+    private readonly shop: AgentShop | null = null
   ) {}
 
   // بيانات الشركة + المواعيد الفاضية (لو الحجز من المحادثة متاح)
-  private async context(tenantId: string, settings: AgentSettings) {
+  private async context(tenantId: string, settings: AgentSettings, message: string, history: AgentTurn[]) {
     const business = await this.store.businessContext(tenantId, settings);
     if (business && this.booker) business.booking = await this.booker.info(tenantId, this.now()).catch(() => null);
+    // المتجر وقع = نرد من باقي البيانات بدل ما العميل مايتردش عليه
+    if (business && this.shop)
+      business.store = await this.shop.info(tenantId, message, customerWords(history), this.now()).catch((err) => {
+        console.warn(`[whatsapp-ai] store products failed for tenant ${tenantId}: ${(err as Error)?.message}`);
+        return null;
+      });
     return business;
   }
 
@@ -74,7 +81,7 @@ export class AiAgentService {
     const text = message.trim();
     if (!text) throw new ValidationError("Write a message to test with.");
     const settings = await this.store.settings(tenantId);
-    const business = await this.context(tenantId, settings);
+    const business = await this.context(tenantId, settings, text, history);
     if (!business) throw new NotFoundError("Company not found");
     const { result, balance } = await this.credits.chargeFor({ tenantId, cost: AGENT_RULES.cost, reason: "AI_AGENT_TEST", userId, refId: randomUUID() }, () =>
       this.responder!.reply({ business, history: history.slice(-AGENT_RULES.maxHistory), message: text.slice(0, 2000), customerName: null })
@@ -104,12 +111,12 @@ export class AiAgentService {
       return "human";
     }
 
-    const business = await this.context(tenantId, settings);
-    if (!business) return "skipped";
     const history = await this.store.history(tenantId, m.phone, AGENT_RULES.maxHistory + 1);
     // آخر رسالة في السجل هي الرسالة دي نفسها (اتسجلت قبل ما نوصل هنا)
     const last = history[history.length - 1];
     if (last && last.from === "customer" && last.text === m.text) history.pop();
+    const business = await this.context(tenantId, settings, m.text, history);
+    if (!business) return "skipped";
 
     let reply;
     try {

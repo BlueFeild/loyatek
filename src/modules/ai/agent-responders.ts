@@ -99,8 +99,8 @@ export class FakeAgentResponder implements AgentResponder {
         return { reply: `Booked for ${day} at ${hour}:00 ✅`, handoff: false, reason: "", book: { date: day, hour, services: input.business.services.slice(0, 1).map((x) => x.name), name: input.customerName ?? "Guest" } };
       }
     }
-    const first = input.business.menu[0] ?? null;
-    const link = input.business.links.menu ?? input.business.links.booking;
+    const first = input.business.menu[0] ?? input.business.store?.products[0] ?? null;
+    const link = input.business.links.menu ?? input.business.store?.products[0]?.link ?? input.business.links.booking;
     return {
       reply: `[${input.business.dialect}] ${input.business.name}: ${first ? `${first.name} is ${first.price}.` : "Hello!"}${link ? ` ${link}` : ""}`,
       handoff: false,

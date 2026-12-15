@@ -38,6 +38,11 @@ export class StoreRepository {
     return this.db.tenant.findUnique({ where: { id }, select: { id: true, slug: true, name: true, displayCurrency: true } });
   }
 
+  // كل أعمدة الشركة (محتاجينها لفحص إن المتجر مفتوح للعملاء)
+  tenantForShop(id: string) {
+    return this.db.tenant.findUnique({ where: { id } });
+  }
+
   async timezone(tenantId: string): Promise<string> {
     const b = await this.db.bookingSettings.findUnique({ where: { tenantId }, select: { timezone: true } }).catch(() => null);
     return b?.timezone || "Asia/Qatar";
