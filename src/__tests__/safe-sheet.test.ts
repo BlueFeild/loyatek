@@ -44,6 +44,34 @@ describe("reading merchant Excel files safely (OPS-R-07)", () => {
     await expect(readSheet(Buffer.alloc(SHEET_LIMITS.maxFileBytes + 1).toString("base64"))).rejects.toThrow(/5 MB/);
     expect(Date.now() - started).toBeLessThan(500);
   });
+  // D4: ملف صغير بيتفك لمئات الميجات
+  const zipOf = (content: Buffer) => {
+    const CFB = (XLSX as any).CFB;
+    const zip = CFB.read(book([["phone"], ["1"]]), { type: "buffer" });
+    CFB.utils.cfb_add(zip, "/xl/media/big.bin", content);
+    return Buffer.from(CFB.write(zip, { fileType: "zip", type: "buffer", compression: true }));
+  };
+  it("a small file that unpacks to 200 MB is refused, even when its sizes lie, without eating the memory", async () => {
+    const bomb = zipOf(Buffer.alloc(200 * 1024 * 1024));
+    expect(bomb.length).toBeLessThan(SHEET_LIMITS.maxFileBytes);
+    const lying = Buffer.from(bomb);
+    for (let i = 0; i < lying.length - 4; i++) {
+      const sig = lying.readUInt32LE(i);
+      if (sig === 0x04034b50 && lying.readUInt32LE(i + 22) > 1e8) lying.writeUInt32LE(10, i + 22);
+      if (sig === 0x02014b50 && lying.readUInt32LE(i + 24) > 1e8) lying.writeUInt32LE(10, i + 24);
+    }
+    expect(lying.equals(bomb)).toBe(false);
+    let peak = 0;
+    const before = process.memoryUsage().rss;
+    const t = setInterval(() => (peak = Math.max(peak, process.memoryUsage().rss)), 10);
+    await expect(readSheet(bomb.toString("base64"))).rejects.toThrow(/unpacked/);
+    await expect(readSheet(lying.toString("base64"))).rejects.toThrow(/unpacked/);
+    clearInterval(t);
+    expect(peak - before).toBeLessThan(170 * 1024 * 1024);
+  }, 30_000);
+  it("a compressed file under the limit still works", async () => {
+    expect((await readSheet(zipOf(Buffer.alloc(20 * 1024 * 1024)).toString("base64")))!.rows).toEqual([{ phone: "1" }]);
+  });
   it("exactly the maximum (header + 20,000 rows) is accepted", async () => {
     const csv = Buffer.from("Phone\n" + Array.from({ length: SHEET_LIMITS.maxRows }, (_, i) => 97450000000 + i).join("\n"));
     expect((await readSheet(csv.toString("base64")))!.rows).toHaveLength(SHEET_LIMITS.maxRows);
