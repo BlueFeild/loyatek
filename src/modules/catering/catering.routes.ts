@@ -1,3 +1,4 @@
+import { AppError } from "../../core/errors";
 import { Router } from "express";
 import { z } from "zod";
 import { Prisma } from "@prisma/client";
@@ -116,7 +117,7 @@ async function ownOrder(tenantId: string, id: string) {
 
 cateringRouter.post("/orders/:id/mark-paid", requireRole("OWNER", "ADMIN", "MANAGER", "STAFF"), async (req, res) => {
   if (!(await ownOrder(req.auth!.tenantId, req.params.id))) return res.status(404).json({ error: "Order not found" });
-  try { res.json(await markOrderPaidManually(req.auth!.tenantId, req.params.id)); } catch (err: any) { res.status(400).json({ error: err.message }); }
+  try { res.json(await markOrderPaidManually(req.auth!.tenantId, req.params.id)); } catch (err: any) { if (err instanceof AppError) throw err; res.status(400).json({ error: err.message }); }
 });
 
 // جاهز (رسالة واتساب لو متوصل - وإلا بيسكت) / اتسلّم

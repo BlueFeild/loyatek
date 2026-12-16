@@ -174,3 +174,10 @@ export function buildPaymentLink(url: string, amount: number, reference: string)
 export function shortReference(id: string) {
   return id.replace(/-/g, "").slice(0, 8).toUpperCase();
 }
+
+// طريقة الدفع اللي طلب قديم اتعمل بيها: بالنوع والاسم، ولو التاجر غيّر الاسم = نفس النوع لو واحدة بس
+// (لو عنده حسابين بنك مانخمّنش - مانعرضش بيانات حساب غلط)
+export function findOrderMethod(methods: PaymentMethod[], type: string | null, label: string | null): PaymentMethod | undefined {
+  const same = methods.filter((m) => m.type === type);
+  return same.find((m) => m.label === label) ?? (same.length === 1 ? same[0] : undefined);
+}

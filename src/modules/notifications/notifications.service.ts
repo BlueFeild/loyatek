@@ -29,6 +29,30 @@ export async function createNotification(input: CreateNotificationInput) {
   }
 }
 
+// إشعار للسوبر أدمن (حساباته على شركة المنصة) - بيتبعت لكل شركة سوبر أدمن مرة واحدة
+export async function notifySuperAdmins(input: Omit<CreateNotificationInput, "tenantId">, opts: { onceInDays?: number } = {}) {
+  const admins = await prisma.user.findMany({ where: { isSuperAdmin: true, isActive: true }, select: { tenantId: true }, distinct: ["tenantId"] });
+  for (const a of admins) {
+    if (opts.onceInDays) await createNotificationOnce({ tenantId: a.tenantId, ...input }, opts.onceInDays);
+    else await createNotification({ tenantId: a.tenantId, ...input });
+  }
+}
+
+// إشعار مايتكررش: نفس العنوان لنفس الشركة مرة واحدة كل كام يوم (الـ jobs بتلف كل 5 دقايق).
+// القفل عشان نسختين من السيرفر مايبعتوهوش مع بعض
+export async function createNotificationOnce(input: CreateNotificationInput, withinDays = 7) {
+  try {
+    return await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`notify:${input.tenantId}:${input.title}`}))`;
+      const since = new Date(Date.now() - withinDays * 86400_000);
+      if (await tx.notification.findFirst({ where: { tenantId: input.tenantId, title: input.title, createdAt: { gte: since } }, select: { id: true } })) return null;
+      return tx.notification.create({ data: { tenantId: input.tenantId, type: input.type, title: input.title, body: input.body, link: input.link } });
+    });
+  } catch {
+    return null;
+  }
+}
+
 export async function listNotifications(tenantId: string, limit = 30) {
   const [items, unreadCount] = await Promise.all([
     prisma.notification.findMany({

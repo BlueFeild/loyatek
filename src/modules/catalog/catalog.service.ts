@@ -16,6 +16,7 @@ import { promoCodes } from "../promo/promo.wiring";
 import { assertTenantOwns } from "../../utils/tenant-owned";
 import { zeroOnUniqueClash } from "../../utils/prisma-errors";
 import { nextOrderNumber } from "./kitchen";
+import { AUTO_GATEWAYS, askGateway, forEachPage, recheckCancelled } from "../payments/unpaid-sweep";
 import { MenuOptionError, optionsText, readOptionGroups, resolveOptions, type PickedOptions } from "./menu-options";
 import { isSoldOut, menuOpenState, menuTimezone } from "./menu-hours";
 import { AppError } from "../../core/errors";
@@ -340,8 +341,10 @@ async function createOrderInner(input: CreateOrderInput) {
 
   if (!payment.ok) {
     // الدفع مابدأش = الطلب مش هيكمّل → استخدام الكود يرجع
+    // (والطلب نفسه يتلغي زي الحجز - قبل كده كان بيفضل مستني دفع بالخصم بعد ما الكود رجع - تدقيق PAY-R-12)
+    await prisma.catalogOrder.updateMany({ where: { id: order.id, paymentStatus: "AWAITING_PAYMENT" }, data: { status: "CANCELLED" } });
     if (promo) await promoCodes.release(input.tenantId, "menu", order.id);
-    return { ...order, paymentUrl: null, paymentError: payment.error, paymentInstructions: null };
+    return { ...order, status: "CANCELLED" as const, paymentUrl: null, paymentError: payment.error, paymentInstructions: null };
   }
 
   const updated = await prisma.catalogOrder.update({
@@ -374,6 +377,32 @@ export async function confirmOrderPaymentIfPaid(orderId: string, paymentIdFromQu
   const updated = await prisma.catalogOrder.findUniqueOrThrow({ where: { id: order.id }, include: { items: true } });
   if (claimed.count === 0) return updated;
 
+  // دفع لطلب اتلغى (تدقيق PAY-R-06): الفلوس بتتسجّل والتاجر بيتبلّغ - والمطبخ مايجهّزش طلب ملغي
+  if (updated.status === "CANCELLED") {
+    await createNotification({
+      tenantId: updated.tenantId,
+      type: "CATALOG_ORDER",
+      title: "Payment received for a cancelled order",
+      body: `${updated.customerName} (${updated.customerPhone}) paid for ${updated.orderNumber ? `order #${updated.orderNumber}` : "an order"} that was already cancelled. Please contact them to make the order again or refund them.`,
+      link: updated.isCatering ? "/catering" : "/catalog?tab=orders",
+    });
+    return updated;
+  }
+
+  // طلب قديم (أول تشغيل للـ job، أو البوابة كانت واقعة): الفلوس بتتسجّل والتاجر بس يتبلّغ - المطبخ والعميل مايوصلهمش
+  // "طلب جديد" عن أكل من زمان (تدقيق N1). الكاترينج بميعاد المناسبة: لسه جاية = طلب عادي
+  const tooLate = updated.isCatering && updated.eventAt ? updated.eventAt.getTime() <= Date.now() : updated.createdAt.getTime() < Date.now() - 24 * 3600_000;
+  if (tooLate) {
+    await createNotification({
+      tenantId: updated.tenantId,
+      type: "CATALOG_ORDER",
+      title: "Late payment received",
+      body: `${updated.customerName} (${updated.customerPhone}) paid for ${updated.orderNumber ? `order #${updated.orderNumber}` : "an order"} from ${updated.createdAt.toISOString().slice(0, 10)}. It's too late to prepare, so we didn't send it to the kitchen. Please contact them or refund them.`,
+      link: updated.isCatering ? "/catering" : "/catalog?tab=orders",
+    });
+    return updated;
+  }
+
   await notifyNewOrder(updated, updated.tenantId);
   return updated;
 }
@@ -384,8 +413,64 @@ export async function markOrderPaidManually(tenantId: string, orderId: string) {
   if (!order) throw new Error("Order not found");
   if (order.paymentStatus === "PAID") return order;
   if (order.paymentStatus !== "AWAITING_PAYMENT") throw new Error("This order isn't waiting for payment");
-  const updated = await prisma.catalogOrder.update({ where: { id: order.id }, data: { paymentStatus: "PAID" }, include: { items: true } });
+  const refuseCancelled = () => new AppError(409, "ORDER_CANCELLED", "This order was cancelled, so it can't be marked as paid. Please ask the customer to order again, or refund them.");
+  if (order.status === "CANCELLED") throw refuseCancelled();
+  // قفل (تدقيق PAY-R-10): ضغطتين مع بعض = الطلب يروح المطبخ مرة واحدة بس
+  const claimed = await prisma.catalogOrder.updateMany({ where: { id: order.id, paymentStatus: "AWAITING_PAYMENT", status: { not: "CANCELLED" } }, data: { paymentStatus: "PAID" } });
+  const updated = await prisma.catalogOrder.findUniqueOrThrow({ where: { id: order.id }, include: { items: true } });
+  if (claimed.count === 0) {
+    if (updated.paymentStatus !== "PAID") throw refuseCancelled();
+    return updated;
+  }
   // أوردر الكاش راح للمطبخ خلاص وقت الطلب - مانبعتش إشعار تاني
   if (!confirmsOnOrder(order.paymentMethodType)) await notifyNewOrder(updated, updated.tenantId);
   return updated;
+}
+
+// طلبات المنيو والكاترينج المستنية دفع بالكارت (تدقيق PAY-R-04): المدفوع يتأكد ويروح المطبخ حتى لو العميل مارجعش
+// للصفحة، والمش مدفوع بعد المهلة يتلغي وكود الخصم يرجع. التحويل واللينك والكاش مابيتلمسوش خالص.
+// بيتنادى من jobs/order-payment-expiry.ts، وكل تغيير بشرط على الحالة فنسختين من السيرفر مايعملوش الحاجة مرتين
+const ASK_AFTER_MIN = 3; // العميل لسه على صفحة الدفع - مالوش لازمة نسأل قبلها
+export async function settleUnpaidMenuOrders(now = new Date(), holdMinutes = 60) {
+  const expireBefore = new Date(now.getTime() - holdMinutes * 60_000);
+  const askBefore = new Date(now.getTime() - Math.min(holdMinutes, ASK_AFTER_MIN) * 60_000);
+  let expired = 0;
+  let paid = 0;
+  const silent = new Map<string, number>();
+  const select = { id: true, tenantId: true, paymentMethodType: true, myFatoorahInvoiceId: true, createdAt: true } as const;
+  await forEachPage(
+    (afterId) =>
+      prisma.catalogOrder.findMany({
+        where: { id: { gt: afterId }, paymentStatus: "AWAITING_PAYMENT", status: { notIn: ["CANCELLED", "COMPLETED"] }, paymentMethodType: { in: AUTO_GATEWAYS }, createdAt: { lt: askBefore } },
+        select,
+        orderBy: { id: "asc" },
+        take: 50,
+      }),
+    async (o) => {
+      const answer = await askGateway(o, now, silent);
+      if (answer === "paid") {
+        const r = await confirmOrderPaymentIfPaid(o.id);
+        if (r.paymentStatus === "PAID") paid++;
+        return;
+      }
+      if (answer === "unknown" || o.createdAt >= expireBefore) return;
+      const done = await prisma.catalogOrder.updateMany({ where: { id: o.id, paymentStatus: "AWAITING_PAYMENT", status: { notIn: ["CANCELLED", "COMPLETED"] } }, data: { status: "CANCELLED" } });
+      expired += done.count;
+      if (done.count) await promoCodes.release(o.tenantId, "menu", o.id);
+    },
+    "menu-payments"
+  );
+  await recheckCancelled(
+    "menu-payments-cancelled",
+    now,
+    (since, afterId) =>
+      prisma.catalogOrder.findMany({
+        where: { id: { gt: afterId }, paymentStatus: "AWAITING_PAYMENT", status: "CANCELLED", paymentMethodType: { in: AUTO_GATEWAYS }, myFatoorahInvoiceId: { not: null }, createdAt: { gte: since } },
+        select,
+        orderBy: { id: "asc" },
+        take: 50,
+      }),
+    (o) => confirmOrderPaymentIfPaid(o.id)
+  );
+  return { expired, paid };
 }

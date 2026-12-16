@@ -86,3 +86,29 @@ export function computeExpiryDate(billingCycle: string, from: Date = new Date())
   const days = billingCycle === "yearly" ? 365 + 1 : 30 + 1;
   return new Date(from.getTime() + days * DAY_MS);
 }
+
+// أسماء الخدمات في رسايل السيرفر (نفس أسماء صفحة الأسعار)
+export const MODULE_NAMES: Record<(typeof ALL_MODULES)[number], string> = {
+  erp: "ERP",
+  booking: "Booking system",
+  wallet: "Wallet Loyalty",
+  whatsapp: "WhatsApp CRM",
+  catalog: "Active Menu and order",
+  linktree: "Link-in-Bio",
+  ai: "AI Studio",
+  social: "Social Media & Ads",
+  walogin: "API WhatsApp login",
+  tickets: "Tickets & Seats",
+  properties: "Property Catalog",
+  store: "Online Store",
+  sms: "SMS Messages",
+  website: "Informative Website",
+  catering: "Catering & Buffet",
+};
+
+// خدمات الشركة واخداها من غير تاريخ انتهاء (أو حساب المنصة): الدفع فيها مش هيضيف حاجة
+export function unlimitedModules(tenant: { isPlatformOwner?: boolean; subscribedModules: string[]; moduleExpirations: unknown }, modules: string[]): string[] {
+  if (tenant.isPlatformOwner) return [...modules];
+  const exp = (tenant.moduleExpirations as Record<string, string> | null) ?? {};
+  return modules.filter((m) => tenant.subscribedModules.includes(m) && !exp[m]);
+}

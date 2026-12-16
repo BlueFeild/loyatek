@@ -44,11 +44,11 @@ async function main() {
   const results = await Promise.all([expireUnpaidBookings(), expireUnpaidBookings()]);
   const st = async (id: string) => (await db.booking.findUnique({ where: { id } }))!.status;
   check("COM-02 unpaid SkipCash booking after the hold → cancelled", (await st(skipNoPay.id)) === "CANCELLED");
-  check("COM-02 MyFatoorah booking whose merchant has no key → cancelled", (await st(mfNoKey.id)) === "CANCELLED");
+  check("COM-02 MyFatoorah booking whose merchant has no key → kept, we can't know if it was paid (PAY-R-03)", (await st(mfNoKey.id)) !== "CANCELLED");
   check("COM-02 booking still inside the hold (10 min) → kept", (await st(fresh.id)) !== "CANCELLED");
   check("COM-02 bank transfer is never auto-cancelled (merchant confirms)", (await st(bank.id)) !== "CANCELLED");
   const total = results.reduce((s, r) => s + r.expired, 0);
-  check("COM-02 two job runs at the same time cancel each booking once", total === 2, results);
+  check("COM-02 two job runs at the same time cancel each booking once", total === 1, results);
   const again = await db.booking.create({ data: { tenantId: open.id, branchId: branch.id, resourceId: resource.id, customerName: "New", customerPhone: "+97455500001", date, hour: 9 } as never }).then(() => true, () => false);
   check("COM-02 the expired time can be booked again", again);
 

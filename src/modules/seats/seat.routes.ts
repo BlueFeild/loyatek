@@ -1,3 +1,4 @@
+import { mayAskGateway } from "../../utils/gateway-check-limit";
 import { Router, type Request } from "express";
 import { z } from "zod";
 import { requireAuth, requireRole } from "../../middleware/auth";
@@ -229,9 +230,12 @@ publicSeatsRouter.post("/:slug/orders/:id/release", async (req, res) => {
   res.status(204).end();
 });
 
+// كل محاولة دفع بتفتح دفعة عند البوابة (تدقيق PAY-R-13)
+const checkoutLimiter = new SlidingWindowLimiter(envNumber("SEAT_CHECKOUTS_PER_10MIN", 30), 10 * 60_000);
 publicSeatsRouter.post("/:slug/orders/:id/checkout", async (req, res) => {
   const tenant = await tenantBySlug(req.params.slug);
   if (!tenant) return res.status(404).json({ error: "Page not found" });
+  if (checkoutLimiter.hit(clientIp(req))) return res.status(429).json({ error: "Too many tries — please wait a few minutes.", code: "RATE_LIMITED" });
   const input = body(checkoutInput.extend({ waLoginToken: z.string().max(2000).optional() }), req);
   // التاجر طالب تأكيد رقم الواتساب: لازم توكن سليم لنفس الرقم
   if (await needsWaLogin(tenant, "tickets")) {
@@ -247,5 +251,5 @@ publicSeatsRouter.post("/:slug/orders/:id/checkout", async (req, res) => {
 publicSeatsRouter.get("/:slug/orders/:id/payment-status", async (req, res) => {
   const tenant = await tenantBySlug(req.params.slug);
   if (!tenant) return res.status(404).json({ error: "Page not found" });
-  res.json(payerView(await svc().confirmPayment(tenant.id, req.params.id, (req.query.paymentId as string | undefined) || undefined)));
+  res.json(payerView(await svc().confirmPayment(tenant.id, req.params.id, (req.query.paymentId as string | undefined) || undefined, "auto", () => mayAskGateway(req, req.params.id))));
 });

@@ -1,3 +1,4 @@
+import { mayAskGateway } from "../../utils/gateway-check-limit";
 import { Router } from "express";
 import { z } from "zod";
 import { prisma } from "../../config/db";
@@ -148,7 +149,7 @@ publicCatalogRouter.get("/:slug/orders/:id/payment-status", async (req, res) => 
 
   const paymentId = req.query.paymentId as string | undefined;
   // SkipCash: بنسأل برقم الدفعة المتخزن عندنا (مش محتاجين paymentId في الرابط)
-  if (order.paymentStatus === "AWAITING_PAYMENT" && (paymentId || order.paymentMethodType === "SKIPCASH")) {
+  if (order.paymentStatus === "AWAITING_PAYMENT" && (paymentId || order.paymentMethodType === "SKIPCASH") && mayAskGateway(req, order.id)) {
     try {
       const updated = await confirmOrderPaymentIfPaid(order.id, paymentId);
       return res.json(payerView(updated as Record<string, unknown>));

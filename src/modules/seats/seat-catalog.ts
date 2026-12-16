@@ -78,11 +78,13 @@ export function catalogFromTypes(types: TicketType[]): TicketCatalog {
     general: true,
     tiers: types.map((t, i) => ({ id: t.id, name: t.name, color: t.color ?? PALETTE[i % PALETTE.length], price: t.priceUsd, capacity: t.quantity })),
     capacity: types.reduce((s, t) => s + t.quantity, 0),
+    // رقم التذكرة ممكن يبقى أكبر من العدد لو التاجر قلّل العدد بعد البيع (تدقيق PRD-R-02) - تذكرة اتباعت
+    // تفضل من نوعها، وإلا الدفع والتقرير والتذكرة نفسها بيبوظوا. العدد بيتطبّق وقت الحجز (pickGaSeats)
     tierOf: (id) => {
       const m = /^GA\.([A-Za-z0-9_]+)\.(\d+)$/.exec(id);
       if (!m) return undefined;
       const t = byId.get(m[1]);
-      return t && Number(m[2]) >= 1 && Number(m[2]) <= t.quantity ? t.id : undefined;
+      return t && Number(m[2]) >= 1 ? t.id : undefined;
     },
     label: (id) => byId.get(gaTypeOf(id) ?? "")?.name ?? id,
   };

@@ -1,3 +1,4 @@
+import { AppError } from "../../core/errors";
 import { Router } from "express";
 import { DISCOUNT_MAX_PCT, DISCOUNT_MIN_PCT, readServiceDiscounts } from "../../utils/discount";
 import { keepKnownServices, pageDesignFields } from "./page-design";
@@ -198,6 +199,7 @@ bookingsRouter.post("/:id/mark-paid", requireRole("OWNER", "ADMIN", "MANAGER", "
   try {
     res.json(await markBookingPaidManually(req.auth!.tenantId, req.params.id));
   } catch (err: any) {
+    if (err instanceof AppError) throw err;
     res.status(400).json({ error: err.message });
   }
 });

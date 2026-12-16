@@ -46,7 +46,9 @@ describe("general admission tickets", () => {
     expect(r.subtotal).toBe(70);
     expect(r.amount).toBe(63 - 22.5);
     expect(promoAppliesTo(cat, [gaSeatId("gen", 1)], promo)).toBe(false);
-    expect(() => priceOrder(cat, [gaSeatId("vip", 9)], { now })).toThrow();
+    // التاجر قلّل العدد بعد ما التذكرة رقم 9 اتباعت (PRD-R-02): بتفضل من نوعها وتتحسب عادي، ونوع مش موجود لسه مرفوض
+    expect(priceOrder(cat, [gaSeatId("vip", 9)], { now }).amount).toBe(priceOrder(cat, [gaSeatId("vip", 1)], { now }).amount);
+    expect(() => priceOrder(cat, [gaSeatId("nope", 1)], { now })).toThrow();
     expect(ticketsSummary(cat, ids)).toEqual(["VIP ×1", "General ×2"]);
   });
 

@@ -1,3 +1,5 @@
+import { mayAskGateway } from "../../utils/gateway-check-limit";
+import { envNumber, SlidingWindowLimiter } from "../../utils/rate-limit";
 import { assertWaLoginBySlug, needsWaLoginBySlug } from "../wa-login/wa-login-pages";
 import express, { Router, type Request, type Response } from "express";
 import { z } from "zod";
@@ -267,7 +269,12 @@ publicStoreRouter.get("/:slug/products/:id", async (req, res) => {
   if (!/^[\p{L}\p{N}-]{1,100}$/u.test(req.params.id)) return res.status(404).json({ error: "Product not found" });
   res.json(await svc.shopProduct(req.params.slug, req.params.id));
 });
-publicStoreRouter.post("/:slug/quote", async (req, res) => res.json(await svc.quote(req.params.slug, body(quoteInput, req))));
+// كل حساب ممكن يسأل شركات الشحن عن السعر (تدقيق PAY-R-13) - حد واسع، السلة بتتحسب مع كل تغيير
+const quoteLimiter = new SlidingWindowLimiter(envNumber("STORE_QUOTES_PER_10MIN", 300), 10 * 60_000);
+publicStoreRouter.post("/:slug/quote", async (req, res) => {
+  if (quoteLimiter.hit(clientIp(req))) return res.status(429).json({ error: "Too many tries from this device — please wait a few minutes.", code: "RATE_LIMITED" });
+  res.json(await svc.quote(req.params.slug, body(quoteInput, req)));
+});
 publicStoreRouter.post("/:slug/orders", async (req, res) => {
   if (tooManyOrders(clientIp(req))) return res.status(429).json({ error: "Too many orders from this device — please wait a few minutes.", code: "RATE_LIMITED" });
   const input = body(checkoutInput.extend({ waLoginToken: z.string().max(2000).optional() }), req);
@@ -279,5 +286,5 @@ publicStoreRouter.post("/:slug/orders", async (req, res) => {
 publicStoreRouter.get("/:slug/orders/:id", async (req, res) => {
   if (!UUID.test(req.params.id)) return res.status(404).json({ error: "Order not found" });
   const paymentId = typeof req.query.paymentId === "string" ? req.query.paymentId.slice(0, 100) : undefined;
-  res.json(await svc.customerOrder(req.params.slug, req.params.id, paymentId));
+  res.json(await svc.customerOrder(req.params.slug, req.params.id, paymentId, () => mayAskGateway(req, req.params.id)));
 });

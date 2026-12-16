@@ -25,7 +25,9 @@ const client = {
       return { count: 1 };
     },
   },
+  $queryRaw: async () => [], // قفل صف الشركة - الـ transactions هنا ورا بعض أصلًا
   tenant: {
+    findUniqueOrThrow: async ({ where }: any) => ({ ...db.tenants.get(where.id) }),
     update: async ({ where, data }: any) => Object.assign(db.tenants.get(where.id), data),
   },
 };
@@ -69,9 +71,9 @@ vi.mock("../core/container", () => ({
   },
 }));
 vi.mock("../utils/platform-config", () => ({ getPlatformConfig: async () => ({ aiMonthlyCredits: 100, aiYearlyCredits: 1500 }) }));
-vi.mock("../modules/notifications/notifications.service", () => ({ createNotification: async () => null }));
+vi.mock("../modules/notifications/notifications.service", () => ({ createNotification: async () => null, notifySuperAdmins: async () => null }));
 vi.mock("../modules/checkout/myfatoorah", () => ({ checkPlatformInvoice: async () => ({}) }));
-vi.mock("../modules/tenants/company-creation.service", () => ({ createLinkedCompany: async () => ({ id: "new", name: "New" }) }));
+vi.mock("../modules/tenants/company-creation.service", () => ({ createLinkedCompanyInTx: async () => ({ id: "new", name: "New" }), withCompanyDetails: async (_n: string, _o: unknown, run: any) => run({ slug: "new", trialExpiresAt: null }), afterCompanyCreated: async () => null }));
 
 import { activateSubscriptionOrder } from "../modules/checkout/order-activation";
 

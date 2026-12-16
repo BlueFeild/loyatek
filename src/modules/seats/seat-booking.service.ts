@@ -7,6 +7,7 @@ import { ACTIVE_ORDER, type SeatEventRow, type SeatOrderRow, type SeatRepository
 import { earlyBirdActive, priceOrder, promoAppliesTo, promoProblem, type PromoRule } from "./seat-pricing";
 import { bestAvailable, lonelySeatLeft, lonelySeatMessage } from "./seat-picking";
 import { checkAnswers, questionsSchema, readQuestions } from "./seat-questions";
+import { AUTO_GATEWAYS, askGateway, forEachPage, recheckCancelled } from "../payments/unpaid-sweep";
 import { utcToZonedParts, zonedDateTimeToUtc } from "../../utils/timezone";
 import {
   applyTicketTypeChanges,
@@ -59,6 +60,9 @@ export interface SeatNotifier {
   confirmed(info: SeatTicketInfo): Promise<void>;
   // تذكير قبل العرض
   reminder(info: SeatTicketInfo): Promise<boolean>;
+  // العميل دفع فعلًا لطلب أو عرض ملغي - التاجر لازم يعرف
+  // (late = العرض بدأ أو خلص: الطلب متسجّل مدفوع بس العميل ماوصلوش رسالة)
+  paidAfterCancel(info: { tenantId: string; title: string; customerName: string; customerPhone: string; amountText: string | null; eventCancelled: boolean; late?: boolean }): Promise<void>;
   // كراسي فضيت لحد في قائمة الانتظار
   waitlistOpen(info: { tenantId: string; eventId: string; title: string; startsAt: Date; name: string; phone: string; email: string | null }): Promise<boolean>;
 }
@@ -116,6 +120,8 @@ export const checkoutInput = z.object({
 
 const sha = (v: string) => crypto.createHash("sha256").update(v).digest("hex");
 const newTicketCode = () => crypto.randomBytes(10).toString("hex").toUpperCase();
+
+const LATE_AFTER_START_MS = 3 * 3600_000;
 
 export class SeatBookingService {
   constructor(
@@ -509,10 +515,10 @@ export class SeatBookingService {
       answers: checked.answers ?? undefined,
       noticeAcceptedAt: input.noticeAccepted ? this.now() : null,
     };
-    // HELD -> الحالة الجديدة (بشرط إنه لسه HELD ووقته ماخلصش) - يمنع الدفع مرتين
+    // HELD -> الحالة الجديدة (بشرط إنه لسه HELD ووقته ماخلصش والعرض مااتلغاش) - يمنع الدفع مرتين
     const updated = await this.repo.transition(
       order.id,
-      { status: "HELD", holdExpiresAt: { gt: this.now() } },
+      { status: "HELD", holdExpiresAt: { gt: this.now() }, event: { status: { not: "CANCELLED" } } },
       {
         ...customer,
         status: confirmedNow ? "CONFIRMED" : "AWAITING_PAYMENT",
@@ -555,22 +561,94 @@ export class SeatBookingService {
   }
 
   // رجوع العميل من صفحة الدفع (أو webhook SkipCash): بنسأل البوابة نفسها (مش بنصدق الرابط)
-  async confirmPayment(tenantId: string, orderId: string, paymentIdFromQuery: string | undefined) {
+  // ask: auto = صفحة العميل / webhook | always = الـ job (برقم الفاتورة عندنا)
+  // mayAsk = حد صفحة العميل: بيتحسب بس لو هنسأل البوابة فعلًا، وبعده بنرجّع المتسجّل
+  async confirmPayment(tenantId: string, orderId: string, paymentIdFromQuery: string | undefined, ask: "auto" | "always" = "auto", mayAsk: () => boolean = () => true) {
     const order = await this.repo.findOrder(tenantId, orderId);
     if (!order) throw new NotFoundError("Booking not found");
-    const auto = (order.paymentMethodType === "MYFATOORAH" && paymentIdFromQuery) || order.paymentMethodType === "SKIPCASH";
-    if (order.status === "AWAITING_PAYMENT" && auto) {
+    const gateway = order.paymentMethodType === "SKIPCASH" || (order.paymentMethodType === "MYFATOORAH" && (Boolean(paymentIdFromQuery) || ask === "always"));
+    // الملغي كمان: ممكن العميل يكون دفع بعد ما المهلة خلصت أو التاجر لغى (تدقيق PAY-R-06)
+    const waiting = order.paymentStatus === "AWAITING_PAYMENT" && ["AWAITING_PAYMENT", "CANCELLED"].includes(order.status);
+    if (gateway && waiting && mayAsk()) {
       const check = await this.payments.verify(tenantId, order.paymentMethodType, order.myFatoorahInvoiceId, paymentIdFromQuery);
       const paymentId = check.paymentId;
       if (check.paid && paymentId && (await this.repo.findOrderByInvoice(tenantId, paymentId, order.id)) === null) {
-        const paid = await this.repo.transition(order.id, { status: "AWAITING_PAYMENT" }, { status: "CONFIRMED", paymentStatus: "PAID", myFatoorahPaymentId: paymentId });
+        // التذكرة بتتأكد بس لو الطلب لسه قايم والعرض مااتلغاش (تدقيق PRD-R-07)
+        const paid = await this.repo.transition(
+          order.id,
+          { status: "AWAITING_PAYMENT", event: { status: { not: "CANCELLED" } } },
+          { status: "CONFIRMED", paymentStatus: "PAID", myFatoorahPaymentId: paymentId }
+        );
         if (paid) {
-          await this.notifyConfirmed(paid);
+          // العرض بدأ من أكتر من 3 ساعات (تدقيق N1 - اللي بيدفع متأخر على الباب لسه محتاج تذكرته): مدفوع والتذكرة بتاعته، بس مانبعتش "تذكرتك جاهزة" عن عرض عدّى - التاجر بس يعرف
+          const event = await this.repo.findEvent(tenantId, order.eventId);
+          if (event && event.startsAt.getTime() + LATE_AFTER_START_MS <= this.now().getTime()) await this.tellLatePayment(paid, event, true);
+          else await this.notifyConfirmed(paid);
           return publicOrder(paid);
         }
+        await this.recordPaidAfterCancel(order, paymentId);
       }
     }
     return publicOrder((await this.repo.findOrder(tenantId, orderId)) ?? order);
+  }
+
+  // دفع لطلب أو عرض ملغي: الفلوس بتتسجّل (PAID) والطلب يفضل/يبقى ملغي والكراسي ترجع، والتاجر يتبلّغ مرة واحدة
+  // (القفل على paymentStatus). العميل مابيوصلوش تذكرة لعرض مش هيحصل
+  private async recordPaidAfterCancel(order: SeatOrderRow, paymentId: string) {
+    const recorded = await this.repo.transition(order.id, { paymentStatus: "AWAITING_PAYMENT", status: { in: ["AWAITING_PAYMENT", "CANCELLED"] } }, { paymentStatus: "PAID", myFatoorahPaymentId: paymentId });
+    if (!recorded) return;
+    await this.repo.cancelOrder(order.id, ["AWAITING_PAYMENT"]);
+    await this.tellLatePayment(order, await this.repo.findEvent(order.tenantId, order.eventId), false);
+  }
+
+  private async tellLatePayment(order: SeatOrderRow, event: { title: string; status: string } | null, late: boolean) {
+    await this.notifier
+      .paidAfterCancel({
+        tenantId: order.tenantId,
+        title: event?.title ?? "a show",
+        customerName: order.customerName ?? "A customer",
+        customerPhone: order.customerPhone ?? "",
+        amountText: order.payAmount != null && order.payCurrency ? `${order.payCurrency} ${Number(order.payAmount)}` : null,
+        eventCancelled: event?.status === "CANCELLED",
+        late,
+      })
+      .catch((err) => console.warn("[seats] late payment notice failed:", (err as Error).message));
+  }
+
+  // تذاكر مستنية دفع بالكارت (تدقيق PAY-R-04 / PRD-R-04): المدفوع يتأكد حتى لو العميل مارجعش للصفحة، والمش مدفوع
+  // بعد المهلة يتلغي والكراسي ترجع تتباع وقائمة الانتظار تتبلّغ. التحويل واللينك والكاش مابيتلمسوش.
+  // كل تغيير بشرط على الحالة، فنسختين من السيرفر مايعملوش الحاجة مرتين
+  async settleUnpaidOrders(now = this.now(), holdMinutes = 60) {
+    let expired = 0;
+    let paid = 0;
+    const freed = new Map<string, string>(); // eventId -> tenantId
+    const silent = new Map<string, number>();
+    const askBefore = new Date(now.getTime() - Math.min(3, holdMinutes) * 60_000);
+    await forEachPage(
+      (afterId) => this.repo.waitingGatewayOrders(askBefore, AUTO_GATEWAYS, afterId, 50),
+      async (o) => {
+        const answer = await askGateway(o, now, silent);
+        if (answer === "paid") {
+          if ((await this.confirmPayment(o.tenantId, o.id, undefined, "always")).paymentStatus === "PAID") paid++;
+          return;
+        }
+        // createdAt = وقت اختيار الكراسي، والعميل ممكن ياخد holdMinutes قبل ما يوصل لصفحة الدفع - بنحسبها ليه
+        const deadline = o.createdAt.getTime() + (holdMinutes + o.event.holdMinutes) * 60_000;
+        if (answer === "unknown" || deadline > now.getTime()) return;
+        if (!(await this.repo.cancelOrder(o.id, ["AWAITING_PAYMENT"]))) return;
+        expired++;
+        freed.set(o.eventId, o.tenantId);
+      },
+      "ticket-payments"
+    );
+    await recheckCancelled(
+      "ticket-payments-cancelled",
+      now,
+      (since, afterId) => this.repo.cancelledUnpaidGatewayOrders(since, AUTO_GATEWAYS, afterId, 50),
+      (o) => this.confirmPayment(o.tenantId, o.id, undefined, "always")
+    );
+    for (const [eventId, tenantId] of freed) await this.notifyWaitlist(tenantId, eventId).catch(() => 0);
+    return { expired, paid };
   }
 
   // ================= التاجر: الطلبات =================
@@ -580,8 +658,12 @@ export class SeatBookingService {
     if (order.paymentStatus !== "AWAITING_PAYMENT" || !["AWAITING_PAYMENT", "CONFIRMED"].includes(order.status)) {
       throw new AppError(409, "NOT_AWAITING_PAYMENT", "This booking isn't waiting for payment.");
     }
+    // عرض ملغي: "Mark paid" كان بيبعت للعميل تذكرة لعرض مش هيحصل (تدقيق PRD-R-07)
+    if ((await this.repo.findEvent(tenantId, order.eventId))?.status === "CANCELLED") {
+      throw new AppError(409, "EVENT_CANCELLED", "This show was cancelled, so this booking can't be confirmed. If the customer already paid, please refund them.");
+    }
     const wasConfirmed = order.status === "CONFIRMED";
-    const updated = await this.repo.transition(order.id, { paymentStatus: "AWAITING_PAYMENT", status: { in: ["AWAITING_PAYMENT", "CONFIRMED"] } }, { status: "CONFIRMED", paymentStatus: "PAID" });
+    const updated = await this.repo.transition(order.id, { paymentStatus: "AWAITING_PAYMENT", status: { in: ["AWAITING_PAYMENT", "CONFIRMED"] }, event: { status: { not: "CANCELLED" } } }, { status: "CONFIRMED", paymentStatus: "PAID" });
     if (!updated) return publicOrder(await this.requireOrder(tenantId, orderId));
     // كاش على الباب: التذكرة اتبعتت وقت الحجز خلاص
     if (!wasConfirmed) await this.notifyConfirmed(updated);
@@ -735,6 +817,14 @@ export class SeatBookingService {
       throw new AppError(410, "HOLD_EXPIRED", "Your seats were released because time ran out — please pick them again.");
     }
     const event = await this.requireEvent(tenantId, order.eventId);
+    // العرض اتلغى أو بدأ والعميل لسه بيكتب بياناته (تدقيق PRD-R-07): مايدفعش، والكراسي ترجع.
+    // (CLOSED = البيع اتقفل، بس اللي ماسك كراسي فعلًا يكمّل)
+    if (event.status === "CANCELLED" || event.startsAt <= this.now()) {
+      await this.repo.cancelOrder(order.id, ["HELD"]);
+      throw event.status === "CANCELLED"
+        ? new AppError(409, "EVENT_CANCELLED", "Sorry, this show was cancelled. You weren't charged.")
+        : new AppError(409, "EVENT_STARTED", "This show has already started.");
+    }
     return { order, event };
   }
   private async validPromo(tenantId: string, event: SeatEventRow, seatIds: string[], raw: string): Promise<PromoRule> {

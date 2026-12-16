@@ -137,15 +137,24 @@ export class StoreRepository {
     ]);
     return { today, week, newCount, weekRevenue: Number(weekSum._sum.total ?? 0) };
   }
-  updateOrder(tenantId: string, id: string, data: Prisma.StoreOrderUpdateManyMutationInput) {
-    return this.db.storeOrder.updateMany({ where: { id, tenantId }, data });
+  updateOrder(tenantId: string, id: string, data: Prisma.StoreOrderUpdateManyMutationInput, where: Prisma.StoreOrderWhereInput = {}) {
+    return this.db.storeOrder.updateMany({ where: { ...where, id, tenantId }, data });
   }
   // الدفع اتأكد من البوابة: UNPAID -> PAID مرة واحدة بس (رجوع العميل + webhook في نفس اللحظة)
   // كل الشركات: طلبات كارت ماتدفعتش من قبل الوقت ده (الشركات المقفولة مستبعدة)
-  staleUnpaidGatewayOrders(before: Date, take: number) {
+  staleUnpaidGatewayOrders(before: Date, take: number, afterId = "") {
     return this.db.storeOrder.findMany({
-      where: { paymentStatus: "UNPAID", status: { not: "CANCELLED" }, paymentMethodType: { in: ["MYFATOORAH", "SKIPCASH"] }, createdAt: { lt: before } },
-      orderBy: { createdAt: "asc" },
+      where: { id: { gt: afterId }, paymentStatus: "UNPAID", status: { not: "CANCELLED" }, paymentMethodType: { in: ["MYFATOORAH", "SKIPCASH"] }, createdAt: { lt: before } },
+      orderBy: { id: "asc" },
+      take,
+    });
+  }
+  // ملغي ولسه مش مدفوع ومعاه صفحة دفع: ممكن العميل يكون دفع بعد الإلغاء
+  cancelledUnpaidGatewayOrders(since: Date, take: number, afterId = "") {
+    return this.db.storeOrder.findMany({
+      where: { id: { gt: afterId }, paymentStatus: "UNPAID", status: "CANCELLED", paymentMethodType: { in: ["MYFATOORAH", "SKIPCASH"] }, myFatoorahInvoiceId: { not: null }, createdAt: { gte: since } },
+      select: { id: true, tenantId: true, paymentMethodType: true, myFatoorahInvoiceId: true, createdAt: true },
+      orderBy: { id: "asc" },
       take,
     });
   }

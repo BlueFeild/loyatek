@@ -1,4 +1,5 @@
-import { Router } from "express";
+import { Router, type RequestHandler } from "express";
+import { envNumber, SlidingWindowLimiter } from "../../utils/rate-limit";
 import { z } from "zod";
 import { prisma } from "../../config/db";
 import { requireAuth, requireRole } from "../../middleware/auth";
@@ -9,7 +10,7 @@ import { fixSmsHome } from "../sms/sms-pricing.service";
 import { getAiCreditPackPricing, getRegionalPricing, getSmsPackPricing, isModuleLive, pricingForCycle } from "../../utils/platform-config";
 import { findPack, SMS_CUSTOM_PACK } from "../sms/sms-packs";
 import { visitorCountry } from "../../utils/visitor-country";
-import { ALL_MODULES, normalizeModules } from "../../utils/modules";
+import { ALL_MODULES, MODULE_NAMES, normalizeModules, unlimitedModules } from "../../utils/modules";
 
 // المبلغ بخانات العملة (KWD/BHD/OMR/JOD = 3) + نفس المبلغ بالدولار للتقارير
 function orderMoney(amount: number, pricing: { currency: string; usdRate: number }) {
@@ -24,6 +25,15 @@ const MODULE_IDS = ALL_MODULES;
 export const checkoutRouter = Router();
 
 checkoutRouter.use(requireAuth);
+
+// طلب جديد = فاتورة عند البوابة + سؤال عنها كل دقيقتين لـ 3 أيام - حد لكل شركة (تدقيق PAY-R-07)
+const orderLimiter = new SlidingWindowLimiter(envNumber("CHECKOUT_ORDERS_PER_10MIN", 20), 10 * 60_000);
+const limitOrders: RequestHandler = (req, res, next) => {
+  if (orderLimiter.hit(req.auth!.tenantId)) {
+    return res.status(429).json({ error: "Too many payment tries. Please wait a few minutes, or open your last order from Plan & billing.", code: "RATE_LIMITED" });
+  }
+  next();
+};
 
 const createOrderSchema = z.object({
   // أسماء قديمة (ads / audit) بتتحوّل لـ social
@@ -48,12 +58,22 @@ function quoteFor(tenant: Parameters<typeof companyFeeDue>[0], modules: string[]
   return { fee: 0, services: total, discountPct: 0, discount: 0, total };
 }
 
+// خدمة معاه من غير تاريخ انتهاء: التفعيل مش هيغيّر فيها حاجة، فمانقبضش تمنها (مراجعة R2)
+function alreadyUnlimited(tenant: Parameters<typeof unlimitedModules>[0], modules: string[]) {
+  const ids = unlimitedModules(tenant, modules);
+  if (!ids.length) return null;
+  const names = ids.map((m) => MODULE_NAMES[m as keyof typeof MODULE_NAMES] ?? m).join(", ");
+  return { error: `Your account already includes ${names} with no end date, so there is nothing to pay for. Please remove ${ids.length > 1 ? "them" : "it"} from your order.`, code: "ALREADY_UNLIMITED", modules: ids };
+}
+
 // تفاصيل المبلغ قبل الدفع (صفحة الدفع بتعرض منه رسوم الشركة والخصم) - نفس حساب الطلب بالظبط
 checkoutRouter.post("/quote", async (req, res) => {
   const parsed = createOrderSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten() });
   const tenant = await prisma.tenant.findUnique({ where: { id: req.auth!.tenantId } });
   if (!tenant) return res.status(404).json({ error: "Tenant not found" });
+  const unlimited = alreadyUnlimited(tenant, parsed.data.selectedModules);
+  if (unlimited) return res.status(409).json(unlimited);
   const pricing = await getRegionalPricing(visitorCountry(req, parsed.data.country).country);
   const q = quoteFor(tenant, parsed.data.selectedModules, parsed.data.billingCycle, pricing);
   res.json({ ...q, total: orderMoney(q.total, pricing).amount, currency: pricing.currency });
@@ -63,7 +83,7 @@ const PHONE_REQUIRED = { error: "Please add your mobile number — the payment p
 
 // إنشاء طلب اشتراك حقيقي + دفعة حقيقية على بوابة المنصة (SkipCash، أو MyFatoorah لو PAYMENT_PROVIDER=myfatoorah).
 // الطلب بيتفعّل تلقائيًا أول ما الدفع يتأكد من البوابة نفسها (رجوع العميل / webhook / sync كل دقيقتين)
-checkoutRouter.post("/orders", requireRole("OWNER", "ADMIN"), async (req, res) => {
+checkoutRouter.post("/orders", requireRole("OWNER", "ADMIN"), limitOrders, async (req, res) => {
   const parsed = createOrderSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten() });
 
@@ -74,6 +94,8 @@ checkoutRouter.post("/orders", requireRole("OWNER", "ADMIN"), async (req, res) =
   const pricing = await getRegionalPricing(visitorCountry(req, country).country);
   const tenant = await prisma.tenant.findUnique({ where: { id: req.auth!.tenantId } });
   if (!tenant) return res.status(404).json({ error: "Tenant not found" });
+  const unlimited = alreadyUnlimited(tenant, selectedModules);
+  if (unlimited) return res.status(409).json(unlimited);
   const quote = quoteFor(tenant, selectedModules, billingCycle, pricing);
   const raw = orderMoney(quote.total, pricing);
   // SkipCash = ريال قطري بس (بنحوّل لو أسعار الدولة بعملة تانية)
@@ -104,7 +126,7 @@ const createExtraCompanyOrderSchema = z.object({
 // (MyFatoorah) زي اشتراك الموديولات بالظبط، وبيفضل PENDING/PAID لحد
 // ما السوبر أدمن يراجعه ويفعّله يدويًا؛ وقت التفعيل (مش قبل كده) هو
 // اللي فعليًا بينشئ الشركة الجديدة - يعني مفيش شركة بتتعمل من غير دفع
-checkoutRouter.post("/extra-company-orders", requireRole("OWNER"), async (req, res) => {
+checkoutRouter.post("/extra-company-orders", requireRole("OWNER"), limitOrders, async (req, res) => {
   const parsed = createExtraCompanyOrderSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten() });
 
@@ -145,7 +167,7 @@ const smsPackOrderSchema = z.object({
   country: z.string().regex(/^[A-Za-z]{2}$/).optional(),
   phone: z.string().trim().max(30).optional(),
 });
-checkoutRouter.post("/sms-pack-orders", requireRole("OWNER", "ADMIN"), async (req, res) => {
+checkoutRouter.post("/sms-pack-orders", requireRole("OWNER", "ADMIN"), limitOrders, async (req, res) => {
   const parsed = smsPackOrderSchema.safeParse(req.body);
   if (!parsed.success || (parsed.data.packId === undefined) === (parsed.data.messages === undefined)) return res.status(400).json({ error: "Please choose a pack." });
   const { packId, messages, country, phone } = parsed.data;
@@ -187,7 +209,7 @@ const aiCreditOrderSchema = z.object({
   country: z.string().regex(/^[A-Za-z]{2}$/).optional(),
   phone: z.string().trim().max(30).optional(),
 });
-checkoutRouter.post("/ai-credit-orders", requireRole("OWNER", "ADMIN"), async (req, res) => {
+checkoutRouter.post("/ai-credit-orders", requireRole("OWNER", "ADMIN"), limitOrders, async (req, res) => {
   const parsed = aiCreditOrderSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Please choose a pack." });
   const { packId, country, phone } = parsed.data;

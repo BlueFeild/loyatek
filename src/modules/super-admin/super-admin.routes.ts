@@ -16,6 +16,7 @@ import { generateUniqueSlug } from "../../utils/slug";
 import { getPlatformAnalytics } from "../analytics/analytics.service";
 import { createLinkedCompany } from "../tenants/company-creation.service";
 import { buildInvoicePdf } from "./invoice-pdf.service";
+import { lockTenantForModules } from "../../utils/tenant-lock";
 import { activateSubscriptionOrder, syncOrderPayment } from "../checkout/order-activation";
 import { createPasswordLink, emailTaken, generateTempPassword, sendEmailChangedNotice, sendOwnerInviteEmail, sendWelcomeEmail } from "../auth/account-links";
 import { transferOwnership } from "../account/account.routes";
@@ -206,13 +207,18 @@ superAdminRouter.patch("/tenants/:id/modules/:module/expiry", async (req, res) =
   if (!(ALL_MODULES as readonly string[]).includes(moduleId)) return res.status(400).json({ error: "Unknown service" });
   const parsed = expirySchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Pick a valid date (or no expiry)" });
-  const tenant = await prisma.tenant.findUnique({ where: { id: req.params.id } });
-  if (!tenant) return res.status(404).json({ error: "Tenant not found" });
-  const expirations = { ...((tenant.moduleExpirations as Record<string, string>) ?? {}) };
-  if (parsed.data.expiresAt) expirations[moduleId] = new Date(parsed.data.expiresAt).toISOString();
-  else delete expirations[moduleId];
-  const subscribedModules = Array.from(new Set([...tenant.subscribedModules, moduleId]));
-  const updated = await prisma.tenant.update({ where: { id: tenant.id }, data: { subscribedModules, moduleExpirations: expirations } });
+  // القراءة والكتابة بعد قفل صف الشركة (تدقيق PAY-R-01) - تفعيل طلب مدفوع في نفس اللحظة مايتمسحش
+  const updated = await prisma.$transaction(async (tx) => {
+    await lockTenantForModules(tx, req.params.id);
+    const tenant = await tx.tenant.findUnique({ where: { id: req.params.id } });
+    if (!tenant) return null;
+    const expirations = { ...((tenant.moduleExpirations as Record<string, string>) ?? {}) };
+    if (parsed.data.expiresAt) expirations[moduleId] = new Date(parsed.data.expiresAt).toISOString();
+    else delete expirations[moduleId];
+    const subscribedModules = Array.from(new Set([...tenant.subscribedModules, moduleId]));
+    return tx.tenant.update({ where: { id: tenant.id }, data: { subscribedModules, moduleExpirations: expirations } });
+  });
+  if (!updated) return res.status(404).json({ error: "Tenant not found" });
   res.json({ subscribedModules: updated.subscribedModules, moduleExpirations: updated.moduleExpirations });
 });
 
@@ -362,23 +368,27 @@ superAdminRouter.patch("/tenants/:id/modules", async (req, res) => {
   const parsed = updateModulesSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten() });
 
-  const tenant = await prisma.tenant.findUnique({ where: { id: req.params.id } });
-  if (!tenant) return res.status(404).json({ error: "Tenant not found" });
+  const updated = await prisma.$transaction(async (tx) => {
+    await lockTenantForModules(tx, req.params.id);
+    const tenant = await tx.tenant.findUnique({ where: { id: req.params.id } });
+    if (!tenant) return null;
 
-  // خدمة اتقفلت = صلاحيتها اتسحبت وتاريخها اتمسح (لو اتفتحت تاني ماترجعش
-  // بتاريخ قديم منتهي). خدمة اتفتحت وتاريخها القديم فات = من غير انتهاء لحد
-  // ما السوبر أدمن يحدد تاريخ
-  const expirations = { ...((tenant.moduleExpirations as Record<string, string>) ?? {}) };
-  const now = new Date();
-  for (const m of Object.keys(expirations)) {
-    const on = parsed.data.subscribedModules.includes(m as any);
-    if (!on) delete expirations[m];
-    else if (!tenant.subscribedModules.includes(m) && moduleExpiry(tenant, m)! <= now) delete expirations[m];
-  }
-  const updated = await prisma.tenant.update({
-    where: { id: req.params.id },
-    data: { subscribedModules: parsed.data.subscribedModules, moduleExpirations: expirations },
+    // خدمة اتقفلت = صلاحيتها اتسحبت وتاريخها اتمسح (لو اتفتحت تاني ماترجعش
+    // بتاريخ قديم منتهي). خدمة اتفتحت وتاريخها القديم فات = من غير انتهاء لحد
+    // ما السوبر أدمن يحدد تاريخ
+    const expirations = { ...((tenant.moduleExpirations as Record<string, string>) ?? {}) };
+    const now = new Date();
+    for (const m of Object.keys(expirations)) {
+      const on = parsed.data.subscribedModules.includes(m as any);
+      if (!on) delete expirations[m];
+      else if (!tenant.subscribedModules.includes(m) && moduleExpiry(tenant, m)! <= now) delete expirations[m];
+    }
+    return tx.tenant.update({
+      where: { id: req.params.id },
+      data: { subscribedModules: parsed.data.subscribedModules, moduleExpirations: expirations },
+    });
   });
+  if (!updated) return res.status(404).json({ error: "Tenant not found" });
   res.json(updated);
 });
 
@@ -459,7 +469,7 @@ superAdminRouter.get("/orders/export.csv", async (req, res) => {
 // "Check payment": نسأل بوابة الدفع (SkipCash / MyFatoorah) عن دفعة الطلب دلوقتي - لو اتدفعت بتتفعّل
 superAdminRouter.post("/orders/:id/check-payment", async (req, res) => {
   try {
-    const r = await syncOrderPayment(req.params.id);
+    const r = await syncOrderPayment(req.params.id, { manual: true });
     res.json(r);
   } catch (err) {
     res.status(400).json({ error: (err as Error).message });
@@ -497,7 +507,13 @@ superAdminRouter.post("/orders/:id/cancel", async (req, res) => {
   const order = await prisma.subscriptionOrder.findUnique({ where: { id: req.params.id } });
   if (!order) return res.status(404).json({ error: "Order not found" });
 
-  const updated = await prisma.subscriptionOrder.update({ where: { id: order.id }, data: { status: "CANCELLED" } });
+  // طلب اتفعّل خلاص مايتلغيش (تدقيق PAY-R-08): خدماته شغالة والإلغاء كان بيخفيه من التقارير بس. الشرط جوه
+  // الكتابة نفسها عشان لو التفعيل حصل في نفس اللحظة الإلغاء مايكتبش فوقه
+  await prisma.subscriptionOrder.updateMany({ where: { id: order.id, status: { in: ["PENDING", "PAID"] } }, data: { status: "CANCELLED" } });
+  const updated = await prisma.subscriptionOrder.findUnique({ where: { id: order.id } });
+  if (updated?.status === "ACTIVATED") {
+    return res.status(409).json({ error: "This order is already active, so it can't be cancelled. Change the company's services instead.", code: "ORDER_ACTIVATED" });
+  }
   res.json(updated);
 });
 

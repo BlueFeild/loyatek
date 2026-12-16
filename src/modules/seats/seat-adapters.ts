@@ -96,6 +96,17 @@ export class SeatTicketNotifier implements SeatNotifier {
     return wa || mail;
   }
 
+  async paidAfterCancel(info: { tenantId: string; title: string; customerName: string; customerPhone: string; amountText: string | null; eventCancelled: boolean; late?: boolean }) {
+    const who = `${info.customerName} (${info.customerPhone}) paid${info.amountText ? ` ${info.amountText}` : ""} for ${info.title}`;
+    await createNotification({
+      tenantId: info.tenantId,
+      type: "BOOKING_CONFIRMED",
+      title: info.late ? "Late payment received" : "Payment received for cancelled tickets",
+      body: info.late ? `${who}, but the show has already started. We didn't send them a ticket message. Please contact them if they missed it.` : `${who}, but ${info.eventCancelled ? "this show was cancelled" : "their booking was already cancelled"}. Please contact them to ${info.eventCancelled ? "refund them" : "book again or refund them"}.`,
+      link: "/tickets",
+    });
+  }
+
   async waitlistOpen(info: { tenantId: string; eventId: string; title: string; startsAt: Date; name: string; phone: string; email: string | null }) {
     const [tz, brand] = await Promise.all([this.store.timezone(info.tenantId), this.store.brand(info.tenantId)]);
     const when = utcToZonedParts(info.startsAt, tz);

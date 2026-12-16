@@ -317,6 +317,7 @@ catalogRouter.post("/orders/:id/mark-paid", requireRole("OWNER", "ADMIN", "MANAG
   try {
     res.json(await markOrderPaidManually(req.auth!.tenantId, req.params.id));
   } catch (err: any) {
+    if (err instanceof AppError) throw err;
     res.status(400).json({ error: err.message });
   }
 });
