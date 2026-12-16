@@ -325,6 +325,15 @@ describe("ShippingService", () => {
     const r = a.get("dhl");
     expect(r?.ok && r.rates.map((x) => x.usd)).toEqual([Math.round((2 * (20 + 1.2 * 10) / 3.64) * 1e6) / 1e6, Math.round(((20 + 1.2 * 10) / 3.64) * 1e6) / 1e6]);
     expect(b.get("dhl")).toEqual(r);
+    // D1: الجهاز عدّى حده = السعر المحفوظ لنفس العنوان (حتى لو قديم)، ومن غير أي نداء جديد
+    for (const c of (svc as any).cache.values()) c.at = 0;
+    expect((await svc.carrierRates("t1", s, methods, { ...input, live: "cache" })).get("dhl")).toEqual(r);
+    expect((await svc.carrierRates("t1", s, methods, { ...input, declaredUsd: 999, live: "cache" })).get("dhl")?.ok).toBe(false);
+    expect(fake.quotes).toBe(1);
+    // المتجر عدّى حده: العرض بيقف، الطلب الفعلي لأ
+    for (let i = 0; i < 700; i++) (svc as any).carrierCalls.hit("t1");
+    expect((await svc.carrierRates("t1", s, methods, { ...input, declaredUsd: 999, live: "limited" })).get("dhl")?.ok).toBe(false);
+    expect((await svc.carrierRates("t1", s, methods, { ...input, declaredUsd: 999 })).get("dhl")?.ok).toBe(true);
     const down = new FakeCarrier("DHL");
     down.failQuotes = new CarrierError("unavailable", "timeout");
     const svc2 = new ShippingService(repo, () => down, sealer, ratesPort);

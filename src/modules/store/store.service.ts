@@ -44,6 +44,7 @@ import {
   listedInShop,
   openableInShop,
 } from "./store-catalog.logic";
+import type { LiveRates } from "./shipping/shipping.service";
 import { normalizeCode, phoneKey, priceLines, quoteCart, stockToReturn, soldOutMessage, type CouponRule, type DeliveryConfig, type ProductForPricing, type Quote, type TaxConfig } from "./store-pricing.logic";
 import type { ShippingService } from "./shipping/shipping.service";
 import { pickOption, shippingOptions, type OptionsResult, type ShippingOption } from "./shipping/shipping.logic";
@@ -1029,7 +1030,7 @@ export class StoreService {
 
   // lenient = عرض السعر (السلة/الدفع): طريقة شحن مش متاحة مابتوقعش الحساب - بترجع الخيارات + السبب.
   // الطلب الفعلي (placeOrder) = مش lenient: لازم طريقة متاحة، وسعرها من هنا بس
-  private async runQuote(tenantId: string, input: QuoteInput, now: Date, lenient = false) {
+  private async runQuote(tenantId: string, input: QuoteInput, now: Date, lenient = false, live: LiveRates = "always") {
     const ctx = await this.pricingContext(tenantId, input);
     const uses = ctx.coupon && ctx.coupon.maxPerCustomer != null && input.customerPhone ? await this.catalogRepo.customerUses(tenantId, ctx.coupon.id, phoneKey(input.customerPhone)) : 0;
     const ship: ShipState = { result: null, selected: null, error: null, needsAddress: false };
@@ -1039,7 +1040,7 @@ export class StoreService {
       const dest = { country: input.country ?? null, city: input.city ?? null, area: input.area ?? null, postalCode: input.postalCode ?? null };
       // أسعار الشركات محتاجة قيمة البضاعة (للجمارك) قبل الحساب النهائي
       const declared = priceLines(input.items, ctx.products, now).subtotal;
-      const carrierRates = await this.shipping.carrierRates(tenantId, ctx.settings, methods, { lines: input.items, weights: ctx.weights, dest, declaredUsd: declared });
+      const carrierRates = await this.shipping.carrierRates(tenantId, ctx.settings, methods, { lines: input.items, weights: ctx.weights, dest, declaredUsd: declared, live });
       const pub = this.shipping.publicMethods(ctx.settings);
       ship.needsAddress = pub.needsAddress;
       const homeCountry = pub.homeCountry;
@@ -1101,15 +1102,18 @@ export class StoreService {
   }
 
   // عرض السعر في السلة/الدفع: لو الكوبون مش صالح بنرجع السعر من غيره + السبب (عشان باقي الصفحة تفضل شغالة)
-  async quote(slug: string, input: QuoteInput) {
+  // opts (SEC-R-05): الجهاز عدّى الحد ← أسعار شحن محفوظة بس / الكوبون مايتجربش، والحساب نفسه يفضل شغال
+  async quote(slug: string, input: QuoteInput, opts: { liveRates?: boolean; couponBlocked?: boolean } = {}) {
     const tenant = await this.liveTenant(slug);
     const now = new Date();
+    const live: LiveRates = opts.liveRates === false ? "cache" : "limited";
     try {
-      const { quote, ship } = await this.runQuote(tenant.id, input, now, true);
+      if (opts.couponBlocked && input.couponCode) throw new AppError(429, "COUPON_TRIES", "Too many codes were tried. Please wait a few minutes and try the code again.");
+      const { quote, ship } = await this.runQuote(tenant.id, input, now, true, live);
       return { ...this.quoteView(quote, slug, ship), couponError: null as string | null };
     } catch (e) {
       if (e instanceof AppError && e.code?.startsWith("COUPON_") && input.couponCode) {
-        const { quote, ship } = await this.runQuote(tenant.id, { ...input, couponCode: null }, now, true);
+        const { quote, ship } = await this.runQuote(tenant.id, { ...input, couponCode: null }, now, true, live);
         return { ...this.quoteView(quote, slug, ship), couponError: e.message };
       }
       throw e;
