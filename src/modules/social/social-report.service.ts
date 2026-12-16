@@ -122,7 +122,7 @@ export function setReportPostNumbers(fn: ReportPostNumbers | null) {
 export class SocialReportService {
   constructor(
     private readonly store: ReportStore,
-    private readonly opts: { frontendBaseUrl: () => string; sendEmail: (to: string, subject: string, text: string) => Promise<unknown>; now?: () => Date }
+    private readonly opts: { frontendBaseUrl: () => string; sendEmail: (to: string, subject: string, text: string) => Promise<{ ok: boolean; error?: string } | void>; now?: () => Date }
   ) {}
 
   private now() {
@@ -211,10 +211,19 @@ export class SocialReportService {
       if (!(await this.store.claimMonthly(s.tenantId, period))) continue;
       const brand = s.brand;
       const url = this.reportUrl(s.shareToken, period);
+      let delivered = 0;
       for (const to of s.recipients) {
-        await this.opts.sendEmail(to, `${brand} — social media report for ${period}`, `Hello,\n\nYour social media report for ${period} is ready:\n${url}\n\nOpen it to see posts, comments, messages and ads for the month. You can save it as a PDF from your browser (Print → Save as PDF).\n\n${brand}`).catch(() => {});
+        await this.opts.sendEmail(to, `${brand} — social media report for ${period}`, `Hello,\n\nYour social media report for ${period} is ready:\n${url}\n\nOpen it to see posts, comments, messages and ads for the month. You can save it as a PDF from your browser (Print → Save as PDF).\n\n${brand}`)
+          .then((r) => {
+            // sendEmail مابترميش خطأ: بترجّع ok=false
+            if (r && r.ok === false) throw new Error(r.error ?? "not sent");
+            delivered++;
+          })
+          .catch((err) => console.warn(`[social-reports] email failed for tenant ${s.tenantId}: ${(err as Error)?.message}`));
       }
-      sent++;
+      // ولا إيميل وصل: نحاول تاني في التشغيلة الجاية، أول 3 أيام من الشهر بس (عنوان غلط مايفضلش يتكرر ويعطّل غيره)
+      if (s.recipients.length && !delivered && this.now().getUTCDate() <= 3) await this.store.releaseMonthly(s.tenantId, period);
+      else if (delivered) sent++;
     }
     return { period, sent };
   }

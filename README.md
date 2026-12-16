@@ -75,7 +75,7 @@ requireAuth → requireRole → validation → business logic → DB transaction
 ### ✅ Booking Engine
 - Per-tenant booking settings: industry preset, brand name, services offered, opening/closing hours, per-hour enable/disable, slot duration, buffer gap, peak-slot flagging, WhatsApp confirmation template, resource allocation mode (staff vs. location), and theme color
 - Bookable resources (staff or locations), created per branch
-- **Real conflict prevention**: a database-level unique constraint on `(resourceId, date, hour)` makes double-booking impossible, not just discouraged by application logic
+- **Real conflict prevention**: a database-level partial unique index on `(resourceId, date, hour, minute)` for active bookings, plus an overlap check under a per-day lock, makes double-booking impossible, not just discouraged by application logic
 - Available-slots endpoint computes genuinely free times for a resource on a given day — open hours minus disabled hours minus already-booked hours
 - Customer-facing booking creation, cancellation, and rescheduling
 - Phone-based "My Bookings" lookup (no separate customer login system — customers look up their bookings by the WhatsApp number they booked with)
@@ -114,7 +114,7 @@ Actually sending or receiving WhatsApp messages requires a real Meta WhatsApp Bu
 - **Bot Flow Builder**: flow steps (`BotFlowNode`) persist per tenant for real, ready to wire into a real send pipeline once Meta is connected
 - **Unified Contacts**: a real contact list assembled by querying actual `WalletCustomer`, `Booking`, and `CatalogOrder` records and de-duplicating by phone — not a single fabricated number
 - **Contact Notes**: real staff notes tied to a contact's phone number, persisted for real
-- **Campaigns**: real draft records (name, segment description, template text) that persist — but `POST /api/whatsapp/campaigns/:id/send` honestly returns an error unless a real Meta access token and phone number ID have been saved via `PATCH /api/whatsapp/settings`, and even then returns 501 (not implemented) rather than pretending to deliver anything, since the actual Meta Cloud API call isn't wired up yet
+- **Campaigns**: real draft records (name, segment description, template text) that persist — but `POST /api/whatsapp/campaigns/:id/send` honestly returns an error unless a real Meta access token and phone number ID have been saved via `PATCH /api/whatsapp/settings`, then sends in the background through the Meta Cloud API
 - The frontend flags Voice/Podcast and Analytics tabs as illustrative-only, since those genuinely can't be real without live message data
 
 ### ✅ Real Subscriptions &amp; MyFatoorah Checkout

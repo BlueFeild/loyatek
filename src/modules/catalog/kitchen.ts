@@ -68,19 +68,22 @@ const KITCHEN_SELECT = {
   items: { select: { id: true, name: true, quantity: true, options: true, people: true } },
 } as const;
 
-// الطلبات اللي تظهر على شاشة المطبخ: آخر 24 ساعة، مش ملغية ولا اتسلّمت،
+// الطلبات اللي تظهر على شاشة المطبخ: آخر 24 ساعة (والمدفوع 48 ساعة: تحويل اتأكد تاني يوم)، مش ملغية ولا اتسلّمت،
 // والجاهز بيفضل ظاهر 3 ساعات (لحد ما يتسلّم)
 export async function kitchenOrders(tenantId: string, now = new Date()) {
   const since = new Date(now.getTime() - 24 * 3600_000);
+  const paidSince = new Date(now.getTime() - 48 * 3600_000);
   const readySince = new Date(now.getTime() - 3 * 3600_000);
   const rows = await prisma.catalogOrder.findMany({
     where: {
       tenantId,
       isCatering: false,
-      createdAt: { gte: since },
       status: { notIn: ["CANCELLED", "COMPLETED"] },
       completedAt: null,
-      OR: [{ readyAt: null }, { readyAt: { gte: readySince } }],
+      AND: [
+        { OR: [{ createdAt: { gte: since } }, { createdAt: { gte: paidSince }, paymentStatus: "PAID" }] },
+        { OR: [{ readyAt: null }, { readyAt: { gte: readySince } }] },
+      ],
     },
     select: KITCHEN_SELECT,
     orderBy: { createdAt: "asc" },

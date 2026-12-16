@@ -568,17 +568,18 @@ export async function rescheduleBooking(tenantId: string, bookingId: string, new
 export async function getBookingStats(tenantId: string, branchId: string) {
   const settings = await getOrCreateSettings(tenantId);
 
-  // أيام تقويم UTC - نفس تمثيل عمود date في قاعدة البيانات
+  // "النهارده" بتوقيت الشركة، متخزن كيوم تقويم (UTC midnight) زي عمود date
   const DAY = 24 * 60 * 60 * 1000;
-  const todayStart = todayCalendarDate();
+  const todayStart = parseCalendarDate(todayKeyInTimezone(settings.timezone)) ?? todayCalendarDate();
   const todayEnd = new Date(todayStart.getTime() + DAY);
 
   const weekStart = new Date(todayStart.getTime() - todayStart.getUTCDay() * DAY);
   const weekEnd = new Date(weekStart.getTime() + 7 * DAY);
 
-  const [bookingsThisWeek, bookingsToday, resources] = await Promise.all([
-    prisma.booking.count({
+  const [week, bookingsToday, resources] = await Promise.all([
+    prisma.booking.findMany({
       where: { tenantId, branchId, date: { gte: weekStart, lt: weekEnd }, status: { not: "CANCELLED" } },
+      select: { durationMin: true },
     }),
     prisma.booking.count({
       where: { tenantId, branchId, date: { gte: todayStart, lt: todayEnd }, status: { not: "CANCELLED" } },
@@ -586,8 +587,11 @@ export async function getBookingStats(tenantId: string, branchId: string) {
     prisma.resource.count({ where: { tenantId, branchId } }),
   ]);
 
+  const bookingsThisWeek = week.length;
+  // مدة الحجز الحقيقية (الحجوزات القديمة من غير مدة = ساعة)
+  const bookedHours = week.reduce((sum, b) => sum + (b.durationMin ?? 60), 0) / 60;
   const totalWeeklyCapacity = weeklyOpenHours(settings) * Math.max(1, resources);
-  const utilization = totalWeeklyCapacity > 0 ? Math.round((bookingsThisWeek / totalWeeklyCapacity) * 100) : 0;
+  const utilization = totalWeeklyCapacity > 0 ? Math.round((bookedHours / totalWeeklyCapacity) * 100) : 0;
 
   return {
     bookingsThisWeek,

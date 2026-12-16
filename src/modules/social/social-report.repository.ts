@@ -21,6 +21,7 @@ export interface ReportStore {
   tenantByToken(token: string): Promise<string | null>;
   dueMonthly(period: string, limit: number): Promise<{ tenantId: string; shareToken: string; recipients: string[]; brand: string }[]>;
   claimMonthly(tenantId: string, period: string): Promise<boolean>;
+  releaseMonthly(tenantId: string, period: string): Promise<void>;
 }
 
 export class PrismaReportRepository implements ReportStore {
@@ -107,5 +108,10 @@ export class PrismaReportRepository implements ReportStore {
   async claimMonthly(tenantId: string, period: string) {
     const r = await this.db.socialReportSettings.updateMany({ where: { tenantId, OR: [{ lastSentPeriod: null }, { lastSentPeriod: { not: period } }] }, data: { lastSentPeriod: period } });
     return r.count > 0;
+  }
+
+  // ولا إيميل اتبعت: نسيب الشهر مفتوح عشان التشغيلة الجاية تحاول تاني
+  async releaseMonthly(tenantId: string, period: string) {
+    await this.db.socialReportSettings.updateMany({ where: { tenantId, lastSentPeriod: period }, data: { lastSentPeriod: null } });
   }
 }
