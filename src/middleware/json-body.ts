@@ -1,4 +1,5 @@
 import express, { type Request, type RequestHandler } from "express";
+import { hasSignedAccessToken } from "../utils/jwt";
 
 // نسخة خام من الطلب - لازمة للتأكد من توقيع Meta / SkipCash على الـ webhooks
 const keepRawBody = (req: unknown, _res: unknown, buf: Buffer) => {
@@ -21,13 +22,15 @@ const parsers: Record<keyof typeof JSON_LIMITS, RequestHandler> = {
 
 const BIG_JSON_PATHS = new Set(["/api/linktree/links/file", "/api/whatsapp/templates"]);
 
-export function jsonLimitFor(method: string, rawPath: string): keyof typeof JSON_LIMITS {
+// الأحجام الكبيرة للداشبورد بس: من غير توكن دخول موقّع = 100KB على أي مسار (هيدر مزوّر مابيفتحش حاجة)
+export function jsonLimitFor(method: string, rawPath: string, signedIn: () => boolean): keyof typeof JSON_LIMITS {
   // express بيقبل حروف كبيرة في المسار - الحد مايتعداش بيها
   const path = rawPath.toLowerCase();
   if (path.startsWith("/api/public/whatsapp/") || path.startsWith("/api/public/social/webhook")) return "webhook";
   if (path.startsWith("/api/public/") || path.startsWith("/api/auth/") || path.startsWith("/s/")) return "public";
+  if (!signedIn()) return "public";
   if (method === "POST" && BIG_JSON_PATHS.has(path)) return "big";
   return "app";
 }
 
-export const jsonBody: RequestHandler = (req: Request, res, next) => parsers[jsonLimitFor(req.method, req.path)](req, res, next);
+export const jsonBody: RequestHandler = (req: Request, res, next) => parsers[jsonLimitFor(req.method, req.path, () => hasSignedAccessToken(req.headers.authorization))](req, res, next);

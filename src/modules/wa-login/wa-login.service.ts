@@ -142,23 +142,21 @@ export class WaLoginService {
     }
   }
 
-  // نفس الرقم؟ (بالأرقام بس، أو آخر 8 أرقام لو حد كتب الرقم من غير كود الدولة)
-  // رقمين بكود الدولة = لازم يتطابقوا بالكامل (آخر 8 أرقام بس كانت بتقبل رقم من دولة تانية، SEC-R-13).
-  // لو واحد مكتوب محلي (55551234 / 01012345678) بنقبله لو هو باقي الرقم التاني بعد كود الدولة (1-4 أرقام)
-  static samePhone(a: string, b: string): boolean {
+  // نفس الرقم؟ verified = من توكن التأكيد: دايمًا دولي. typed = اللي العميل كتبه (SEC-R-13).
+  // مكتوب بـ + أو 00 = لازم يتطابق بالكامل. مكتوب محلي (55551234 / 01012345678) = باقي الرقم المؤكد بعد كود الدولة
+  static samePhone(verified: string, typed: string): boolean {
     const read = (raw: string) => {
       const s = raw.trim();
       const digits = s.replace(/\D/g, "");
       const intl = s.startsWith("+") || digits.startsWith("00");
       return { intl, digits: digits.replace(/^0+/, "") };
     };
-    const x = read(a);
-    const y = read(b);
-    if (!x.digits || !y.digits) return false;
-    if (x.digits === y.digits) return true;
-    const [long, short] = x.digits.length >= y.digits.length ? [x, y] : [y, x];
-    const code = long.digits.length - short.digits.length;
-    return !short.intl && short.digits.length >= 7 && code >= 1 && code <= 4 && long.digits.endsWith(short.digits);
+    const full = read(verified).digits;
+    const t = read(typed);
+    if (!full || !t.digits) return false;
+    if (full === t.digits) return true;
+    const code = full.length - t.digits.length;
+    return !t.intl && t.digits.length >= 7 && code >= 1 && code <= 4 && full.endsWith(t.digits);
   }
 }
 
