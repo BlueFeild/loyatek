@@ -163,15 +163,15 @@ class MemoryStore implements SocialStore {
     return true;
   }
   async expireStale(before: Date) {
-    let n = 0;
+    const closed: { id: string; tenantId: string; status: "PARTIAL" | "FAILED" }[] = [];
     for (const p of this.posts.values()) {
       if (p.status === "PUBLISHING" && p.publishingAt && p.publishingAt < before) {
         for (const t of p.targets) if (t.status === "PENDING") Object.assign(t, { status: "FAILED", error: "interrupted" });
         p.status = p.targets.some((t) => t.status === "PUBLISHED") ? "PARTIAL" : "FAILED";
-        n++;
+        closed.push({ id: p.id, tenantId: p.tenantId, status: p.status as "PARTIAL" | "FAILED" });
       }
     }
-    return n;
+    return closed;
   }
 }
 

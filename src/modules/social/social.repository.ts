@@ -133,7 +133,8 @@ export interface SocialStore {
   dueIds(now: Date, limit: number): Promise<string[]>;
   // FAILED / PARTIAL ← SCHEDULED (الأهداف اللي فشلت بس ترجع PENDING)
   retry(tenantId: string, id: string, at: Date): Promise<boolean>;
-  expireStale(before: Date): Promise<number>;
+  // البوستات اللي اتقفلت (عشان المتكرر منها يكمّل سلسلته)
+  expireStale(before: Date): Promise<{ id: string; tenantId: string; status: "PARTIAL" | "FAILED" }[]>;
 }
 
 const postInclude = {
@@ -382,15 +383,18 @@ export class PrismaSocialRepository implements SocialStore {
   // البوستات اللي اتقطعت في النص (السيرفر اتعاد تشغيله): الأهداف اللي ماخلصتش = FAILED،
   // وبنقول للتاجر يبص على الصفحة قبل ما يعيد (ممكن تكون نزلت فعلًا)
   async expireStale(before: Date) {
-    const stale = await this.db.socialPost.findMany({ where: { status: "PUBLISHING", publishingAt: { lt: before } }, select: { id: true, targets: { select: { status: true } } } });
+    const stale = await this.db.socialPost.findMany({ where: { status: "PUBLISHING", publishingAt: { lt: before } }, select: { id: true, tenantId: true, targets: { select: { status: true } } } });
+    const closed: { id: string; tenantId: string; status: "PARTIAL" | "FAILED" }[] = [];
     for (const p of stale) {
       await this.db.socialPostTarget.updateMany({
         where: { postId: p.id, status: "PENDING" },
         data: { status: "FAILED", error: "Publishing was interrupted — check your page before trying again." },
       });
       const anyPublished = p.targets.some((t) => t.status === "PUBLISHED");
-      await this.db.socialPost.updateMany({ where: { id: p.id, status: "PUBLISHING" }, data: { status: anyPublished ? "PARTIAL" : "FAILED", publishingAt: null } });
+      const status = anyPublished ? ("PARTIAL" as const) : ("FAILED" as const);
+      const r = await this.db.socialPost.updateMany({ where: { id: p.id, status: "PUBLISHING" }, data: { status, publishingAt: null } });
+      if (r.count) closed.push({ id: p.id, tenantId: p.tenantId, status });
     }
-    return stale.length;
+    return closed;
   }
 }

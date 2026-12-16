@@ -3,20 +3,31 @@ import { AppError, NotFoundError, ValidationError } from "../../core/errors";
 import { isValidEmail } from "../../utils/email";
 import type { PlannerStore } from "./social-planner.repository";
 import { SOCIAL_LIMITS } from "./social-types";
+import { utcToZonedParts, zonedDateTimeToUtc } from "../../utils/timezone";
 
 export type RepeatEvery = "DAILY" | "WEEKLY" | "MONTHLY";
 
-// الميعاد اللي بعده للبوست المتكرر (الشهري: نفس اليوم في الشهر الجاي، ولو الشهر أقصر = آخر يوم فيه)
-export function nextOccurrence(from: Date, every: RepeatEvery): Date {
-  if (every === "DAILY") return new Date(from.getTime() + 86400000);
-  if (every === "WEEKLY") return new Date(from.getTime() + 7 * 86400000);
-  const d = new Date(from);
-  const day = d.getUTCDate();
-  d.setUTCDate(1);
-  d.setUTCMonth(d.getUTCMonth() + 1);
-  const last = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate();
-  d.setUTCDate(Math.min(day, last));
-  return d;
+const pad = (n: number) => String(n).padStart(2, "0");
+
+// الميعاد اللي بعده للبوست المتكرر (الشهري: نفس اليوم في الشهر الجاي، ولو الشهر أقصر = آخر يوم فيه).
+// بيتحسب بتوقيت الشركة: 6 المغرب تفضل 6 المغرب حتى لو التوقيت الصيفي بدأ.
+// anchorDay = يوم أول بوست في السلسلة: 31 يناير ← 28 فبراير ← 31 مارس (مش 28 للأبد)
+export function nextOccurrence(from: Date, every: RepeatEvery, timeZone = "UTC", anchorDay?: number): Date {
+  const local = utcToZonedParts(from, timeZone);
+  const [y, m, day] = local.date.split("-").map(Number);
+  let target: Date;
+  if (every === "MONTHLY") {
+    const endOfThis = new Date(Date.UTC(y, m, 0)).getUTCDate();
+    const last = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
+    // يوم السلسلة بيرجع بس لو البوست ده على آخر يوم في شهره (يعني اتقصّر) - لو التاجر نقله ليوم تاني نمشي مع يومه
+    const want = anchorDay && anchorDay > day && day === endOfThis ? anchorDay : day;
+    target = new Date(Date.UTC(y, m, Math.min(want, last)));
+  } else {
+    target = new Date(Date.UTC(y, m - 1, day + (every === "DAILY" ? 1 : 7)));
+  }
+  const key = `${target.getUTCFullYear()}-${pad(target.getUTCMonth() + 1)}-${pad(target.getUTCDate())}`;
+  const at = zonedDateTimeToUtc(key, local.time, timeZone) ?? new Date(target);
+  return new Date(at.getTime() + (from.getTime() % 60_000)); // الثواني زي ما هي
 }
 
 export const hashApprovalToken = (token: string) => crypto.createHash("sha256").update(token).digest("hex");
@@ -26,6 +37,8 @@ export interface PlannerOptions {
   publicMediaUrl: (key: string) => string;
   sendEmail?: (to: string, subject: string, text: string) => Promise<unknown>;
   now?: () => Date;
+  // توقيت الشركة (للبوستات المتكررة) - افتراضي Asia/Qatar
+  timezone?: (tenantId: string) => Promise<string>;
 }
 
 // الكالندر (نقل البوست)، نسخ البوست، البوستات المتكررة، وموافقة العميل قبل النشر
@@ -78,11 +91,14 @@ export class SocialPlannerService {
     if (!p?.repeatEvery || !p.scheduledAt) return null;
     const every = p.repeatEvery as RepeatEvery;
     const now = this.now();
-    let next = nextOccurrence(p.scheduledAt, every);
-    // السيرفر كان واقف كذا يوم: مانبعتش البوستات القديمة كلها مرة واحدة
-    for (let i = 0; next.getTime() <= now.getTime() && i < 400; i++) next = nextOccurrence(next, every);
-    if (p.repeatUntil && next.getTime() > p.repeatUntil.getTime()) return null;
     const seriesId = p.seriesId ?? p.id;
+    const tz = (await this.opts.timezone?.(p.tenantId)) ?? "Asia/Qatar";
+    const first = every === "MONTHLY" && seriesId !== p.id ? await this.store.post(p.tenantId, seriesId) : null;
+    const anchorDay = Number(utcToZonedParts(first?.scheduledAt ?? p.scheduledAt, tz).date.slice(8));
+    let next = nextOccurrence(p.scheduledAt, every, tz, anchorDay);
+    // السيرفر كان واقف كذا يوم: مانبعتش البوستات القديمة كلها مرة واحدة
+    for (let i = 0; next.getTime() <= now.getTime() && i < 400; i++) next = nextOccurrence(next, every, tz, anchorDay);
+    if (p.repeatUntil && next.getTime() > p.repeatUntil.getTime()) return null;
     if (await this.store.occurrenceExists(seriesId, next)) return null;
     return this.store.copy({
       tenantId: p.tenantId,

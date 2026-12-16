@@ -234,18 +234,30 @@ export class SeatRepository {
   }
 
   // ---------- التذكير ----------
-  // طلبات مؤكدة لعروض جاية خلال 3 أيام وماخدتش تذكير
-  reminderCandidates(now: Date) {
-    return this.db.seatOrder.findMany({
+  // العروض الجاية خلال 3 أيام اللي فترة تذكيرها بدأت فعلًا. الأول كنا بناخد أول 500 طلب من كل
+  // الشركات من غير ترتيب، واللي لسه بدري عليهم كانوا ممكن ياخدوا مكان اللي جه ميعادهم (PRD-R-14)
+  async reminderEvents(now: Date) {
+    const events = await this.db.seatEvent.findMany({
       where: {
-        status: "CONFIRMED",
-        reminderSentAt: null,
-        customerPhone: { not: null },
-        event: { status: { not: "CANCELLED" }, reminderHours: { not: null }, startsAt: { gt: now, lte: new Date(now.getTime() + 73 * 3600_000) } },
+        status: { not: "CANCELLED" },
+        reminderHours: { gt: 0 },
+        startsAt: { gt: now, lte: new Date(now.getTime() + 73 * 3600_000) },
         tenant: { OR: [{ accountStatus: "ACTIVE" }, { isPlatformOwner: true }] },
       },
+      select: { id: true, startsAt: true, reminderHours: true },
+      orderBy: { startsAt: "asc" },
+    });
+    return events
+      .map((e) => ({ id: e.id, windowStart: new Date(e.startsAt.getTime() - (e.reminderHours ?? 0) * 3600_000) }))
+      .filter((e) => e.windowStart.getTime() <= now.getTime());
+  }
+  // طلبات العرض المؤكدة اللي ماخدتش تذكير (حجز اتعمل جوه فترة التذكير = كفاية رسالة التذكرة)
+  reminderOrders(eventId: string, windowStart: Date, afterId: string | null, take = 200) {
+    return this.db.seatOrder.findMany({
+      where: { eventId, status: "CONFIRMED", reminderSentAt: null, customerPhone: { not: null }, createdAt: { lt: windowStart }, ...(afterId ? { id: { gt: afterId } } : {}) },
       include: { event: true },
-      take: 500,
+      orderBy: { id: "asc" },
+      take,
     });
   }
   async claimReminder(id: string, at: Date) {

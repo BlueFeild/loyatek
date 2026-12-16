@@ -1,3 +1,4 @@
+import { linkSecret } from "../utils/link-secret";
 import { prisma } from "../config/db";
 import { SeatRepository } from "../modules/seats/seat.repository";
 import { SeatBookingService } from "../modules/seats/seat-booking.service";
@@ -73,6 +74,7 @@ import { SocialAdsService } from "../modules/social/ads.service";
 import { getRates } from "../utils/money";
 import { sendEmail } from "../utils/email";
 import { PrismaPlannerRepository } from "../modules/social/social-planner.repository";
+import { isValidTimeZone } from "../utils/timezone";
 import { SocialPlannerService } from "../modules/social/social-planner.service";
 import { BlueskyGateway } from "../modules/social/bluesky.gateway";
 import { PrismaSocialFlowStore, SocialFlowService } from "../modules/social/social-flow.service";
@@ -134,6 +136,10 @@ const socialPlanner = new SocialPlannerService(new PrismaPlannerRepository(prism
   frontendBaseUrl,
   publicMediaUrl: (key) => `${publicApiBaseUrl()}/api/public/social/media/${key}`,
   sendEmail,
+  timezone: async (tenantId) => {
+    const b = await prisma.bookingSettings.findUnique({ where: { tenantId }, select: { timezone: true } });
+    return b?.timezone && isValidTimeZone(b.timezone) ? b.timezone : "Asia/Qatar";
+  },
 });
 const socialPostService = new SocialPostService(socialStore, socialPublisher, publicApiBaseUrl, undefined, socialTokens, {
   afterPublish: async (p) => {
@@ -209,7 +215,7 @@ export const container = {
   socialInboxService: new SocialInboxService(inboxRepository, metaSocial, { generator: providers.copy, credits: creditService, generations, profiles }, undefined, commentAutomation, socialFlowService, socialInboxTeam),
   commentAutomation,
   // الدخول بالواتساب: التوكن بيتوقّع بمفتاح مشتق من مفتاح الدخول (مش نفس المفتاح)
-  waLogin: new WaLoginService(new PrismaWaLoginStore(prisma), new MetaOtpSender(), () => (process.env.JWT_ACCESS_SECRET || "dev-only") + ":wa-login"),
+  waLogin: new WaLoginService(new PrismaWaLoginStore(prisma), new MetaOtpSender(), () => linkSecret("dev-only") + ":wa-login"),
   waLoginStore: new PrismaWaLoginStore(prisma),
   // التذاكر والمقاعد (مسرح / VIP) - خدمة tickets
   seats,

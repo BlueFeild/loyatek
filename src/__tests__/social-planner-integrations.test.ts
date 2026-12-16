@@ -28,6 +28,29 @@ describe("recurring posts — next occurrence", () => {
   });
 });
 
+describe("recurring posts — company time zone and series day (PRD-R-15)", () => {
+  it("31 Jan → 28 Feb → 31 Mar", () => {
+    const feb = nextOccurrence(at("2026-01-31T15:00:00Z"), "MONTHLY", "Asia/Qatar", 31);
+    expect(feb.toISOString()).toBe("2026-02-28T15:00:00.000Z");
+    expect(nextOccurrence(feb, "MONTHLY", "Asia/Qatar", 31).toISOString()).toBe("2026-03-31T15:00:00.000Z");
+  });
+  it("a copy the merchant moved to another day keeps that day", () => {
+    expect(nextOccurrence(at("2026-02-10T15:00:00Z"), "MONTHLY", "Asia/Qatar", 31).toISOString()).toBe("2026-03-10T15:00:00.000Z");
+  });
+  it("weekly keeps the same hour when summer time starts in Cairo", () => {
+    // 18:00 يوم 23 أبريل (UTC+2) ← 18:00 يوم 30 أبريل (UTC+3)
+    expect(nextOccurrence(at("2026-04-23T16:00:00Z"), "WEEKLY", "Africa/Cairo").toISOString()).toBe("2026-04-30T15:00:00.000Z");
+  });
+  it("the planner takes the day from the first post of the series", async () => {
+    const store = new MemoryPlanner();
+    store.add({ id: "first", scheduledAt: at("2026-01-31T15:00:00Z"), repeatEvery: "MONTHLY", seriesId: null });
+    store.add({ id: "feb", scheduledAt: at("2026-02-28T15:00:00Z"), repeatEvery: "MONTHLY", seriesId: "first" });
+    const svc = new SocialPlannerService(store, { frontendBaseUrl: () => "http://x", publicMediaUrl: (k) => k, now: () => at("2026-02-28T15:01:00Z") });
+    const id = await svc.afterPublish({ id: "feb", tenantId: "t1", status: "PUBLISHED" });
+    expect(store.posts.get(id!)!.scheduledAt!.toISOString()).toBe("2026-03-31T15:00:00.000Z");
+  });
+});
+
 class MemoryPlanner implements PlannerStore {
   posts = new Map<string, PlannerPost & { approvalTokenHash?: string | null; approvalNote?: string | null; approvalBy?: string | null }>();
   seq = 0;

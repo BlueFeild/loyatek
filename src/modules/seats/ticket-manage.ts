@@ -6,7 +6,7 @@ import { AppError, NotFoundError } from "../../core/errors";
 import { createNotification } from "../notifications/notifications.service";
 import { isValidEmail, sendEmail } from "../../utils/email";
 import { utcToZonedParts } from "../../utils/timezone";
-import { seatLabel } from "./seat-layout";
+import { catalogOf, ticketsSummary } from "./seat-catalog";
 import { sendTicketMessage, ticketMessageSettings, ticketUrl } from "./ticket-notify";
 import type { SeatRepository } from "./seat.repository";
 import type { SeatSettingsReader } from "./seat-booking.service";
@@ -80,7 +80,7 @@ export class TicketManageService {
     if (code.length !== 20) return null;
     return prisma.seatOrder.findUnique({
       where: { ticketCode: code },
-      include: { event: { select: { id: true, title: true, startsAt: true, status: true, address: true, mapUrl: true, venue: { select: { name: true } } } } },
+      include: { event: { select: { id: true, title: true, startsAt: true, status: true, address: true, mapUrl: true, seating: true, layout: true, ticketTypes: true, venue: { select: { name: true } } } } },
     });
   }
 
@@ -119,7 +119,7 @@ export class TicketManageService {
       throw Object.assign(new AppError(409, "CANNOT_CANCEL", CANCEL_MESSAGES.not_active), { details: { reason: "not_active" } });
     }
     await this.onSeatsFreed(o.tenantId, o.eventId).catch(() => 0);
-    const seats = o.seatIds.map(seatLabel).join(", ");
+    const seats = ticketsSummary(catalogOf(o.event), o.seatIds).join(", ");
     await createNotification({ tenantId: o.tenantId, type: "BOOKING_CONFIRMED", title: "Tickets cancelled by the customer", body: `${o.customerName ?? "A customer"} cancelled ${o.seatIds.length} ticket(s) for ${o.event.title}${seats ? ` (${seats})` : ""}`, link: "/tickets" }).catch(() => undefined);
     return { status: "CANCELLED" as const };
   }
@@ -140,7 +140,7 @@ export class TicketManageService {
     if (!r.count) throw new AppError(409, "CANNOT_TRANSFER", "This ticket was just changed — please refresh the page.");
     const tz = await this.settings.timezone(o.tenantId);
     const when = utcToZonedParts(o.event.startsAt, tz);
-    const seats = o.seatIds.map(seatLabel).join(", ");
+    const seats = ticketsSummary(catalogOf(o.event), o.seatIds).join(", ");
     const { lang } = await ticketMessageSettings(o.tenantId);
     const text = lang === "ar"
       ? `🎟️ ${o.customerName ?? ""} حوّل إليك تذكرة\n${o.event.title}\n📅 ${when.date} - ${when.time}\n💺 ${seats}\nتذكرتك:\n${ticketUrl(code)}`
