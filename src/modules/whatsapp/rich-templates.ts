@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { graphBase } from "./whatsapp.service";
+import { outcomeUnknown } from "../../utils/timed-fetch";
 
 // قوالب واتساب "الغنية": قالب بصورة فوق (Standard + header) وقالب كاروسيل (كروت تتقلّب،
 // كل كارت صورة + كلام قصير + زرار أو اتنين - زي حملات talabat).
@@ -288,6 +289,6 @@ export async function sendTemplateComponents(token: string, phoneNumberId: strin
     if (!res.ok) return { ok: false as const, error: data?.error?.message || "Meta rejected the template message" };
     return { ok: true as const, messageId: data?.messages?.[0]?.id };
   } catch (err) {
-    return { ok: false as const, error: `Could not reach Meta: ${(err as Error).message}` };
+    return { ok: false as const, unknown: outcomeUnknown(err), error: `Could not reach Meta: ${(err as Error).message}` };
   }
 }

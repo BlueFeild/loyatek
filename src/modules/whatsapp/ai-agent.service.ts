@@ -190,7 +190,7 @@ const ARABIC = /[؀-ۿ]/;
 export function bookingProblemText(result: Extract<AgentBookResult, { ok: false }>, customerText: string, info: AgentBookingInfo, bookingLink: string | null, services: string[]): string {
   const ar = ARABIC.test(customerText);
   const fmt = (h: number) => `${String(h).padStart(2, "0")}:00`;
-  const next = info.days.filter((d) => d.hours.length).slice(0, 2).map((d) => `${d.date}: ${d.hours.slice(0, 4).map(fmt).join(", ")}`).join("\n");
+  const next = (result.days ?? info.days).filter((d) => d.hours.length).slice(0, 2).map((d) => `${d.date}: ${d.hours.slice(0, 4).map(fmt).join(", ")}`).join("\n");
   if (result.error === "service_needed") {
     return ar ? `لإكمال الحجز، اختر الخدمة من فضلك: ${services.join("، ")}` : `To finish the booking, please choose the service: ${services.join(", ")}`;
   }

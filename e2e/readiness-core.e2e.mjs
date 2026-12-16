@@ -106,15 +106,33 @@ async function main() {
   const locked = await viewing({ time: "11:00" });
   check("SEC-R-06 with the rule a viewing needs the code", page.d.whatsappLogin?.required === true && locked.s === 401 && locked.d.code === "WA_LOGIN_REQUIRED", { page: page.d.whatsappLogin, locked });
 
-  // ---- SEC-R-05: تجربة أكواد الخصم ----
+  // ---- SEC-R-05 / D1: الحدود عمرها ماتوقف السلة ----
+  const product = await db.storeProduct.create({ data: { tenantId: a.id, name: "Cup", price: 10, status: "PUBLISHED" } });
+  const quote = (ip, couponCode) => call("POST", `/api/public/store/${a.slug}/quote`, { items: [{ productId: product.id, qty: 1 }], fulfillment: "PICKUP", couponCode }, null, ip);
+  await db.storeCoupon.create({ data: { tenantId: a.id, code: "REAL10", kind: "PERCENT", amount: 10 } });
   const quoteIp = freshIp();
   const codes = [];
-  for (let i = 0; i < 17; i++) codes.push((await call("POST", `/api/public/store/${a.slug}/quote`, { items: [], couponCode: "TRY" + i }, null, quoteIp)).s);
-  check("SEC-R-05 trying many coupon codes → 429 after 15", codes.slice(0, 15).every((s) => s !== 429) && codes.slice(15).every((s) => s === 429), codes);
-  const same = [];
-  const sameIp = freshIp();
-  for (let i = 0; i < 25; i++) same.push((await call("POST", `/api/public/store/${a.slug}/quote`, { items: [], couponCode: "EID20" }, null, sameIp)).s);
-  check("SEC-R-05 the same code again and again isn't blocked", same.every((s) => s !== 429), same);
+  for (let i = 0; i < 31; i++) codes.push(await quote(quoteIp, "TRY" + i));
+  check("SEC-R-05 guessing stops after 30 codes, the quote itself still works", codes.every((c) => c.s === 200 && c.d.total === 10) && /isn't valid/.test(codes[29].d.couponError) && /Too many codes/.test(codes[30].d.couponError), codes[30]);
+  const blocked = await quote(quoteIp, "REAL10");
+  check("SEC-R-05 a right code isn't revealed while blocked; other devices can use it", /Too many codes/.test(blocked.d.couponError) && (await quote(freshIp(), "REAL10")).d.discount === 1, blocked);
+  const mall = freshIp();
+  let bad = 0;
+  for (let k = 0; k < 13; k++) bad += (await Promise.all(Array.from({ length: 50 }, () => quote(mall, "REAL10")))).filter((r) => r.s !== 200 || r.d.discount !== 1).length;
+  check("D1 650 quotes from one shared IP: none fails", bad === 0, bad);
+
+  // ---- D2: مابنقولش "بعتنا" إلا لو بعتنا ----
+  const w = await company("Core W", ["wallet"]);
+  const join = () => call("POST", `/api/public/wallet/${w.slug}/join`, { name: "Sara", phone: "+97455558888", consent: true });
+  const first = await join();
+  const again = [await join(), await join(), await join()];
+  check("D2 WhatsApp not connected: never says it was sent", first.s === 201 && again.every((r) => r.s === 409 && r.d.sentOnWhatsapp === false), { first, again });
+
+  // ---- D3: من غير توكن صحيح = 100KB على أي مسار ----
+  const raw = (path, token) => call("POST", path, { x: "a".repeat(2_000_000) }, token);
+  const sizes = [await raw("/api/nothing"), await raw("/api/nothing", "forged.token.here"), await raw("/api/linktree/links/file", "forged.token.here")].map((r) => r.s);
+  check("D3 2 MB without a real token is refused before parsing", sizes.join() === "413,413,413", sizes);
+  check("D3 signed-in uploads of 2 MB still reach the route", (await raw("/api/nothing", w.t)).s === 404);
 
   // ---- OPS-R-16 ----
   const idx = await db.$queryRaw`SELECT indexname FROM pg_indexes WHERE indexname IN ('bookings_tenantId_date_idx','bookings_paymentStatus_createdAt_idx','subscription_orders_status_createdAt_idx','store_orders_paymentStatus_createdAt_idx','seat_orders_paymentStatus_createdAt_idx','platform_events_createdAt_idx')`;

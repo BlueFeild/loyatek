@@ -27,7 +27,10 @@ export function isReminderDue(input: {
 
 export async function runBookingReminders(now: Date = new Date()) {
   // حسابات موقوفة / مؤرشفة مابيتبعتلهاش تذكيرات
-  const settingsList = await prisma.bookingSettings.findMany({ where: { reminderEnabled: true, tenant: { OR: [{ accountStatus: "ACTIVE" }, { isPlatformOwner: true }] } } });
+  const settingsList = await prisma.bookingSettings.findMany({
+    where: { reminderEnabled: true, tenant: { OR: [{ accountStatus: "ACTIVE" }, { isPlatformOwner: true }] } },
+    select: { tenantId: true, timezone: true, waTemplateLang: true, reminderHoursBefore: true, brandName: true }, // من غير اللوجو والغلاف وصور الخدمات (OPS-R-13)
+  });
   let sent = 0;
   let failed = 0;
   for (const settings of settingsList) {

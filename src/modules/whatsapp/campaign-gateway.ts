@@ -6,6 +6,7 @@ export interface SendResult {
   ok: boolean;
   messageId?: string;
   error?: string;
+  unknown?: boolean; // مهلة: ممكن تكون وصلت
 }
 
 export interface GatewayTemplate {

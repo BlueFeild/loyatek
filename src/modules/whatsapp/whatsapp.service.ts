@@ -1,4 +1,4 @@
-import { timedFetch } from "../../utils/timed-fetch";
+import { outcomeUnknown, timedFetch } from "../../utils/timed-fetch";
 import { prisma } from "../../config/db";
 
 // عنوان Meta Graph API - ثابت في الإنتاج، وبيتغير بس في الاختبارات (سيرفر Meta
@@ -24,6 +24,7 @@ export async function getOrCreateWhatsappSettings(tenantId: string) {
 }
 
 interface SendMessageResult {
+  unknown?: boolean; // ماعرفناش النتيجة (مهلة): ممكن تكون وصلت
   ok: boolean;
   messageId?: string;
   error?: string;
@@ -79,7 +80,7 @@ export async function sendWhatsappTestMessage(
 
     return { ok: true, messageId: data?.messages?.[0]?.id };
   } catch (err: unknown) {
-    return { ok: false, error: `Could not reach Meta: ${errorMessage(err)}` };
+    return { ok: false, unknown: outcomeUnknown(err), error: `Could not reach Meta: ${errorMessage(err)}` };
   }
 }
 
@@ -108,7 +109,7 @@ export async function sendWhatsappTemplate(
     if (!res.ok) return { ok: false, error: data?.error?.message || "Meta rejected the template message" };
     return { ok: true, messageId: data?.messages?.[0]?.id };
   } catch (err: unknown) {
-    return { ok: false, error: `Could not reach Meta: ${errorMessage(err)}` };
+    return { ok: false, unknown: outcomeUnknown(err), error: `Could not reach Meta: ${errorMessage(err)}` };
   }
 }
 
@@ -304,7 +305,7 @@ export async function sendWhatsappAudioMessage(
     if (!res.ok) return { ok: false, error: data?.error?.message || "Meta rejected the audio message" };
     return { ok: true, messageId: data?.messages?.[0]?.id };
   } catch (err: unknown) {
-    return { ok: false, error: `Could not reach Meta: ${errorMessage(err)}` };
+    return { ok: false, unknown: outcomeUnknown(err), error: `Could not reach Meta: ${errorMessage(err)}` };
   }
 }
 

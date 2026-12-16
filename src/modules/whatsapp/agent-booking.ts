@@ -6,7 +6,7 @@ import { getTenantPaymentMethods } from "../checkout/myfatoorah";
 import { confirmsOnOrder } from "../payment-settings/payment-methods";
 import { calendarDateKey, parseCalendarDate, todayKeyInTimezone } from "../../utils/calendarDate";
 import { openHoursForDay, type OpeningSettings } from "../booking/opening-hours";
-import { bookingRange } from "../booking/slot-times";
+import { bookingDurationMin, bookingRange, isOfferedStart } from "../booking/slot-times";
 import { isModuleLive } from "../../utils/platform-config";
 
 // الموظف الذكي يحجز بنفسه من محادثة واتساب: المواعيد الفاضية الحقيقية + إنشاء الحجز
@@ -14,7 +14,7 @@ import { isModuleLive } from "../../utils/platform-config";
 
 export const AGENT_BOOKING_DAYS = 7;
 
-export type AgentBookResult = { ok: true; bookingId: string; confirmationSent: boolean } | { ok: false; error: string };
+export type AgentBookResult = { ok: true; bookingId: string; confirmationSent: boolean } | { ok: false; error: string; days?: AgentBookingInfo["days"] }; // days = المواعيد اللي تكفي مدة الخدمة
 
 export interface AgentBooker {
   // null = الشركة مش مشتركة في الحجز / مفيش موارد ← مفيش حجز من المحادثة
@@ -94,7 +94,9 @@ export class PrismaAgentBooker implements AgentBooker {
       for (let h = Math.floor(r.start / 60); h * 60 < r.end; h++) hours.push(h);
       return hours.map((hour) => ({ resourceId: b.resourceId, dateKey: calendarDateKey(b.date), hour }));
     });
-    const days = freeDays({ todayKey, currentHour: hourInTimezone(timezone, now), openHour: settings.openHour, closeHour: settings.closeHour, disabledHours: settings.disabledHours, weeklyHours: settings.weeklyHours, holidays: settings.holidays, resourceIds: resources.map((r) => r.id), taken });
+    const freeHours = freeDays({ todayKey, currentHour: hourInTimezone(timezone, now), openHour: settings.openHour, closeHour: settings.closeHour, disabledHours: settings.disabledHours, weeklyHours: settings.weeklyHours, holidays: settings.holidays, resourceIds: resources.map((r) => r.id), taken });
+    // نفس قاعدة صفحة الحجز (PRD-R-03): البداية من المواعيد اللي بتظهر بس
+    const days = freeHours.map((d) => ({ ...d, hours: d.hours.filter((h) => isOfferedStart(settings, d.date, h, 0)) }));
 
     // الحجز من المحادثة: مجاني، أو فيه طريقة دفع كاش (بتأكد الحجز على طول)
     const pricedServices = hasPricedServices(settings.servicePrices, settings.services);
@@ -116,6 +118,10 @@ export class PrismaAgentBooker implements AgentBooker {
     if (!day || !day.hours.includes(req.hour)) return { ok: false, error: "slot_not_free" };
     const services = matchServices(req.services, ctx.settings.services);
     if (ctx.info.needsService && !computeBookingAmount(ctx.settings, services).services.length) return { ok: false, error: "service_needed" };
+    // الزيارة كلها (بمدة الخدمات) لازم تخلص قبل القفل وماتعديش على الاستراحة
+    const minutes = bookingDurationMin(ctx.settings, services);
+    const fits = (d: AgentBookingInfo["days"][number]) => ({ ...d, hours: d.hours.filter((h) => isOfferedStart(ctx.settings, d.date, h, 0, minutes)) });
+    if (!isOfferedStart(ctx.settings, req.date, req.hour, 0, minutes)) return { ok: false, error: "slot_not_free", days: ctx.days.map(fits) };
     const busy = new Set(ctx.taken.filter((t) => t.dateKey === req.date && t.hour === req.hour).map((t) => t.resourceId));
     const resource = ctx.resources.find((r) => !busy.has(r.id));
     if (!resource) return { ok: false, error: "slot_not_free" };

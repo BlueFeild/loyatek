@@ -50,6 +50,7 @@ export interface OutgoingMessage {
   waMessageId: string | null;
   ok: boolean;
   error: string | null;
+  unknown?: boolean; // Meta ماردتش في الوقت: ممكن تكون وصلت
   campaignId?: string | null;
 }
 
@@ -74,8 +75,8 @@ export interface CampaignStore {
   release(id: string, status: string): Promise<void>;
   progress(id: string, sent: number, failed: number): Promise<void>;
   finish(id: string, status: "SENT" | "FAILED", sent: number, failed: number, skipped?: number, lastError?: string | null): Promise<void>;
-  // مين وصلته الحملة في الإرسال الحالي (عشان التكملة بعد انقطاع ماتبعتلهمش تاني)
-  alreadySent(id: string): Promise<Set<string>>;
+  // مين مانبعتلوش تاني في التكملة: اللي وصلته + اللي مش معروف (مهلة). sent = المؤكد بس (للعدّاد)
+  alreadySent(id: string): Promise<{ phones: Set<string>; sent: number }>;
   // إرسال جديد للحملة نفسها (قايمة جديدة): رسايل المرات اللي فاتت مابتتحسبش "وصلته خلاص"
   newRound(id: string): Promise<void>;
   // حملات فضلت SENDING من غير أي تقدم (السيرفر اتعاد تشغيله) ← FAILED عشان تتبعت تاني
@@ -172,8 +173,8 @@ export class PrismaCampaignRepository implements CampaignStore {
   }
 
   async alreadySent(id: string) {
-    const rows = await this.db.whatsappMessage.findMany({ where: { campaignId: id, direction: "OUT", kind: "campaign", status: { not: "failed" } }, select: { contactPhone: true } });
-    return new Set(rows.map((r: { contactPhone: string }) => r.contactPhone));
+    const rows = await this.db.whatsappMessage.findMany({ where: { campaignId: id, direction: "OUT", kind: "campaign", status: { not: "failed" } }, select: { contactPhone: true, status: true } });
+    return { phones: new Set(rows.map((r) => r.contactPhone)), sent: new Set(rows.filter((r) => r.status !== "unknown").map((r) => r.contactPhone)).size };
   }
 
   async newRound(id: string) {
@@ -186,7 +187,7 @@ export class PrismaCampaignRepository implements CampaignStore {
     let n = 0;
     for (const { id } of stale) {
       // العدد الحقيقي من الرسايل المسجلة (العدّاد بيتحدث كل 10 رسايل بس)
-      const sentCount = (await this.alreadySent(id)).size;
+      const sentCount = (await this.alreadySent(id)).sent;
       n += (await this.db.whatsappCampaign.updateMany({ where: { ...where, id }, data: { status: "FAILED", sendingAt: null, sentCount, lastError: note } })).count;
     }
     return n;
@@ -201,7 +202,7 @@ export class PrismaCampaignRepository implements CampaignStore {
       body: m.body,
       kind: "campaign",
       waMessageId: m.waMessageId,
-      status: m.ok ? "sent" : "failed",
+      status: m.ok ? "sent" : m.unknown ? "unknown" : "failed",
       error: m.error,
       campaignId: m.campaignId ?? null,
     });

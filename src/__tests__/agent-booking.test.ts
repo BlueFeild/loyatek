@@ -181,6 +181,8 @@ describe("AI assistant books in the chat", () => {
 
   it("problem texts", () => {
     expect(bookingProblemText({ ok: false, error: "service_needed" }, "hi", info(), null, ["A", "B"])).toBe("To finish the booking, please choose the service: A, B");
+    // D7: المواعيد المقترحة هي اللي تكفي مدة الخدمة
+    expect(bookingProblemText({ ok: false, error: "slot_not_free", days: [{ date: "2026-12-20", weekday: "Sunday", hours: [9] }] }, "hi", info(), null, [])).toContain("2026-12-20: 09:00");
     expect(bookingProblemText({ ok: false, error: "slot_not_free" }, "hi", info({ days: [] }), "https://l", [])).toContain("You can check here: https://l");
   });
 });

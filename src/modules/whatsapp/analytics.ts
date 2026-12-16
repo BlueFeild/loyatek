@@ -81,7 +81,7 @@ export function summarizeWhatsapp(
     else answeredBy.automatic++;
 
     if (m.status === "failed") delivery.failed++;
-    else {
+    else if (m.status !== "unknown") {
       delivery.sent++;
       if (m.status === "delivered" || m.status === "read") delivery.delivered++;
       if (m.status === "read") delivery.read++;

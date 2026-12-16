@@ -10,6 +10,9 @@ import { linkSecret } from "../utils/link-secret";
 import { publicBookingSettings, publicMenuSettings } from "../utils/public-settings";
 import { databaseReady } from "../utils/readiness";
 import { timedFetch } from "../utils/timed-fetch";
+import jwt from "jsonwebtoken";
+import { hasSignedAccessToken } from "../utils/jwt";
+import { outcomeUnknown } from "../utils/timed-fetch";
 import { envWarnings } from "../config/env-check";
 import { WaLoginService } from "../modules/wa-login/wa-login.service";
 import { isOfferedStart } from "../modules/booking/slot-times";
@@ -30,12 +33,22 @@ describe("OPS-R-01: oversized arrays are refused at once", () => {
     expect(z.array(z.string()).max(2, "Too many").safeParse(["a", "b", "c"]).error!.issues[0].message).toBe("Too many");
   });
   it("body size depends on the path", () => {
-    expect(jsonLimitFor("POST", "/api/public/menu/x/orders")).toBe("public");
-    expect(jsonLimitFor("POST", "/API/Public/menu/x/orders")).toBe("public");
-    expect(jsonLimitFor("POST", "/api/auth/login")).toBe("public");
-    expect(jsonLimitFor("POST", "/api/public/whatsapp/platform-webhook")).toBe("webhook");
-    expect(jsonLimitFor("PATCH", "/api/catalog/settings")).toBe("app");
-    expect(jsonLimitFor("POST", "/api/linktree/links/file")).toBe("big");
+    expect(jsonLimitFor("POST", "/api/public/menu/x/orders", () => true)).toBe("public");
+    expect(jsonLimitFor("POST", "/API/Public/menu/x/orders", () => true)).toBe("public");
+    expect(jsonLimitFor("POST", "/api/auth/login", () => true)).toBe("public");
+    expect(jsonLimitFor("POST", "/api/public/whatsapp/platform-webhook", () => true)).toBe("webhook");
+    expect(jsonLimitFor("PATCH", "/api/catalog/settings", () => true)).toBe("app");
+    expect(jsonLimitFor("POST", "/api/linktree/links/file", () => true)).toBe("big");
+  });
+  it("D3: big bodies only with a token we signed (expired is fine, forged isn't)", () => {
+    const h = (signed: boolean) => jsonLimitFor("POST", "/api/anything", () => signed);
+    expect([h(true), h(false)]).toEqual(["app", "public"]);
+    expect(jsonLimitFor("POST", "/api/linktree/links/file", () => false)).toBe("public");
+    expect(jsonLimitFor("POST", "/api/public/social/webhook", () => false)).toBe("webhook");
+    const secret = process.env.JWT_ACCESS_SECRET || "dev_access_secret_change_me";
+    expect(hasSignedAccessToken("Bearer " + jwt.sign({ userId: "u" }, secret, { expiresIn: -60 }))).toBe(true);
+    expect(hasSignedAccessToken("Bearer " + jwt.sign({ userId: "u" }, "other"))).toBe(false);
+    for (const bad of [undefined, "", "Bearer x", "Basic abc"]) expect(hasSignedAccessToken(bad)).toBe(false);
   });
 });
 
@@ -52,6 +65,10 @@ describe("SEC-R-12 / 13 / 15 / 17", () => {
     expect(WaLoginService.samePhone("97455551234", "55551234")).toBe(true);
     expect(WaLoginService.samePhone("201012345678", "01012345678")).toBe(true);
     expect(WaLoginService.samePhone("97455551234", "")).toBe(false);
+    // D6: التوكن دايمًا دولي، حتى من غير +
+    expect(WaLoginService.samePhone("15123456789", "+4915123456789")).toBe(false);
+    expect(WaLoginService.samePhone("15123456789", "4915123456789")).toBe(false);
+    expect(WaLoginService.samePhone("4915123456789", "015123456789")).toBe(true);
   });
   it("link secrets: no built-in value in production, existing values unchanged", () => {
     vi.stubEnv("JWT_ACCESS_SECRET", "main");
@@ -86,6 +103,13 @@ describe("OPS-R-11 / PRD-R-11 / OPS-R-18", () => {
     expect(Date.now() - t).toBeLessThan(2000);
     server.closeAllConnections();
     server.close();
+  });
+  it("D5: no connection = surely not sent; timeout or a cut connection = unknown", async () => {
+    const refused = await timedFetch("http://127.0.0.1:1/", {}, 2000).catch((e) => e);
+    expect(outcomeUnknown(refused)).toBe(refused?.cause?.code !== "ECONNREFUSED");
+    expect(outcomeUnknown(Object.assign(new TypeError("fetch failed"), { cause: { code: "ENOTFOUND" } }))).toBe(false);
+    expect(outcomeUnknown(Object.assign(new TypeError("fetch failed"), { cause: { code: "ECONNRESET" } }))).toBe(true);
+    expect(outcomeUnknown(new DOMException("timeout", "TimeoutError"))).toBe(true);
   });
   it("env warnings: names only, nothing locally, nothing when complete", () => {
     expect(envWarnings({})).toEqual([]);

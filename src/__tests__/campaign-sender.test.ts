@@ -89,7 +89,8 @@ class MemoryCampaigns implements CampaignStore {
   }
   past = new Set<OutgoingMessage>();
   async alreadySent(id: string) {
-    return new Set(this.inbox.filter((m) => m.campaignId === id && m.ok && !this.past.has(m)).map((m) => m.contactPhone));
+    const mine = this.inbox.filter((m) => m.campaignId === id && !this.past.has(m));
+    return { phones: new Set(mine.filter((m) => m.ok || m.unknown).map((m) => m.contactPhone)), sent: mine.filter((m) => m.ok).length };
   }
   async newRound(id: string) {
     for (const m of this.inbox) if (m.campaignId === id) this.past.add(m);
@@ -212,6 +213,23 @@ describe("CampaignSender", () => {
     await sender.whenIdle();
     expect(gateway.sends.map((s) => s.to).sort()).toEqual([list[0], list[4], list[5]].map((r) => r.phone).sort());
     expect(store.campaigns.get("c1")).toMatchObject({ status: "SENT", sentCount: 6 });
+  });
+  // D5: Meta ماردتش في الوقت
+  it("a timeout is 'unknown': not counted as failed or sent, and not sent again on resume", async () => {
+    const { store, gateway, sender } = setup();
+    const list = people(3);
+    store.add({ id: "c1", recipients: list });
+    const real = gateway.sendHelloWorld.bind(gateway);
+    gateway.sendHelloWorld = async (c, to) => (to === list[0].phone ? (gateway.sends.push({ to } as never), { ok: false, unknown: true, error: "Could not reach Meta: timeout" }) : to === list[1].phone ? { ok: false, error: "rejected" } : real(c, to));
+    await sender.start("t1", "c1");
+    await sender.whenIdle();
+    expect(store.campaigns.get("c1")).toMatchObject({ status: "SENT", sentCount: 1, failedCount: 1 });
+    store.campaigns.get("c1")!.status = "FAILED";
+    gateway.sends.length = 0;
+    gateway.sendHelloWorld = real;
+    expect(await sender.start("t1", "c1")).toMatchObject({ total: 1 });
+    await sender.whenIdle();
+    expect(gateway.sends.map((s) => s.to)).toEqual([list[1].phone]);
   });
   it("a new recipient list on the same campaign is a new sending: everyone gets it", async () => {
     const { store, gateway, sender } = setup();

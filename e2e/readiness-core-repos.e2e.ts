@@ -10,6 +10,7 @@ import { PrismaAutoSettingsStore } from "../src/modules/sms/sms-auto";
 import { PrismaSmsStore } from "../src/modules/sms/sms.repository";
 import { PrismaSocialRepository } from "../src/modules/social/social.repository";
 import { sendCardLink } from "../src/modules/wallet/wallet-notify";
+import { PrismaAgentBooker } from "../src/modules/whatsapp/agent-booking";
 import { createBooking } from "../src/modules/booking/bookings.service";
 
 if (process.env.META_GRAPH_BASE_URL !== "http://127.0.0.1:4632") throw new Error("Set META_GRAPH_BASE_URL=http://127.0.0.1:4632 (local fake Meta)");
@@ -25,7 +26,7 @@ const check = (name: string, ok: boolean, extra?: unknown) => {
 
 async function main() {
   const tag = Date.now().toString(36);
-  const t = await db.tenant.create({ data: { name: `Repos ${tag}`, slug: `repos-${tag}`, industry: "HOSPITALITY" } as never });
+  const t = await db.tenant.create({ data: { name: `Repos ${tag}`, slug: `repos-${tag}`, industry: "HOSPITALITY", isPlatformOwner: true } as never });
 
   // SEC-R-01: 40 طلب كود في نفس اللحظة لنفس الرقم = 3 بس
   const wa = new PrismaWaLoginStore(db);
@@ -45,9 +46,13 @@ async function main() {
   await repo.expireStale(null, new Date(now - 900_000), [], "stopped");
   const closed = await db.whatsappCampaign.findUniqueOrThrow({ where: { id: c.id } });
   check("OPS-R-06 the job closes interrupted campaigns of any company with the real count", closed.status === "FAILED" && closed.sentCount === 2 && closed.lastError === "stopped", closed);
-  check("OPS-R-06 who already got it", [...(await repo.alreadySent(c.id))].sort().join() === "1,2");
+  check("OPS-R-06 who already got it", [...(await repo.alreadySent(c.id)).phones].sort().join() === "1,2");
   await repo.newRound(c.id);
-  check("OPS-R-06 a new list starts from zero, messages stay in the report", (await repo.alreadySent(c.id)).size === 0 && (await db.whatsappMessage.count({ where: { campaignId: c.id } })) === 3);
+  check("OPS-R-06 a new list starts from zero, messages stay in the report", (await repo.alreadySent(c.id)).phones.size === 0 && (await db.whatsappMessage.count({ where: { campaignId: c.id } })) === 3);
+
+  await repo.recordOutgoing({ tenantId: t.id, contactPhone: "9", contactName: null, body: "b", waMessageId: null, ok: false, unknown: true, error: "timeout", campaignId: c.id });
+  const un = await repo.alreadySent(c.id);
+  check("D5 a timed-out message isn't resent and isn't counted as sent", un.phones.has("9") && un.sent === 0, un.sent);
 
   // PRD-R-14: 600 طلب لسه بدري + 10 جه ميعادهم
   const seats = new SeatRepository(db);
@@ -90,8 +95,26 @@ async function main() {
   // SEC-R-02: حد بيكتب رقم مشترك 10 مرات ورا بعض
   await db.walletSettings.create({ data: { tenantId: t.id } });
   const member = await db.walletCustomer.create({ data: { tenantId: t.id, name: "Sara", phone: "+97455557777" } });
-  for (let i = 0; i < 10; i++) await sendCardLink(t.id, member.id, { rejoin: true });
+  broken = true;
+  const lost = await sendCardLink(t.id, member.id, { rejoin: true });
+  broken = false;
+  calls = 0;
+  const said = await Promise.all(Array.from({ length: 5 }, () => sendCardLink(t.id, member.id, { rejoin: true })));
+  for (let i = 0; i < 5; i++) said.push(await sendCardLink(t.id, member.id, { rejoin: true }));
+  check("D2 a failed try says failed and doesn't block the next one; later ones say recently sent", lost === "failed" && said[0] !== "failed" && said[9] === "recently_sent", { lost, said });
   check("SEC-R-02 typing a member's number 10 times sends one WhatsApp", calls === 1, calls);
+
+  // D7: المساعد الذكي = نفس قاعدة الصفحة العامة
+  const ab = await db.branch.create({ data: { tenantId: t.id, name: "AI" } });
+  await db.resource.create({ data: { tenantId: t.id, branchId: ab.id, name: "R", type: "STAFF" } });
+  const rules = { services: ["Long"], openHour: 9, closeHour: 17, disabledHours: [13], slotDurationMin: 30, serviceDetails: { Long: { durationMin: 180 } } };
+  await db.bookingSettings.upsert({ where: { tenantId: t.id }, create: { tenantId: t.id, ...rules }, update: rules });
+  const agent = new PrismaAgentBooker(db);
+  const ask = (hour: number) => agent.book(t.id, { date: new Date(now + 4 * 86400_000).toISOString().slice(0, 10), hour, services: ["Long"], name: "Sara", phone: "97455557779" }, new Date(now));
+  const [late16, over12] = [await ask(16), await ask(12)];
+  check("D7 AI can't book 3 h at 16:00 or over the break, and offers times that fit", !late16.ok && !over12.ok && late16.error === "slot_not_free" && late16.days![4].hours.join() === "9,10,14", late16);
+  check("D7 AI can book 3 h at 14:00", (await ask(14)).ok);
+  await db.booking.deleteMany({ where: { tenantId: t.id } });
 
   // PRD-R-11: Meta مابتردش - محاولة واحدة لكل رسالة، والحجز بيتحفظ
   broken = true;
