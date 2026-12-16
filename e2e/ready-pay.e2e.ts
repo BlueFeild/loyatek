@@ -128,7 +128,8 @@ const code = (pr: Promise<unknown>) => pr.then(() => "ok", (e) => e.code ?? e.me
     const late = await mk({ status: "PENDING", skipcashPaymentId: `paid-z${tag}` });
     const [a, b] = await Promise.all([runPaymentSync(), runPaymentSync()]);
     const st = async (id: string) => (await p.subscriptionOrder.findUnique({ where: { id } })).status;
-    check("PAY-R-07 more than 50 orders: all checked; a 29-day-old paid order is activated", a.checked >= 62 && (await st(oldPaid.id)) === "ACTIVATED" && (await st(late.id)) === "ACTIVATED", { a, b });
+    // الجولتين في نفس اللحظة: واحدة ممكن تلاقي طلب اتفعّل خلاص من التانية، فواحدة على الأقل لازم تشوف الكل
+    check("PAY-R-07 more than 50 orders: all checked; a 29-day-old paid order is activated", Math.max(a.checked, b.checked) >= 62 && (await st(oldPaid.id)) === "ACTIVATED" && (await st(late.id)) === "ACTIVATED", { a, b });
 
     const cancel = (id: string) => fetch(`${base}/api/super-admin/orders/${id}/cancel`, { method: "POST", headers: auth(admin, true) });
     const r1 = await cancel(oldPaid.id);
