@@ -193,7 +193,7 @@ export interface CheckExpectation {
 
 export type CheckResult =
   | { ok: true; paid: boolean; payment: SkipCashPaymentInfo; problem: string | null }
-  | { ok: false; error: string };
+  | { ok: false; error: string; noAnswer?: boolean };
 
 export class SkipCashService {
   constructor(

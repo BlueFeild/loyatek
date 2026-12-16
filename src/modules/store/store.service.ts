@@ -618,8 +618,7 @@ export class StoreService {
       "store-payments-cancelled",
       now,
       (since, afterId) => this.repo.cancelledUnpaidGatewayOrders(since, 50, afterId),
-      (o) => this.recordGatewayPaid(o.tenantId, o.id),
-      silent
+      (o) => this.recordGatewayPaid(o.tenantId, o.id)
     );
     return { expired, paid };
   }

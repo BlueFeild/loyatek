@@ -121,6 +121,8 @@ export const checkoutInput = z.object({
 const sha = (v: string) => crypto.createHash("sha256").update(v).digest("hex");
 const newTicketCode = () => crypto.randomBytes(10).toString("hex").toUpperCase();
 
+const LATE_AFTER_START_MS = 3 * 3600_000;
+
 export class SeatBookingService {
   constructor(
     private readonly repo: SeatRepository,
@@ -578,9 +580,9 @@ export class SeatBookingService {
           { status: "CONFIRMED", paymentStatus: "PAID", myFatoorahPaymentId: paymentId }
         );
         if (paid) {
-          // العرض بدأ أو خلص (تدقيق N1): مدفوع والتذكرة بتاعته، بس مانبعتش "تذكرتك جاهزة" عن عرض عدّى - التاجر بس يعرف
+          // العرض بدأ من أكتر من 3 ساعات (تدقيق N1 - اللي بيدفع متأخر على الباب لسه محتاج تذكرته): مدفوع والتذكرة بتاعته، بس مانبعتش "تذكرتك جاهزة" عن عرض عدّى - التاجر بس يعرف
           const event = await this.repo.findEvent(tenantId, order.eventId);
-          if (event && event.startsAt <= this.now()) await this.tellLatePayment(paid, event, true);
+          if (event && event.startsAt.getTime() + LATE_AFTER_START_MS <= this.now().getTime()) await this.tellLatePayment(paid, event, true);
           else await this.notifyConfirmed(paid);
           return publicOrder(paid);
         }
@@ -643,8 +645,7 @@ export class SeatBookingService {
       "ticket-payments-cancelled",
       now,
       (since, afterId) => this.repo.cancelledUnpaidGatewayOrders(since, AUTO_GATEWAYS, afterId, 50),
-      (o) => this.confirmPayment(o.tenantId, o.id, undefined, "always"),
-      silent
+      (o) => this.confirmPayment(o.tenantId, o.id, undefined, "always")
     );
     for (const [eventId, tenantId] of freed) await this.notifyWaitlist(tenantId, eventId).catch(() => 0);
     return { expired, paid };

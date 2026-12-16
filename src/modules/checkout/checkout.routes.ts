@@ -10,7 +10,7 @@ import { fixSmsHome } from "../sms/sms-pricing.service";
 import { getAiCreditPackPricing, getRegionalPricing, getSmsPackPricing, isModuleLive, pricingForCycle } from "../../utils/platform-config";
 import { findPack, SMS_CUSTOM_PACK } from "../sms/sms-packs";
 import { visitorCountry } from "../../utils/visitor-country";
-import { ALL_MODULES, normalizeModules } from "../../utils/modules";
+import { ALL_MODULES, MODULE_NAMES, normalizeModules, unlimitedModules } from "../../utils/modules";
 
 // المبلغ بخانات العملة (KWD/BHD/OMR/JOD = 3) + نفس المبلغ بالدولار للتقارير
 function orderMoney(amount: number, pricing: { currency: string; usdRate: number }) {
@@ -58,12 +58,22 @@ function quoteFor(tenant: Parameters<typeof companyFeeDue>[0], modules: string[]
   return { fee: 0, services: total, discountPct: 0, discount: 0, total };
 }
 
+// خدمة معاه من غير تاريخ انتهاء: التفعيل مش هيغيّر فيها حاجة، فمانقبضش تمنها (مراجعة R2)
+function alreadyUnlimited(tenant: Parameters<typeof unlimitedModules>[0], modules: string[]) {
+  const ids = unlimitedModules(tenant, modules);
+  if (!ids.length) return null;
+  const names = ids.map((m) => MODULE_NAMES[m as keyof typeof MODULE_NAMES] ?? m).join(", ");
+  return { error: `Your account already includes ${names} with no end date, so there is nothing to pay for. Please remove ${ids.length > 1 ? "them" : "it"} from your order.`, code: "ALREADY_UNLIMITED", modules: ids };
+}
+
 // تفاصيل المبلغ قبل الدفع (صفحة الدفع بتعرض منه رسوم الشركة والخصم) - نفس حساب الطلب بالظبط
 checkoutRouter.post("/quote", async (req, res) => {
   const parsed = createOrderSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten() });
   const tenant = await prisma.tenant.findUnique({ where: { id: req.auth!.tenantId } });
   if (!tenant) return res.status(404).json({ error: "Tenant not found" });
+  const unlimited = alreadyUnlimited(tenant, parsed.data.selectedModules);
+  if (unlimited) return res.status(409).json(unlimited);
   const pricing = await getRegionalPricing(visitorCountry(req, parsed.data.country).country);
   const q = quoteFor(tenant, parsed.data.selectedModules, parsed.data.billingCycle, pricing);
   res.json({ ...q, total: orderMoney(q.total, pricing).amount, currency: pricing.currency });
@@ -84,6 +94,8 @@ checkoutRouter.post("/orders", requireRole("OWNER", "ADMIN"), limitOrders, async
   const pricing = await getRegionalPricing(visitorCountry(req, country).country);
   const tenant = await prisma.tenant.findUnique({ where: { id: req.auth!.tenantId } });
   if (!tenant) return res.status(404).json({ error: "Tenant not found" });
+  const unlimited = alreadyUnlimited(tenant, selectedModules);
+  if (unlimited) return res.status(409).json(unlimited);
   const quote = quoteFor(tenant, selectedModules, billingCycle, pricing);
   const raw = orderMoney(quote.total, pricing);
   // SkipCash = ريال قطري بس (بنحوّل لو أسعار الدولة بعملة تانية)

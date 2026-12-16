@@ -42,7 +42,7 @@ export async function runPaymentSync() {
 }
 
 // مدفوع من أكتر من 30 يوم ومااتفعّلش (تدقيق N2): مابيتفعّلش لوحده - إشعار واحد للسوبر أدمن فيه العدد
-// (بيتكرر كل 30 يوم بس لو لسه فيه طلبات كده)
+// (بيتكرر كل أسبوع بس لو لسه فيه طلبات كده)
 async function tellAboutOldPaidOrders() {
   const old = await prisma.subscriptionOrder.count({
     where: { status: "PAID", createdAt: { lt: autoActivateSince() }, OR: [{ myFatoorahInvoiceId: { not: null } }, { skipcashPaymentId: { not: null } }] },
@@ -55,7 +55,7 @@ async function tellAboutOldPaidOrders() {
       body: `${old} order(s) older than ${AUTO_ACTIVATE_DAYS} days are marked as paid but were never activated. We didn't activate them automatically. Open Payments and, for each one, press "Check payment" to activate it, or cancel it if you already handled it.`,
       link: "/super-admin?tab=payments",
     },
-    { onceInDays: 30 }
+    { onceInDays: 7 }
   );
 }
 

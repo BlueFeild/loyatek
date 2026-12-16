@@ -38,7 +38,8 @@ export interface SkipCashPaymentInfo {
 }
 
 export type SkipCashCreateResult = { ok: true; id: string; payUrl: string } | { ok: false; error: string };
-export type SkipCashGetResult = { ok: true; payment: SkipCashPaymentInfo } | { ok: false; error: string };
+// noAnswer = مارديتش خالص (المهلة خلصت أو الشبكة وقعت) - أي رد HTTP، حتى لو غلط، يعتبر رد
+export type SkipCashGetResult = { ok: true; payment: SkipCashPaymentInfo } | { ok: false; error: string; noAnswer?: boolean };
 
 // الواجهة اللي الخدمات بتعتمد عليها (والاختبارات بتديها نسخة وهمية)
 export interface SkipCashApi {
@@ -67,7 +68,7 @@ export function toPaymentInfo(r: any): SkipCashPaymentInfo {
 }
 
 export class HttpSkipCashApi implements SkipCashApi {
-  constructor(private readonly timeoutMs = 20000) {}
+  constructor(private readonly timeoutMs = 10_000) {}
 
   async createPayment(creds: SkipCashCredentials, input: SkipCashCreateInput): Promise<SkipCashCreateResult> {
     if (!creds.keyId || !creds.secretKey) return { ok: false, error: "SkipCash is not connected yet." };
@@ -118,7 +119,7 @@ export class HttpSkipCashApi implements SkipCashApi {
       if (!res.ok || data?.hasError || !data?.resultObj) return { ok: false, error: errorText(data, res.status) };
       return { ok: true, payment: toPaymentInfo(data.resultObj) };
     } catch (err) {
-      return { ok: false, error: `Could not reach SkipCash: ${(err as Error).message}` };
+      return { ok: false, error: `Could not reach SkipCash: ${(err as Error).message}`, noAnswer: true };
     }
   }
 }

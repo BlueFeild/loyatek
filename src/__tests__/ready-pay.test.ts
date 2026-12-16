@@ -6,6 +6,8 @@ vi.mock("../modules/checkout/myfatoorah", () => ({ verifyTenantGatewayPayment: v
 vi.mock("../modules/notifications/notifications.service", () => ({ createNotificationOnce: notifyOnce }));
 
 import { findOrderMethod, type PaymentMethod } from "../modules/payment-settings/payment-methods";
+import http from "http";
+import { HttpSkipCashApi } from "../modules/payments/skipcash.gateway";
 import { platformSandboxProblem, SkipCashService } from "../modules/payments/skipcash.service";
 import { askGateway, forEachPage } from "../modules/payments/unpaid-sweep";
 
@@ -45,22 +47,45 @@ describe("N3 what counts as production, and the only accepted address", () => {
 
 describe("N9 a gateway that hangs", () => {
   afterEach(() => void vi.useRealTimers());
-  it("after 3 slow silences the company's other orders wait for the next run; other companies are still asked; fast errors don't count", async () => {
-    vi.useFakeTimers({ toFake: ["Date"] });
-    const row = (tenantId: string) => ({ tenantId, paymentMethodType: "SKIPCASH", myFatoorahInvoiceId: "i", createdAt: new Date() }) as any;
+  const row = (tenantId: string) => ({ tenantId, paymentMethodType: "SKIPCASH", myFatoorahInvoiceId: "i", createdAt: new Date() }) as any;
+  it("after 3 silences (timeout / network) the company's other orders wait; other companies are still asked", async () => {
     const silent = new Map<string, number>();
-    let wait = 8000;
-    verify.mockReset().mockImplementation(async (t: string) => {
-      if (t === "good") return { paid: true };
-      vi.setSystemTime(Date.now() + wait);
-      return { paid: false, unreachable: true };
-    });
+    verify.mockReset().mockImplementation(async (t: string) => (t === "good" ? { paid: true } : { paid: false, unreachable: true, noAnswer: true }));
     for (let i = 0; i < 10; i++) expect(await askGateway(row("hangs"), new Date(), silent)).toBe("unknown");
     expect(verify).toHaveBeenCalledTimes(3);
     expect(await askGateway(row("good"), new Date(), silent)).toBe("paid");
-    wait = 5;
-    for (let i = 0; i < 10; i++) await askGateway(row("fast404"), new Date(), silent);
-    expect(verify).toHaveBeenCalledTimes(14);
+  });
+  it("R1 an HTTP error answer is an answer, however slow, and resets the counter", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const silent = new Map<string, number>();
+    let n = 0;
+    verify.mockReset().mockImplementation(async () => {
+      vi.setSystemTime(Date.now() + 9000);
+      return { paid: false, unreachable: true, noAnswer: ++n % 3 !== 0 };
+    });
+    for (let i = 0; i < 12; i++) await askGateway(row("errors"), new Date(), silent);
+    expect(verify).toHaveBeenCalledTimes(12);
+  });
+  it("R1 the SkipCash client tells an error answer from no answer; default limit 10 s", async () => {
+    let mode = "404";
+    const s = http.createServer((q, r) => (mode === "404" ? void r.writeHead(404).end("no") : mode === "cut" ? void q.socket.destroy() : undefined));
+    await new Promise<void>((r) => s.listen(0, "127.0.0.1", r));
+    const creds = { baseUrl: `http://127.0.0.1:${(s.address() as any).port}`, clientId: "c", keyId: "k", secretKey: "s", webhookKey: "w" };
+    const ask = (m: string) => ((mode = m), new HttpSkipCashApi(100).getPayment(creds, "x"));
+    const r = [await ask("404"), await ask("cut"), await ask("hang")].map((x: any) => Boolean(x.noAnswer));
+    s.closeAllConnections();
+    s.close();
+    expect(r).toEqual([false, true, true]);
+    expect((new HttpSkipCashApi() as any).timeoutMs).toBe(10_000);
+  });
+  it("R1 the sweep wraps around: any start still sees every row once, starting after it", async () => {
+    const all = ["a", "b", "c", "d", "e"].map((id) => ({ id }));
+    for (const start of ["", "a", "c", "cc", "e", "z"]) {
+      const seen: string[] = [];
+      await forEachPage(async (after) => all.filter((r) => r.id > after).slice(0, 2), async (r) => void seen.push(r.id), "t", start);
+      expect([...seen].sort().join("")).toBe("abcde");
+      if (start === "c") expect(seen.join("")).toBe("deabc");
+    }
   });
 });
 

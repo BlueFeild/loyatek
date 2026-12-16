@@ -470,8 +470,7 @@ export async function settleUnpaidMenuOrders(now = new Date(), holdMinutes = 60)
         orderBy: { id: "asc" },
         take: 50,
       }),
-    (o) => confirmOrderPaymentIfPaid(o.id),
-    silent
+    (o) => confirmOrderPaymentIfPaid(o.id)
   );
   return { expired, paid };
 }

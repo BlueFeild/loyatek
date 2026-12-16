@@ -516,8 +516,7 @@ export async function expireUnpaidBookings(now = new Date(), holdMinutes = Numbe
         orderBy: { id: "asc" },
         take: 50,
       }),
-    (o) => confirmBookingPaymentIfPaid(o.id),
-    silent
+    (o) => confirmBookingPaymentIfPaid(o.id)
   );
   return { expired, paid };
 }

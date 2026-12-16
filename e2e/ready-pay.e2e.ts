@@ -53,6 +53,8 @@ const gateway = http.createServer((q, r) => {
   if (q.method === "POST") return void r.writeHead(400).end(JSON.stringify({ resultObj: null, returnCode: 400, errorMessage: "refused", hasError: true }));
   asked++;
   askedIds.push(id);
+  if (id.startsWith("cut-")) return void q.socket.destroy(); // مارديتش خالص
+  if (id.startsWith("slow404-")) return void setTimeout(() => r.writeHead(404).end("{}"), 1100);
   if (id.startsWith("down-")) return void r.writeHead(503).end("{}");
   r.end(JSON.stringify({ resultObj: { id, statusId: id.startsWith("paid-") || paidLater.has(id) ? 2 : 0, amount: "10.00", currency: "QAR", visaId: `V${id}` }, returnCode: 200 }));
 });
@@ -453,6 +455,67 @@ const code = (pr: Promise<unknown>) => pr.then(() => "ok", (e) => e.code ?? e.me
     await msg({ status: "FAILED" });
     const { PrismaSmsStore } = require("../src/modules/sms/sms.repository");
     check("N10 a message the provider accepted but the phone network refused stays charged; a refused one doesn't", (await new PrismaSmsStore().sentSegmentsForCampaign(c.id)) === 4);
+  });
+
+  await section("R1", async () => {
+    const t = await tenant({ subscribedModules: ["catalog"] });
+    const uid = (k: string) => `${k}${randomBytes(4).toString("hex").slice(1)}-0000-4000-8000-${randomBytes(6).toString("hex")}`;
+    const st = async (id: string) => (await p.catalogOrder.findUnique({ where: { id } })).paymentStatus;
+    for (let i = 0; i < 4; i++) await menuOrder(t, { id: uid("0"), createdAt: ago(60 * 24 * 9), myFatoorahInvoiceId: `slow404-${i}${tag}` });
+    const paid = await menuOrder(t, { id: uid("f"), createdAt: ago(20), myFatoorahInvoiceId: `paid-r1a${tag}` });
+    await runOrderPaymentExpiry();
+    check("R1 four old orders with a slow 404 don't block a paid order (one run)", (await st(paid.id)) === "PAID");
+    const u = await tenant({ subscribedModules: ["catalog"] });
+    for (let i = 0; i < 4; i++) await menuOrder(u, { id: uid(String(i * 4)), createdAt: ago(60 * 24 * 9), myFatoorahInvoiceId: `cut-${i}${tag}` });
+    const late = await menuOrder(u, { id: uid("f"), createdAt: ago(20), myFatoorahInvoiceId: `paid-r1b${tag}` });
+    const gone = await menuOrder(u, { id: uid("f"), createdAt: ago(20), status: "CANCELLED", myFatoorahInvoiceId: `paid-r1c${tag}` });
+    let runs = 0;
+    while (runs < 40 && ((await st(late.id)) !== "PAID" || (await st(gone.id)) !== "PAID")) { runs++; await runOrderPaymentExpiry(); }
+    check("R1 orders the gateway never answers about can't starve a paid one, waiting or cancelled", (await st(late.id)) === "PAID" && (await st(gone.id)) === "PAID", { runs });
+    await p.catalogOrder.updateMany({ where: { tenantId: { in: [t.id, u.id] }, paymentStatus: "AWAITING_PAYMENT" }, data: { paymentMethodType: "CASH" } });
+  });
+
+  await section("R2", async () => {
+    const soon = new Date(Date.now() + 5 * 864e5).toISOString();
+    const t = await tenant({ subscribedModules: ["booking", "store"], moduleExpirations: { store: soon } }, false);
+    const call = async (path: string, modules: string[]) => {
+      const r = await fetch(`${base}/api/checkout/${path}`, { method: "POST", headers: auth(t), body: JSON.stringify({ selectedModules: modules, phone: "+97455551234" }) });
+      return { s: r.status, b: (await r.json()) as any };
+    };
+    const a = [await call("quote", ["booking", "store"]), await call("orders", ["booking", "store"])];
+    check("R2 a service with no end date: quote and order refused, the service is named, no order row", a.every((x) => x.s === 409 && x.b.code === "ALREADY_UNLIMITED" && x.b.error.includes("Booking system") && !x.b.error.includes("Online Store") && x.b.modules.join() === "booking") && (await p.subscriptionOrder.count({ where: { tenantId: t.id } })) === 0, a);
+    const q = await call("quote", ["store", "ai"]);
+    const o = await call("orders", ["store"]);
+    const row = await p.subscriptionOrder.findFirst({ where: { tenantId: t.id } });
+    await p.subscriptionOrder.update({ where: { id: row.id }, data: { status: "PAID" } });
+    await activateSubscriptionOrder(row.id);
+    const f = await p.tenant.findUnique({ where: { id: t.id } });
+    check("R2 renewing a dated service still works and adds to its date", q.s === 200 && q.b.total > 0 && o.s < 300 && (new Date(f.moduleExpirations.store).getTime() - Date.now()) / 864e5 > 32 && !("booking" in f.moduleExpirations), { q, o, e: f.moduleExpirations });
+  });
+
+  await section("R3/R4", async () => {
+    const t = await tenant({ subscribedModules: ["tickets"] });
+    const pay = async (min: number, k: string) => {
+      const o = await ticketOrder(t, await show(t, ago(min)), { createdAt: ago(5), customerEmail: `${k}@x.test`, myFatoorahInvoiceId: `paid-r3${k}${tag}` });
+      await confirmMerchantSkipCashPayment(t.id, `paid-r3${k}${tag}`);
+      return o;
+    };
+    await pay(1, "door");
+    await pay(170, "almost");
+    await pay(190, "over");
+    await waitMails();
+    const mails = outbox();
+    check("R3 paid up to 3 h after the start → ticket message; later → merchant notice only", mails.includes("door@x.test") && mails.includes("almost@x.test") && !mails.includes("over@x.test") && (await notices(t.id, title)) === 1, (await bodies(t)));
+    await p.notification.deleteMany({ where: { tenantId: admin.id } });
+    await p.subscriptionOrder.create({ data: { tenantId: t.id, selectedModules: ["booking"], amount: 10, status: "PAID", skipcashPaymentId: `paid-r4${tag}`, createdAt: ago(60 * 24 * 40) } });
+    const name = "Old paid orders need your decision";
+    await runPaymentSync();
+    await p.notification.updateMany({ where: { tenantId: admin.id, title: name }, data: { createdAt: ago(60 * 24 * 6) } });
+    await runPaymentSync();
+    const six = await notices(admin.id, name);
+    await p.notification.updateMany({ where: { tenantId: admin.id, title: name }, data: { createdAt: ago(60 * 24 * 8) } });
+    await runPaymentSync();
+    check("R4 the old-orders notice comes back after a week, not before", six === 1 && (await notices(admin.id, name)) === 2, { six });
   });
 
   if (existsSync(OUTBOX)) rmSync(OUTBOX);

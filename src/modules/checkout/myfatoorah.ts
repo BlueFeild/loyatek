@@ -128,9 +128,10 @@ async function getPaymentStatusV2(creds: Credentials, key: string, keyType: "Inv
       paymentId: okTx?.PaymentId != null ? String(okTx.PaymentId) : null,
       error: !res.ok || data?.IsSuccess === false ? (data?.Message ?? `HTTP ${res.status}`) : null,
       raw: data,
+      noAnswer: false,
     };
   } catch (err: any) {
-    return { status: "", paid: false, invoiceId: null, paymentId: null, error: `Could not reach MyFatoorah: ${err.message}`, raw: null };
+    return { status: "", paid: false, invoiceId: null, paymentId: null, error: `Could not reach MyFatoorah: ${err.message}`, raw: null, noAnswer: true };
   }
 }
 
@@ -138,7 +139,7 @@ async function getPaymentStatusV2(creds: Credentials, key: string, keyType: "Inv
 // الدفعة تخص طلب تاني)
 export async function checkPlatformInvoice(invoiceId: string) {
   const settings = await getPlatformSettings();
-  if (!settings.myFatoorahApiKey) return { status: "", paid: false, invoiceId: null, paymentId: null, error: NOT_CONNECTED, raw: null };
+  if (!settings.myFatoorahApiKey) return { status: "", paid: false, invoiceId: null, paymentId: null, error: NOT_CONNECTED, raw: null, noAnswer: false };
   return getPaymentStatusV2({ apiKey: settings.myFatoorahApiKey, isTest: settings.myFatoorahIsTest }, invoiceId, "InvoiceId");
 }
 const NOT_CONNECTED = "Payment gateway is not connected";
@@ -294,7 +295,7 @@ export async function verifyTenantGatewayPayment(
   tenantId: string,
   entity: { paymentMethodType: string | null; invoiceId: string | null },
   paymentIdFromQuery?: string | null
-): Promise<{ paid: boolean; paymentId: string | null; unreachable?: boolean; noKeys?: boolean }> {
+): Promise<{ paid: boolean; paymentId: string | null; unreachable?: boolean; noKeys?: boolean; noAnswer?: boolean }> {
   if (entity.paymentMethodType === "SKIPCASH") {
     if (!entity.invoiceId) return { paid: false, paymentId: null };
     const skipcash = await skipcashService();
@@ -302,7 +303,7 @@ export async function verifyTenantGatewayPayment(
     // مفاتيح التاجر اتشالت: مانعرفش اتدفعت ولا لأ - "مش عارفين" مش "مش مدفوعة" (تدقيق PAY-R-03)
     if (!creds) return { paid: false, paymentId: null, unreachable: true, noKeys: true };
     const r = await skipcash.check(creds, { paymentId: entity.invoiceId });
-    return { paid: r.ok && r.paid, paymentId: entity.invoiceId, unreachable: !r.ok };
+    return { paid: r.ok && r.paid, paymentId: entity.invoiceId, unreachable: !r.ok, noAnswer: !r.ok && Boolean(r.noAnswer) };
   }
   // تدقيق PAY-01: رقم الدفع اللي في الرابط بيتقبل بس لو MyFatoorah قالت إنه بتاع فاتورتنا ("match").
   // لو الرد مافيهوش رقم فاتورة، أو مفيش paymentId خالص (مثلًا من job انتهاء المهلة)، بنسأل برقم الفاتورة نفسها
@@ -316,7 +317,7 @@ export async function verifyTenantGatewayPayment(
   const inv = await checkTenantInvoice(tenantId, entity.invoiceId);
   // البوابة مارديتش (مش "مدفوعة" ولا "مش مدفوعة") - اللي بينادي يقرر (job انتهاء المهلة بيستنى)
   // مفتاح التاجر اتشال = برضه مش عارفين، ممكن العميل يكون دفع قبلها (تدقيق PAY-R-03)
-  if (inv.error && !inv.status) return { paid: false, paymentId: null, unreachable: true, noKeys: inv.error === NOT_CONNECTED };
+  if (inv.error && !inv.status) return { paid: false, paymentId: null, unreachable: true, noKeys: inv.error === NOT_CONNECTED, noAnswer: inv.noAnswer };
   if (!inv.paid || (inv.invoiceId && inv.invoiceId !== String(entity.invoiceId))) return { paid: false, paymentId: null };
   return { paid: true, paymentId: inv.paymentId ?? paymentIdFromQuery ?? `invoice-${entity.invoiceId}` };
 }
@@ -324,7 +325,7 @@ export async function verifyTenantGatewayPayment(
 // للتاجر: فاتورته دي (اللي إحنا عاملينها) اتدفعت؟ بمفتاح التاجر نفسه
 export async function checkTenantInvoice(tenantId: string, invoiceId: string) {
   const settings = await getOrCreateTenantPaymentSettings(tenantId);
-  if (!settings.myFatoorahApiKey) return { status: "", paid: false, invoiceId: null, paymentId: null, error: NOT_CONNECTED, raw: null };
+  if (!settings.myFatoorahApiKey) return { status: "", paid: false, invoiceId: null, paymentId: null, error: NOT_CONNECTED, raw: null, noAnswer: false };
   return getPaymentStatusV2({ apiKey: settings.myFatoorahApiKey, isTest: settings.myFatoorahIsTest }, invoiceId, "InvoiceId");
 }
 
