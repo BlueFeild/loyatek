@@ -1,3 +1,4 @@
+import { timedFetch } from "../../utils/timed-fetch";
 import crypto from "crypto";
 import { graphBase } from "./whatsapp.service";
 
@@ -25,7 +26,7 @@ type GraphJson = { error?: { message?: string } } & Record<string, any>;
 
 async function graph(path: string, init: RequestInit & { token?: string } = {}) {
   const { token, ...rest } = init;
-  const res = await fetch(`${graphBase()}${path}`, {
+  const res = await timedFetch(`${graphBase()}${path}`, {
     ...rest,
     headers: { ...(rest.body ? { "Content-Type": "application/json" } : {}), ...(token ? { Authorization: `Bearer ${token}` } : {}) },
   });

@@ -1,3 +1,4 @@
+import { timedFetch } from "../../utils/timed-fetch";
 import { metaGraph } from "./meta-graph";
 import { SocialPlatformError } from "./social-types";
 import type { AdAccountInfo, AdCity, AdInsights, AdsPlatform, AdState, AdTargeting, BoostIds, BoostSpec } from "./ads-types";
@@ -67,7 +68,7 @@ export class MetaAdsGateway implements AdsPlatform {
 
   // صورة البوست ← مكتبة صور حساب الإعلانات (Meta بتدّينا hash نستخدمه في الإعلان)
   private async uploadImage(userToken: string, adAccountId: string, url: string): Promise<string> {
-    const res = await fetch(url);
+    const res = await timedFetch(url, {}, 30_000);
     if (!res.ok) throw new SocialPlatformError(`Couldn't read the post photo (${res.status}).`);
     const bytes = Buffer.from(await res.arrayBuffer()).toString("base64");
     const r = await metaGraph(`/${adAccountId}/adimages`, { method: "POST", token: userToken, body: { bytes } });

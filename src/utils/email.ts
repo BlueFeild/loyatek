@@ -1,3 +1,5 @@
+import { timedFetch } from "./timed-fetch";
+
 // إرسال إيميل حقيقي عن طريق Resend (https://resend.com - مجاني لحد 3000
 // إيميل في الشهر). المفتاح بيتحط في Railway Variables بس، مش في الكود:
 //   RESEND_API_KEY = re_...
@@ -37,7 +39,7 @@ export async function sendEmail(
   if (!isValidEmail(to)) return { ok: false, error: "invalid recipient" };
   const html = `<div style="font-family:Arial,sans-serif;font-size:15px;line-height:1.6;color:#0f172a;white-space:pre-wrap">${escapeHtml(text)}</div>`;
   try {
-    const res = await fetch("https://api.resend.com/emails", {
+    const res = await timedFetch("https://api.resend.com/emails", {
       method: "POST",
       headers: { Authorization: `Bearer ${process.env.RESEND_API_KEY}`, "Content-Type": "application/json" },
       body: JSON.stringify({ from: process.env.EMAIL_FROM, to: [to.trim()], subject, text, html, ...(replyTo ? { reply_to: replyTo } : {}) }),
