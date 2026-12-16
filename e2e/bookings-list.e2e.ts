@@ -14,11 +14,13 @@ const check = (n: string, ok: boolean) => { if (!ok) fail++; console.log(`${ok ?
   };
   await add(a, [1, 2, 3, 4, 5, 6], [1, 6]);
   await add(b, [9], []);
-  const all = await listBookings(a.id);
+  const now = new Date(Date.UTC(2026, 2, 4)); // آخر 60 يوم = من 3 يناير
+  const all = await listBookings(a.id, undefined, undefined, now);
   check("under the limit: everything, newest first, own company only", all.map((x) => x.customerName).join() === "d6,d5,d4,d3,d2,d1");
   check("no staff photo in the list", !JSON.stringify(all).includes("base64"));
-  const cut = await listBookings(a.id, undefined, 3);
-  check("over the limit: newest 3 + the old one still waiting for payment, no duplicates", cut.map((x) => x.customerName).join() === "d6,d5,d4,d1");
+  const names = async (max: number, at = now) => (await listBookings(a.id, undefined, max, at)).map((x) => x.customerName).join();
+  check("over the limit: nearest days win over far future ones, plus the old unpaid one", (await names(3)) === "d5,d4,d3,d1");
+  check("room left is filled with older bookings, no duplicates", (await names(5)) === "d6,d5,d4,d3,d2,d1" && (await names(6)) === "d6,d5,d4,d3,d2,d1");
   check("phone search", (await listBookings(a.id, "+97455111111")).length === 3);
   await prisma.tenant.deleteMany({ where: { id: { in: [a.id, b.id] } } });
   console.log(fail ? `${fail} FAILED` : "ALL PASS");
