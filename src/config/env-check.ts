@@ -15,7 +15,7 @@ export function envWarnings(env: Env = process.env): string[] {
   if (!has("PUBLIC_API_BASE_URL") && !has("RAILWAY_PUBLIC_DOMAIN")) out.push("PUBLIC_API_BASE_URL is missing — public file, webhook and payment callback links will be wrong");
   if (!has("RESEND_API_KEY") || !has("EMAIL_FROM")) out.push("RESEND_API_KEY / EMAIL_FROM missing — no email is sent");
   if (!has("META_APP_SECRET")) out.push("META_APP_SECRET is missing — WhatsApp / Facebook / Instagram webhooks are rejected");
-  if (!has("SOCIAL_TOKEN_KEY")) out.push("SOCIAL_TOKEN_KEY is missing — stored tokens depend on JWT_REFRESH_SECRET (do not change that secret)");
+  if (!has("SOCIAL_TOKEN_KEY")) out.push("SOCIAL_TOKEN_KEY is missing — stored tokens depend on JWT_REFRESH_SECRET (do not change that secret, and do not add this key later without re-encrypting the stored tokens)");
   for (const n of TEST_ONLY) if (has(n)) out.push(`${n} is set — it is for local tests only`);
   for (const n of ["AI_PROVIDER", "SMS_PROVIDER"]) if (env[n]?.trim().toLowerCase() === "fake") out.push(`${n} is "fake" — customers get test results`);
   return out;
