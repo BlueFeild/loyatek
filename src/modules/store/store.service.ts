@@ -10,7 +10,8 @@ import { isModuleLive } from "../../utils/platform-config";
 import { todayKeyInTimezone } from "../../utils/calendarDate";
 import { zonedDateHourToUtc } from "../../utils/timezone";
 import { checkTenantMyFatoorahPaymentStatus, getTenantPaymentMethods, paymentInvoiceMatch, startTenantPayment, verifyTenantGatewayPayment } from "../checkout/myfatoorah";
-import { buildPaymentLink, chargeFor, confirmsOnOrder, isAutoGateway, pickPaymentMethod, publicPaymentMethods, shortReference, type PaymentMethod } from "../payment-settings/payment-methods";
+import { findOrderMethod, buildPaymentLink, chargeFor, confirmsOnOrder, isAutoGateway, pickPaymentMethod, publicPaymentMethods, shortReference, type PaymentMethod } from "../payment-settings/payment-methods";
+import { askGateway, forEachPage } from "../payments/unpaid-sweep";
 import { MAX_PHOTOS, MAX_PRODUCTS, canChangeStatus, decodeDataUrl, readAreas, type CheckoutInput, type OrderStatus, type QuoteInput } from "./store.logic";
 import type { productInput, productPatch, settingsInput, variationInput, variationPatch, variationsBulkInput } from "./store.logic";
 import {
@@ -569,7 +570,9 @@ export class StoreService {
       // الإلغاء بيرجّع المخزون (للاختيار أو المنتج) والكوبون مرة واحدة بس (حتى لو اتداس مرتين في نفس اللحظة)
       await this.cancelAndRestock(tenantId, o, { status: { not: "CANCELLED" } }, rest);
     } else {
-      await this.repo.updateOrder(tenantId, id, { ...(status ? { status } : {}), ...rest });
+      // الشرط جوه الكتابة (تدقيق PAY-R-14): لو حد لغى الطلب في نفس اللحظة والمخزون رجع، "اتشحن" مايرجّعوش للحياة
+      const r = await this.repo.updateOrder(tenantId, id, { ...(status ? { status } : {}), ...rest }, status && status !== "CANCELLED" ? { status: { not: "CANCELLED" } } : {});
+      if (r.count === 0) throw new AppError(409, "ORDER_CANCELLED", "This order was cancelled and can't be changed.");
       // اتشحن / اتسلّم: رسالة واتساب للعميل (مرة واحدة)
       if (status && status !== o.status) onOrderStatus(tenantId, id, status);
     }
@@ -593,27 +596,61 @@ export class StoreService {
   // لو مدفوعة = تتأكد، لو لأ = تتلغي والمخزون يرجع. البوابة مارديتش = نستنى الدورة الجاية.
   // تحويل بنكي / لينك / كاش ماتتلغيش لوحدها أبدًا.
   async expireUnpaidOrders(now = new Date(), holdMinutes = Number(process.env.STORE_PAYMENT_HOLD_MINUTES) || 60) {
-    const stale = await this.repo.staleUnpaidGatewayOrders(new Date(now.getTime() - holdMinutes * 60_000), 50);
+    const before = new Date(now.getTime() - holdMinutes * 60_000);
     let expired = 0;
     let paid = 0;
-    for (const o of stale) {
-      if (o.myFatoorahInvoiceId) {
-        const check = await verifyTenantGatewayPayment(o.tenantId, { paymentMethodType: o.paymentMethodType, invoiceId: o.myFatoorahInvoiceId }).catch(() => null);
-        if (!check || check.unreachable) continue;
-        if (check.paid) {
-          const r = await this.repo.markPaidIfUnpaid(o.tenantId, o.id);
-          if (r.count) {
-            paid++;
-            const fresh = await this.repo.order(o.tenantId, o.id);
-            if (fresh) await this.notifyMerchant(o.tenantId, fresh).catch(() => {});
-          }
-          continue;
+    await forEachPage(
+      (afterId) => this.repo.staleUnpaidGatewayOrders(before, 50, afterId),
+      async (o) => {
+        const answer = await askGateway(o, now);
+        if (answer === "unknown") return;
+        if (answer === "paid") {
+          if (await this.recordGatewayPaid(o.tenantId, o.id)) paid++;
+          return;
         }
-      }
-      const done = await this.cancelAndRestock(o.tenantId, o, { status: { not: "CANCELLED" }, paymentStatus: "UNPAID" }, { merchantNote: "Cancelled automatically: the card payment wasn't finished in time." });
-      if (done) expired++;
-    }
+        const done = await this.cancelAndRestock(o.tenantId, o, { status: { not: "CANCELLED" }, paymentStatus: "UNPAID" }, { merchantNote: "Cancelled automatically: the card payment wasn't finished in time." });
+        if (done) expired++;
+      },
+      "store-payments"
+    );
     return { expired, paid };
+  }
+
+  // البوابة قالت "مدفوع": UNPAID → PAID مرة واحدة بس (رجوع العميل + webhook + الـ job)، والتاجر يتبلّغ مرة واحدة.
+  // طلب اتلغى قبلها: الفلوس بتتسجّل والتاجر يتبلّغ برسالة تانية، من غير "طلب جديد" (تدقيق PAY-R-06 / 15)
+  private async recordGatewayPaid(tenantId: string, id: string): Promise<boolean> {
+    if ((await this.repo.markPaidIfUnpaid(tenantId, id)).count === 0) return false;
+    const o = await this.repo.order(tenantId, id);
+    if (!o) return true;
+    if (o.status === "CANCELLED") {
+      await createNotification({
+        tenantId,
+        type: "CATALOG_ORDER",
+        title: "Payment received for a cancelled order",
+        body: `${o.customerName} (${o.customerPhone}) paid for shop order #${o.number}, which was already cancelled. Please contact them to make the order again or refund them.`,
+        link: "/store",
+      });
+      return true;
+    }
+    await this.notifyMerchant(tenantId, o).catch(() => {});
+    return true;
+  }
+
+  // نسأل البوابة عن طلب لسه مش مدفوع (حتى لو اتلغى - ممكن يكون اتدفع بعدها). بيتنادى من صفحة الطلب ومن webhook SkipCash
+  async confirmGatewayPayment(tenantId: string, id: string, paymentId?: string): Promise<boolean> {
+    const o = await this.repo.order(tenantId, id);
+    if (!o || o.paymentStatus !== "UNPAID") return false;
+    // رجع من MyFatoorah: نسأل MyFatoorah بنفسنا، والدفعة لازم تخص فاتورة الطلب ده بالظبط
+    if (o.paymentMethodType === "MYFATOORAH" && paymentId) {
+      const check = await checkTenantMyFatoorahPaymentStatus(tenantId, paymentId).catch(() => ({ paid: false, raw: null }));
+      if (check.paid && paymentInvoiceMatch(check.raw, o.myFatoorahInvoiceId) === "match") return this.recordGatewayPaid(tenantId, id);
+    }
+    // SkipCash: بنسأل SkipCash برقم الدفعة اللي عملناها (متخزن عندنا) - مش محتاجين حاجة من الرابط
+    if (o.paymentMethodType === "SKIPCASH" && o.myFatoorahInvoiceId) {
+      const check = await verifyTenantGatewayPayment(tenantId, { paymentMethodType: "SKIPCASH", invoiceId: o.myFatoorahInvoiceId }).catch(() => ({ paid: false, paymentId: null }));
+      if (check.paid) return this.recordGatewayPaid(tenantId, id);
+    }
+    return false;
   }
 
   // "ابعت تاني" من التاجر (لو الرسالة ماوصلتش أو الواتساب اتوصل بعدين)
@@ -631,7 +668,11 @@ export class StoreService {
     const o = await this.repo.order(tenantId, id);
     if (!o) throw new NotFoundError("Order not found");
     if (o.status === "CANCELLED") throw new AppError(409, "ORDER_CANCELLED", "This order was cancelled.");
-    if (o.paymentStatus !== "PAID") await this.repo.updateOrder(tenantId, id, { paymentStatus: "PAID" });
+    if (o.paymentStatus !== "PAID") {
+      // نفس القفل: اتلغى في نفس اللحظة = مايتسجّلش مدفوع
+      const r = await this.repo.updateOrder(tenantId, id, { paymentStatus: "PAID" }, { status: { not: "CANCELLED" } });
+      if (r.count === 0) throw new AppError(409, "ORDER_CANCELLED", "This order was cancelled.");
+    }
     return this.order(tenantId, id);
   }
 
@@ -1292,33 +1333,13 @@ export class StoreService {
   }
 
   // صفحة الطلب للعميل (الـ id عشوائي = محدش يخمّنه)
-  async customerOrder(slug: string, id: string, paymentId?: string) {
+  async customerOrder(slug: string, id: string, paymentId?: string, mayAsk = true) {
     const tenant = await this.liveTenant(slug);
     let o = await this.repo.order(tenant.id, id);
     if (!o) throw new NotFoundError("Order not found");
 
-    // رجع من MyFatoorah: نسأل MyFatoorah بنفسنا، والدفعة لازم تخص فاتورة الطلب ده بالظبط
-    if (paymentId && o.paymentMethodType === "MYFATOORAH" && o.paymentStatus === "UNPAID" && o.status !== "CANCELLED") {
-      const check = await checkTenantMyFatoorahPaymentStatus(tenant.id, paymentId).catch(() => ({ paid: false, raw: null }));
-      if (check.paid && paymentInvoiceMatch(check.raw, o.myFatoorahInvoiceId) === "match") {
-        const r = await this.repo.updateOrder(tenant.id, o.id, { paymentStatus: "PAID" });
-        if (r.count) {
-          o = (await this.repo.order(tenant.id, id))!;
-          await this.notifyMerchant(tenant.id, o);
-        }
-      }
-    }
-    // SkipCash: بنسأل SkipCash برقم الدفعة اللي عملناها (متخزن عندنا) - مش محتاجين حاجة من الرابط
-    if (o.paymentMethodType === "SKIPCASH" && o.paymentStatus === "UNPAID" && o.status !== "CANCELLED" && o.myFatoorahInvoiceId) {
-      const check = await verifyTenantGatewayPayment(tenant.id, { paymentMethodType: "SKIPCASH", invoiceId: o.myFatoorahInvoiceId }).catch(() => ({ paid: false, paymentId: null }));
-      if (check.paid) {
-        const r = await this.repo.markPaidIfUnpaid(tenant.id, o.id);
-        if (r.count) {
-          o = (await this.repo.order(tenant.id, id))!;
-          await this.notifyMerchant(tenant.id, o);
-        }
-      }
-    }
+    // المستني دفع بالكارت: نسأل البوابة نفسها (mayAsk = false لو الجهاز ده سأل كتير - بنرجّع المتسجّل)
+    if (mayAsk && o.paymentStatus === "UNPAID" && (await this.confirmGatewayPayment(tenant.id, id, paymentId))) o = (await this.repo.order(tenant.id, id))!;
 
     const s = await this.repo.settings(tenant.id);
     // الشحنة (رقم التتبع + الأحداث) بتظهر للعميل بعد ما التاجر يعملها فعلًا
@@ -1327,7 +1348,7 @@ export class StoreService {
     let instructions: Record<string, unknown> | null = null;
     if (o.paymentMethodType) {
       const methods = await getTenantPaymentMethods(tenant.id);
-      const m = methods.find((x) => x.type === o!.paymentMethodType && x.label === o!.paymentMethodLabel);
+      const m = findOrderMethod(methods, o.paymentMethodType, o.paymentMethodLabel);
       instructions = {
         type: o.paymentMethodType,
         label: o.paymentMethodLabel,

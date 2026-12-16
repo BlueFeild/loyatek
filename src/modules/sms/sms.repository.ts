@@ -77,6 +77,8 @@ export interface SmsStore {
   campaignMessages(tenantId: string, campaignId: string, take: number): Promise<unknown[]>;
   sentPhonesForCampaign(campaignId: string): Promise<Set<string>>;
   sentSegmentsForCampaign(campaignId: string): Promise<number>;
+  // اللي اتخصم فعلًا على الحملة في كل محاولاتها (خصم - اللي رجع)
+  chargedSegmentsForCampaign(tenantId: string, campaignId: string): Promise<number>;
 
   listCampaigns(tenantId: string): Promise<CampaignRow[]>;
   getCampaign(tenantId: string, id: string): Promise<CampaignRow | null>;
@@ -223,6 +225,11 @@ export class PrismaSmsStore implements SmsStore {
   async sentSegmentsForCampaign(campaignId: string) {
     const r = await prisma.smsMessage.aggregate({ where: { campaignId, status: { in: ["SENT", "DELIVERED"] } }, _sum: { segments: true } });
     return r._sum.segments ?? 0;
+  }
+
+  async chargedSegmentsForCampaign(tenantId: string, campaignId: string) {
+    const r = await prisma.smsCreditTransaction.aggregate({ where: { tenantId, refId: campaignId, reason: { in: ["SEND", "REFUND"] } }, _sum: { amount: true } });
+    return -(r._sum.amount ?? 0);
   }
 
   listCampaigns(tenantId: string) {

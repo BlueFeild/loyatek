@@ -1,3 +1,4 @@
+import { mayAskGateway } from "../../utils/gateway-check-limit";
 import { Router } from "express";
 import { prisma } from "../../config/db";
 import { checkMyFatoorahPaymentStatus, paymentInvoiceMatch } from "./myfatoorah";
@@ -21,6 +22,9 @@ publicCheckoutRouter.get("/orders/:id/status", async (req, res) => {
   const order = await prisma.subscriptionOrder.findUnique({ where: { id: req.params.id } });
   if (!order) return res.status(404).json({ error: "Order not found" });
   const fresh = async () => publicOrderView(await prisma.subscriptionOrder.findUnique({ where: { id: order.id } }));
+
+  // حد لكل جهاز: بعده بنرجّع الحالة المتسجّلة من غير ما نسأل البوابة (تدقيق PAY-R-13)
+  if (!mayAskGateway(req)) return res.json(publicOrderView(order));
 
   const paymentId = typeof req.query.paymentId === "string" ? req.query.paymentId.slice(0, 100) : undefined;
 
@@ -48,7 +52,8 @@ publicCheckoutRouter.get("/orders/:id/status", async (req, res) => {
   }
 
   // من غير paymentId (أو الرد مش واضح): نسأل برقم الفاتورة نفسها
-  if (order.status === "PENDING" || order.status === "PAID") {
+  // (الملغي كمان: لو العميل دفع بعد الإلغاء السوبر أدمن لازم يعرف - تدقيق PAY-R-06)
+  if (order.status !== "ACTIVATED") {
     try {
       await syncOrderPayment(order.id);
       return res.json(await fresh());

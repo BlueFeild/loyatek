@@ -1,3 +1,4 @@
+import { mayAskGateway } from "../../utils/gateway-check-limit";
 import { Router } from "express";
 import { answersInputSchema } from "./booking-questions";
 import { bookingNeedsWaLogin } from "../wa-login/wa-login.routes";
@@ -189,7 +190,7 @@ publicBookingRouter.get("/:slug/bookings/:id/payment-status", async (req, res) =
 
   const paymentId = req.query.paymentId as string | undefined;
   // SkipCash: بنسأل برقم الدفعة المتخزن عندنا (مش محتاجين paymentId في الرابط)
-  if (booking.paymentStatus === "AWAITING_PAYMENT" && (paymentId || booking.paymentMethodType === "SKIPCASH")) {
+  if (booking.paymentStatus === "AWAITING_PAYMENT" && (paymentId || booking.paymentMethodType === "SKIPCASH") && mayAskGateway(req)) {
     try {
       const updated = await confirmBookingPaymentIfPaid(booking.id, paymentId);
       return res.json(payerView(updated));

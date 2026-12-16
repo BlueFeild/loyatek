@@ -1,3 +1,4 @@
+import { mayAskGateway } from "../../utils/gateway-check-limit";
 import { Router } from "express";
 import { z } from "zod";
 import { Prisma } from "@prisma/client";
@@ -89,7 +90,7 @@ publicCateringRouter.get("/:slug/orders/:id/payment-status", async (req, res) =>
   const order = await prisma.catalogOrder.findFirst({ where: { id: req.params.id, tenantId: tenant.id, isCatering: true } });
   if (!order) return res.status(404).json({ error: "Order not found" });
   const paymentId = req.query.paymentId as string | undefined;
-  if (order.paymentStatus === "AWAITING_PAYMENT" && (paymentId || order.paymentMethodType === "SKIPCASH")) {
+  if (order.paymentStatus === "AWAITING_PAYMENT" && (paymentId || order.paymentMethodType === "SKIPCASH") && mayAskGateway(req)) {
     try { return res.json(payerView((await confirmOrderPaymentIfPaid(order.id, paymentId)) as Record<string, unknown>)); }
     catch (err: any) { return res.status(400).json({ error: err.message }); }
   }

@@ -19,6 +19,8 @@ import { emitEvent } from "../integrations/events";
 import { bookingEventData } from "../integrations/event-data";
 import { assertTenantOwns } from "../../utils/tenant-owned";
 import { zeroOnUniqueClash } from "../../utils/prisma-errors";
+import { AppError } from "../../core/errors";
+import { AUTO_GATEWAYS, askGateway, forEachPage } from "../payments/unpaid-sweep";
 import { promoCodes } from "../promo/promo.wiring";
 import { bookingDurationMin, bookingRange, nowMinuteInTimezone, overlaps, slotTimes, timeLabel, type TakenRange } from "./slot-times";
 import { bookingManageUrl } from "./booking-manage-link";
@@ -442,7 +444,15 @@ export async function markBookingPaidManually(tenantId: string, bookingId: strin
   if (!booking) throw new Error("Booking not found");
   if (booking.paymentStatus === "PAID") return { ...booking, whatsappConfirmationSent: false };
   if (booking.paymentStatus !== "AWAITING_PAYMENT") throw new Error("This booking isn't waiting for payment");
-  const updated = await prisma.booking.update({ where: { id: booking.id }, data: { paymentStatus: "PAID" }, include: { resource: true } });
+  const refuseCancelled = () => new AppError(409, "BOOKING_CANCELLED", "This booking was cancelled, so it can't be marked as paid. Please make a new booking for the customer, or refund them.");
+  if (booking.status === "CANCELLED") throw refuseCancelled();
+  // قفل (تدقيق PAY-R-10): ضغطتين مع بعض = تأكيد واحد بس للعميل، وحجز اتلغى في نفس اللحظة مايتأكدش
+  const claimed = await prisma.booking.updateMany({ where: { id: booking.id, paymentStatus: "AWAITING_PAYMENT", status: { not: "CANCELLED" } }, data: { paymentStatus: "PAID" } });
+  const updated = await prisma.booking.findUniqueOrThrow({ where: { id: booking.id }, include: { resource: true } });
+  if (claimed.count === 0) {
+    if (updated.paymentStatus !== "PAID") throw refuseCancelled();
+    return { ...updated, whatsappConfirmationSent: false };
+  }
   // حجز الكاش اتأكد خلاص وقت الحجز (واتساب اتبعت) - مانبعتش تاني
   if (confirmsOnOrder(booking.paymentMethodType)) return { ...updated, whatsappConfirmationSent: false };
   const whatsappConfirmationSent = await runBookingConfirmationSideEffects(updated, updated.tenantId, updated.resource.name);
@@ -453,33 +463,34 @@ export async function markBookingPaidManually(tenantId: string, bookingId: strin
 // BOOKING_PAYMENT_HOLD_MINUTES (افتراضي 60 دقيقة) بنسأل البوابة مرة أخيرة، ولو مادفعش الحجز بيتلغي
 // والميعاد يرجع متاح (تدقيق COM-02). التحويل البنكي ولينك الدفع مابيتلغوش لوحدهم - التاجر هو اللي
 // بيأكد الاستلام يدويًا (وممكن التحويل ياخد يوم)، وبيظهروا عنده في "Needs payment"
-const AUTO_GATEWAYS = ["MYFATOORAH", "SKIPCASH"];
 export async function expireUnpaidBookings(now = new Date(), holdMinutes = Number(process.env.BOOKING_PAYMENT_HOLD_MINUTES) || 60) {
   const before = new Date(now.getTime() - holdMinutes * 60_000);
-  const stale = await prisma.booking.findMany({
-    where: { paymentStatus: "AWAITING_PAYMENT", status: { not: "CANCELLED" }, paymentMethodType: { in: AUTO_GATEWAYS }, createdAt: { lt: before } },
-    select: { id: true, tenantId: true, paymentMethodType: true, myFatoorahInvoiceId: true },
-    orderBy: { createdAt: "asc" },
-    take: 50,
-  });
   let expired = 0;
   let paid = 0;
-  for (const b of stale) {
-    if (b.myFatoorahInvoiceId) {
-      const check = await verifyTenantGatewayPayment(b.tenantId, { paymentMethodType: b.paymentMethodType, invoiceId: b.myFatoorahInvoiceId }).catch(() => null);
+  await forEachPage(
+    (afterId) =>
+      prisma.booking.findMany({
+        where: { id: { gt: afterId }, paymentStatus: "AWAITING_PAYMENT", status: { not: "CANCELLED" }, paymentMethodType: { in: AUTO_GATEWAYS }, createdAt: { lt: before } },
+        select: { id: true, tenantId: true, paymentMethodType: true, myFatoorahInvoiceId: true, createdAt: true },
+        orderBy: { id: "asc" },
+        take: 50,
+      }),
+    async (b) => {
+      const answer = await askGateway(b, now);
       // البوابة مارديتش - نجرّب الدورة الجاية بدل ما نلغي حجز ممكن يكون مدفوع
-      if (!check || check.unreachable) continue;
-      if (check.paid) {
-        const r = await confirmBookingPaymentIfPaid(b.id).catch(() => null);
-        if (r?.paymentStatus === "PAID") paid++;
-        continue;
+      if (answer === "unknown") return;
+      if (answer === "paid") {
+        const r = await confirmBookingPaymentIfPaid(b.id);
+        if (r.paymentStatus === "PAID") paid++;
+        return;
       }
-    }
-    const done = await prisma.booking.updateMany({ where: { id: b.id, paymentStatus: "AWAITING_PAYMENT", status: { not: "CANCELLED" } }, data: { status: "CANCELLED" } });
-    expired += done.count;
-    // الكود يرجع للي بعده
-    if (done.count) await promoCodes.release(b.tenantId, "booking", b.id);
-  }
+      const done = await prisma.booking.updateMany({ where: { id: b.id, paymentStatus: "AWAITING_PAYMENT", status: { not: "CANCELLED" } }, data: { status: "CANCELLED" } });
+      expired += done.count;
+      // الكود يرجع للي بعده
+      if (done.count) await promoCodes.release(b.tenantId, "booking", b.id);
+    },
+    "booking-payments"
+  );
   return { expired, paid };
 }
 

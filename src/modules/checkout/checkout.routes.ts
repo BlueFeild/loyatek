@@ -1,4 +1,5 @@
-import { Router } from "express";
+import { Router, type RequestHandler } from "express";
+import { envNumber, SlidingWindowLimiter } from "../../utils/rate-limit";
 import { z } from "zod";
 import { prisma } from "../../config/db";
 import { requireAuth, requireRole } from "../../middleware/auth";
@@ -24,6 +25,15 @@ const MODULE_IDS = ALL_MODULES;
 export const checkoutRouter = Router();
 
 checkoutRouter.use(requireAuth);
+
+// طلب جديد = فاتورة عند البوابة + سؤال عنها كل دقيقتين لـ 3 أيام - حد لكل شركة (تدقيق PAY-R-07)
+const orderLimiter = new SlidingWindowLimiter(envNumber("CHECKOUT_ORDERS_PER_10MIN", 20), 10 * 60_000);
+const limitOrders: RequestHandler = (req, res, next) => {
+  if (orderLimiter.hit(req.auth!.tenantId)) {
+    return res.status(429).json({ error: "Too many payment tries. Please wait a few minutes, or open your last order from Plan & billing.", code: "RATE_LIMITED" });
+  }
+  next();
+};
 
 const createOrderSchema = z.object({
   // أسماء قديمة (ads / audit) بتتحوّل لـ social
@@ -63,7 +73,7 @@ const PHONE_REQUIRED = { error: "Please add your mobile number — the payment p
 
 // إنشاء طلب اشتراك حقيقي + دفعة حقيقية على بوابة المنصة (SkipCash، أو MyFatoorah لو PAYMENT_PROVIDER=myfatoorah).
 // الطلب بيتفعّل تلقائيًا أول ما الدفع يتأكد من البوابة نفسها (رجوع العميل / webhook / sync كل دقيقتين)
-checkoutRouter.post("/orders", requireRole("OWNER", "ADMIN"), async (req, res) => {
+checkoutRouter.post("/orders", requireRole("OWNER", "ADMIN"), limitOrders, async (req, res) => {
   const parsed = createOrderSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten() });
 
@@ -104,7 +114,7 @@ const createExtraCompanyOrderSchema = z.object({
 // (MyFatoorah) زي اشتراك الموديولات بالظبط، وبيفضل PENDING/PAID لحد
 // ما السوبر أدمن يراجعه ويفعّله يدويًا؛ وقت التفعيل (مش قبل كده) هو
 // اللي فعليًا بينشئ الشركة الجديدة - يعني مفيش شركة بتتعمل من غير دفع
-checkoutRouter.post("/extra-company-orders", requireRole("OWNER"), async (req, res) => {
+checkoutRouter.post("/extra-company-orders", requireRole("OWNER"), limitOrders, async (req, res) => {
   const parsed = createExtraCompanyOrderSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten() });
 
@@ -145,7 +155,7 @@ const smsPackOrderSchema = z.object({
   country: z.string().regex(/^[A-Za-z]{2}$/).optional(),
   phone: z.string().trim().max(30).optional(),
 });
-checkoutRouter.post("/sms-pack-orders", requireRole("OWNER", "ADMIN"), async (req, res) => {
+checkoutRouter.post("/sms-pack-orders", requireRole("OWNER", "ADMIN"), limitOrders, async (req, res) => {
   const parsed = smsPackOrderSchema.safeParse(req.body);
   if (!parsed.success || (parsed.data.packId === undefined) === (parsed.data.messages === undefined)) return res.status(400).json({ error: "Please choose a pack." });
   const { packId, messages, country, phone } = parsed.data;
@@ -187,7 +197,7 @@ const aiCreditOrderSchema = z.object({
   country: z.string().regex(/^[A-Za-z]{2}$/).optional(),
   phone: z.string().trim().max(30).optional(),
 });
-checkoutRouter.post("/ai-credit-orders", requireRole("OWNER", "ADMIN"), async (req, res) => {
+checkoutRouter.post("/ai-credit-orders", requireRole("OWNER", "ADMIN"), limitOrders, async (req, res) => {
   const parsed = aiCreditOrderSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Please choose a pack." });
   const { packId, country, phone } = parsed.data;

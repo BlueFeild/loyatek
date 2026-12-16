@@ -33,6 +33,16 @@ export function platformSkipCashCredentials(env: NodeJS.ProcessEnv = process.env
   };
 }
 
+// حماية الإنتاج (تدقيق PAY-R-05): من غير SKIPCASH_BASE_URL حقيقي كنا بنرجع للـ sandbox من غير ما حد ياخد باله،
+// وأي حد يقدر يشترك ببلاش بكارت تجربة. SKIPCASH_ALLOW_TEST=1 = سماح مقصود (تجربة قبل الإطلاق)
+export function platformSandboxProblem(env: NodeJS.ProcessEnv = process.env): string | null {
+  if (env.NODE_ENV !== "production" || env.SKIPCASH_ALLOW_TEST?.trim() === "1") return null;
+  const url = env.SKIPCASH_BASE_URL?.trim();
+  if (!url) return "SKIPCASH_BASE_URL is not set on the server, so online payment is off (it would use SkipCash's test site)";
+  if (/sandbox/i.test(url) || url.replace(/\/+$/, "") === SKIPCASH_SANDBOX_URL) return "SKIPCASH_BASE_URL points to SkipCash's test site, so online payment is off";
+  return null;
+}
+
 // حساب التاجر: تجربة = sandbox، حقيقي = live. SKIPCASH_MERCHANT_BASE_URL للاختبار المحلي بس (سيرفر وهمي)
 export function merchantBaseUrl(isTest: boolean, env: NodeJS.ProcessEnv = process.env): string {
   const override = env.SKIPCASH_MERCHANT_BASE_URL?.trim();
@@ -189,7 +199,19 @@ export class SkipCashService {
 
   platformReady() {
     const c = this.platformCredentials();
-    return Boolean(c.clientId && c.keyId && c.secretKey);
+    if (!(c.clientId && c.keyId && c.secretKey)) return false;
+    const problem = platformSandboxProblem(this.env);
+    if (problem && !this.warnedSandbox) {
+      this.warnedSandbox = true;
+      console.error(`[skipcash] ${problem}. Set SKIPCASH_BASE_URL to the live address.`);
+    }
+    return !problem;
+  }
+  private warnedSandbox = false;
+
+  // سبب إن دفع المنصة مقفول (للسوبر أدمن) - null = مفيش مشكلة عنوان
+  platformProblem() {
+    return platformSandboxProblem(this.env);
   }
 
   merchantStatus(tenantId: string) {

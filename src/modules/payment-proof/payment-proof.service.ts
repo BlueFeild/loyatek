@@ -1,5 +1,5 @@
 import { AppError, NotFoundError } from "../../core/errors";
-import { isTransfer, paymentInstructionsFor, shortReference, type PaymentMethod } from "../payment-settings/payment-methods";
+import { findOrderMethod, isTransfer, paymentInstructionsFor, shortReference, type PaymentMethod } from "../payment-settings/payment-methods";
 import type { MerchantContacts, PayableRef, PaymentProofRepository, ProofKind } from "./payment-proof.repository";
 
 export interface PaymentNotice {
@@ -63,7 +63,8 @@ export class PaymentProofService {
   async view(kind: ProofKind, id: string) {
     const ref = await this.requireRef(kind, id);
     const [methods, contacts, uploadedAt] = await Promise.all([this.methods.methods(ref.tenantId), this.repo.contacts(ref.tenantId, kind), this.repo.proofTime(kind, id)]);
-    const method = methods.find((m) => m.type === ref.methodType && m.label === ref.methodLabel) ?? ({ id: "", type: ref.methodType, label: ref.methodLabel ?? "" } as PaymentMethod);
+    // التاجر غيّر اسم الطريقة بعد الطلب: بيانات التحويل لسه بتظهر (نفس النوع - تدقيق PAY-R-16)
+    const method = findOrderMethod(methods, ref.methodType, ref.methodLabel) ?? ({ id: "", type: ref.methodType, label: ref.methodLabel ?? "" } as PaymentMethod);
     return {
       business: contacts.name,
       status: ref.cancelled ? ("cancelled" as const) : ref.paid ? ("paid" as const) : ("waiting" as const),

@@ -13,6 +13,7 @@ import { startSmsScheduler } from "./jobs/sms-scheduler";
 import { startBookingPaymentExpiryScheduler } from "./jobs/booking-payment-expiry";
 import { startShippingTrackingScheduler } from "./jobs/shipping-tracking";
 import { startStorePaymentExpiryScheduler } from "./jobs/store-payment-expiry";
+import { startOrderPaymentExpiryScheduler } from "./jobs/order-payment-expiry";
 import { prisma, sealLegacyWhatsappSecrets } from "./config/db";
 import { isShuttingDown, markShuttingDown } from "./utils/shutdown";
 
@@ -47,6 +48,8 @@ const server = app.listen(PORT, () => {
   // حجوزات الدفع الأونلاين اللي ماتدفعتش في ساعة بتتلغي (الميعاد يرجع متاح)
   startBookingPaymentExpiryScheduler(Number(process.env.BOOKING_PAYMENT_EXPIRY_INTERVAL_MS) || undefined);
   startStorePaymentExpiryScheduler(Number(process.env.STORE_PAYMENT_EXPIRY_INTERVAL_MS) || undefined);
+  // طلبات المنيو/الكاترينج والتذاكر المستنية دفع بالكارت: المدفوع يتأكد والباقي يتلغي بعد ساعة
+  startOrderPaymentExpiryScheduler(Number(process.env.ORDER_PAYMENT_EXPIRY_INTERVAL_MS) || undefined);
   // تتبّع شحنات المتجر (Aramex / FedEx / DHL) كل ساعتين - DISABLE_SHIPPING_TRACKING=1 يقفله
   startShippingTrackingScheduler(Number(process.env.SHIPPING_TRACKING_INTERVAL_MS) || undefined);
 });

@@ -18,6 +18,9 @@ function baseUrl(isTest: boolean) {
   return isTest ? "https://apitest.myfatoorah.com" : "https://api.myfatoorah.com";
 }
 
+// بوابة مابتردش ماتعلّقش طلب العميل ولا الـ jobs (تدقيق PAY-R-13)
+const gatewayTimeout = () => AbortSignal.timeout(Number(process.env.MYFATOORAH_TIMEOUT_MS) || 10_000);
+
 interface InitiatePaymentResult {
   ok: boolean;
   paymentUrl?: string;
@@ -47,6 +50,7 @@ async function initiatePaymentWithCredentials(
   try {
     const res = await fetch(`${baseUrl(creds.isTest)}/v3/payments`, {
       method: "POST",
+      signal: gatewayTimeout(),
       headers: {
         "Content-Type": "application/json",
         Authorization: `Bearer ${creds.apiKey}`,
@@ -88,6 +92,7 @@ async function checkPaymentStatusWithCredentials(
   try {
     const res = await fetch(`${baseUrl(creds.isTest)}/v3/payments/${paymentId}`, {
       method: "GET",
+      signal: gatewayTimeout(),
       headers: { Authorization: `Bearer ${creds.apiKey}` },
     });
     const data: any = await res.json().catch(() => null);
@@ -108,6 +113,7 @@ async function getPaymentStatusV2(creds: Credentials, key: string, keyType: "Inv
   try {
     const res = await fetch(`${baseUrl(creds.isTest)}/v2/GetPaymentStatus`, {
       method: "POST",
+      signal: gatewayTimeout(),
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${creds.apiKey}` },
       body: JSON.stringify({ Key: key, KeyType: keyType }),
     });
@@ -288,12 +294,13 @@ export async function verifyTenantGatewayPayment(
   tenantId: string,
   entity: { paymentMethodType: string | null; invoiceId: string | null },
   paymentIdFromQuery?: string | null
-): Promise<{ paid: boolean; paymentId: string | null; unreachable?: boolean }> {
+): Promise<{ paid: boolean; paymentId: string | null; unreachable?: boolean; noKeys?: boolean }> {
   if (entity.paymentMethodType === "SKIPCASH") {
     if (!entity.invoiceId) return { paid: false, paymentId: null };
     const skipcash = await skipcashService();
     const creds = await skipcash.merchantCredentials(tenantId);
-    if (!creds) return { paid: false, paymentId: null };
+    // مفاتيح التاجر اتشالت: مانعرفش اتدفعت ولا لأ - "مش عارفين" مش "مش مدفوعة" (تدقيق PAY-R-03)
+    if (!creds) return { paid: false, paymentId: null, unreachable: true, noKeys: true };
     const r = await skipcash.check(creds, { paymentId: entity.invoiceId });
     return { paid: r.ok && r.paid, paymentId: entity.invoiceId, unreachable: !r.ok };
   }
@@ -308,8 +315,8 @@ export async function verifyTenantGatewayPayment(
   if (!entity.invoiceId) return { paid: false, paymentId: null };
   const inv = await checkTenantInvoice(tenantId, entity.invoiceId);
   // البوابة مارديتش (مش "مدفوعة" ولا "مش مدفوعة") - اللي بينادي يقرر (job انتهاء المهلة بيستنى)
-  // (مفتاح التاجر اتشال = مفيش حاجة نستناها - الحجز يتلغي عادي)
-  if (inv.error && !inv.status && inv.error !== NOT_CONNECTED) return { paid: false, paymentId: null, unreachable: true };
+  // مفتاح التاجر اتشال = برضه مش عارفين، ممكن العميل يكون دفع قبلها (تدقيق PAY-R-03)
+  if (inv.error && !inv.status) return { paid: false, paymentId: null, unreachable: true, noKeys: inv.error === NOT_CONNECTED };
   if (!inv.paid || (inv.invoiceId && inv.invoiceId !== String(entity.invoiceId))) return { paid: false, paymentId: null };
   return { paid: true, paymentId: inv.paymentId ?? paymentIdFromQuery ?? `invoice-${entity.invoiceId}` };
 }
@@ -317,7 +324,7 @@ export async function verifyTenantGatewayPayment(
 // للتاجر: فاتورته دي (اللي إحنا عاملينها) اتدفعت؟ بمفتاح التاجر نفسه
 export async function checkTenantInvoice(tenantId: string, invoiceId: string) {
   const settings = await getOrCreateTenantPaymentSettings(tenantId);
-  if (!settings.myFatoorahApiKey) return { status: "", paid: false, invoiceId: null, paymentId: null, error: "Payment gateway is not connected", raw: null };
+  if (!settings.myFatoorahApiKey) return { status: "", paid: false, invoiceId: null, paymentId: null, error: NOT_CONNECTED, raw: null };
   return getPaymentStatusV2({ apiKey: settings.myFatoorahApiKey, isTest: settings.myFatoorahIsTest }, invoiceId, "InvoiceId");
 }
 

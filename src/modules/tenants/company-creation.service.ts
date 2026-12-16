@@ -1,3 +1,4 @@
+import type { Prisma } from "@prisma/client";
 import { prisma } from "../../config/db";
 import { newTrialExpiry } from "../../utils/platform-config";
 import { container } from "../../core/container";
@@ -11,14 +12,29 @@ import { trackPlatformEvent } from "../analytics/analytics.service";
 // CompanyMembership) - من غير أي تغيير في قاعدة "كل User تابع لشركة
 // واحدة بس"
 export async function createLinkedCompany(ownerUserId: string, name: string, industry: string, opts: { free?: boolean } = {}) {
-  const ownerUser = await prisma.user.findUnique({ where: { id: ownerUserId } });
+  const tenant = await prisma.$transaction((tx) => createLinkedCompanyInTx(tx, ownerUserId, name, industry, opts), { timeout: 20_000 });
+  await afterCompanyCreated(tenant.id, opts);
+  return tenant;
+}
+
+// بعد ما الـ transaction تتأكد بس: تسجيل الحدث + نقاط التجربة (الاتنين مابيوقفوش إنشاء الشركة)
+export async function afterCompanyCreated(tenantId: string, opts: { free?: boolean } = {}) {
+  await trackPlatformEvent({ type: "SIGNUP", tenantId });
+  // الشركة المجانية (المنصة) رصيدها مفتوح أصلًا - غيرها ياخد نقاط التجربة
+  if (!opts.free) await container.trialCreditsService.giveNewCompany(tenantId);
+}
+
+// إنشاء الشركة جوه transaction اللي بينادي (تفعيل طلب مدفوع: يا الطلب والشركة والخدمات مع بعض يا ولا حاجة -
+// تدقيق PAY-R-02). بعد التأكيد لازم ينادي afterCompanyCreated
+export async function createLinkedCompanyInTx(tx: Prisma.TransactionClient, ownerUserId: string, name: string, industry: string, opts: { free?: boolean } = {}) {
+  const ownerUser = await tx.user.findUnique({ where: { id: ownerUserId } });
   if (!ownerUser) throw new Error("Owner user not found");
 
   const slug = await generateUniqueSlug(name);
   // الشركة المجانية (السوبر أدمن) مالهاش تجربة - كل حاجة مفتوحة دايمًا
   const trialExpiresAt = opts.free ? null : await newTrialExpiry();
 
-  const tenant = await prisma.tenant.create({
+  const tenant = await tx.tenant.create({
     data: {
       name,
       industry: industry as any,
@@ -38,16 +54,12 @@ export async function createLinkedCompany(ownerUserId: string, name: string, ind
     include: { users: true },
   });
 
-  const branch = await prisma.branch.create({ data: { tenantId: tenant.id, name: "Main Branch" } });
-  const memberUser = await prisma.user.update({ where: { id: tenant.users[0].id }, data: { branchId: branch.id } });
+  const branch = await tx.branch.create({ data: { tenantId: tenant.id, name: "Main Branch" } });
+  const memberUser = await tx.user.update({ where: { id: tenant.users[0].id }, data: { branchId: branch.id } });
 
-  await prisma.companyMembership.create({
+  await tx.companyMembership.create({
     data: { ownerUserId: ownerUser.id, tenantId: tenant.id, memberUserId: memberUser.id },
   });
-
-  await trackPlatformEvent({ type: "SIGNUP", tenantId: tenant.id });
-  // الشركة المجانية (المنصة) رصيدها مفتوح أصلًا - غيرها ياخد نقاط التجربة
-  if (!opts.free) await container.trialCreditsService.giveNewCompany(tenant.id);
 
   return tenant;
 }

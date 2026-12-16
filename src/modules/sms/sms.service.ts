@@ -230,7 +230,9 @@ export class SmsService {
       // لو فيه أكتر من instance، الرصيد كان بيرجع مرتين (تدقيق JOB-01) - دلوقتي اللي ياخد الحملة الأول بس
       if (!(await this.store.claimStale(c.id, staleBefore))) continue;
       const used = await this.store.sentSegmentsForCampaign(c.id);
-      const refund = Math.max(0, c.segmentsUsed - used);
+      // من السجل مش من segmentsUsed (تدقيق PAY-R-09): segmentsUsed بتاع آخر محاولة بس، واللي اتبعت بتاع كل المحاولات،
+      // فلو الحملة وقفت مرتين الرصيد ماكانش بيرجع كله
+      const refund = Math.max(0, (await this.store.chargedSegmentsForCampaign(c.tenantId, c.id)) - used);
       if (refund > 0) await this.store.adjust(c.tenantId, refund, { reason: "REFUND", refId: c.id, note: "Campaign stopped — unsent SMS returned" });
       await this.store.finish(c.id, { status: "FAILED", sentCount: c.sentCount, failedCount: c.failedCount, segmentsUsed: used, lastError: "Sending stopped before it finished. Unsent SMS were returned to your balance — press Send again to reach the rest." });
     }

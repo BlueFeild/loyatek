@@ -50,6 +50,7 @@ function memStore(opts: { balance?: number; unlimited?: boolean } = {}) {
     campaignMessages: async (_t, cid) => st.messages.filter((m) => m.campaignId === cid),
     sentPhonesForCampaign: async (cid) => new Set(st.messages.filter((m) => m.campaignId === cid && m.status === "SENT").map((m) => m.to)),
     sentSegmentsForCampaign: async (cid) => st.messages.filter((m) => m.campaignId === cid && m.status === "SENT").reduce((s, m) => s + m.segments, 0),
+    chargedSegmentsForCampaign: async (_t, cid) => -st.tx.filter((x) => x.refId === cid && (x.reason === "SEND" || x.reason === "REFUND")).reduce((s, x) => s + x.amount, 0),
     listCampaigns: async () => [...st.campaigns.values()],
     getCampaign: async (_t, id) => st.campaigns.get(id) ?? null,
     createCampaign: async (tenantId, i) => {

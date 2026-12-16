@@ -87,8 +87,7 @@ export async function confirmMerchantSkipCashPayment(tenantId: string, paymentId
   }
   const storeOrder = await prisma.storeOrder.findFirst({ where, select: { id: true } });
   if (storeOrder) {
-    const tenant = await prisma.tenant.findUnique({ where: { id: tenantId }, select: { slug: true } });
-    if (tenant?.slug) await storeService.customerOrder(tenant.slug, storeOrder.id);
+    await storeService.confirmGatewayPayment(tenantId, storeOrder.id);
     return "store";
   }
   return "unknown";
