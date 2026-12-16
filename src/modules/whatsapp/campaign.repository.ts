@@ -33,6 +33,7 @@ export interface CampaignForSend {
   tenantId: string;
   kind: "TEXT" | "VOICE";
   status: string;
+  sentCount: number;
   audioBase64: string | null;
   recipients: { phone: string; name: string }[];
   // فاضي = قايمة الإكسل. غير كده = المشتركين في دفتر جهات الاتصال اللي عليهم التاجز دي
@@ -49,6 +50,7 @@ export interface OutgoingMessage {
   waMessageId: string | null;
   ok: boolean;
   error: string | null;
+  unknown?: boolean; // Meta ماردتش في الوقت: ممكن تكون وصلت
   campaignId?: string | null;
 }
 
@@ -72,9 +74,14 @@ export interface CampaignStore {
   // لو التحضير فشل بعد القفل (رفع صورة مثلًا) نرجّعها للحالة اللي كانت عليها
   release(id: string, status: string): Promise<void>;
   progress(id: string, sent: number, failed: number): Promise<void>;
-  finish(id: string, status: "SENT" | "FAILED", sent: number, failed: number, skipped?: number): Promise<void>;
+  finish(id: string, status: "SENT" | "FAILED", sent: number, failed: number, skipped?: number, lastError?: string | null): Promise<void>;
+  // مين مانبعتلوش تاني في التكملة: اللي وصلته + اللي مش معروف (مهلة). sent = المؤكد بس (للعدّاد)
+  alreadySent(id: string): Promise<{ phones: Set<string>; sent: number }>;
+  // إرسال جديد للحملة نفسها (قايمة جديدة): رسايل المرات اللي فاتت مابتتحسبش "وصلته خلاص"
+  newRound(id: string): Promise<void>;
   // حملات فضلت SENDING من غير أي تقدم (السيرفر اتعاد تشغيله) ← FAILED عشان تتبعت تاني
-  expireStale(tenantId: string, before: Date, exceptIds: string[]): Promise<number>;
+  // tenantId = null ← كل الشركات (الـ job)
+  expireStale(tenantId: string | null, before: Date, exceptIds: string[], note: string): Promise<number>;
   recordOutgoing(m: OutgoingMessage): Promise<void>;
 }
 
@@ -94,7 +101,7 @@ export class PrismaCampaignRepository implements CampaignStore {
   async findForSend(tenantId: string, id: string): Promise<CampaignForSend | null> {
     const c = await this.db.whatsappCampaign.findFirst({
       where: { id, tenantId },
-      select: { id: true, tenantId: true, kind: true, status: true, audioBase64: true, recipients: true, audienceTags: true, audienceMatch: true, template: { select: templateFields } },
+      select: { id: true, tenantId: true, kind: true, status: true, sentCount: true, audioBase64: true, recipients: true, audienceTags: true, audienceMatch: true, template: { select: templateFields } },
     });
     if (!c) return null;
     const recipients = Array.isArray(c.recipients) ? (c.recipients as { phone: string; name: string }[]) : [];
@@ -161,16 +168,29 @@ export class PrismaCampaignRepository implements CampaignStore {
     await this.db.whatsappCampaign.updateMany({ where: { id, status: "SENDING" }, data: { sentCount: sent, failedCount: failed, sendingAt: new Date() } });
   }
 
-  async finish(id: string, status: "SENT" | "FAILED", sent: number, failed: number, skipped = 0) {
-    await this.db.whatsappCampaign.updateMany({ where: { id }, data: { status, sentCount: sent, failedCount: failed, skippedCount: skipped, sendingAt: null } });
+  async finish(id: string, status: "SENT" | "FAILED", sent: number, failed: number, skipped = 0, lastError: string | null = null) {
+    await this.db.whatsappCampaign.updateMany({ where: { id }, data: { status, sentCount: sent, failedCount: failed, skippedCount: skipped, lastError, sendingAt: null } });
   }
 
-  async expireStale(tenantId: string, before: Date, exceptIds: string[]) {
-    const r = await this.db.whatsappCampaign.updateMany({
-      where: { tenantId, status: "SENDING", OR: [{ sendingAt: null }, { sendingAt: { lt: before } }], id: { notIn: exceptIds } },
-      data: { status: "FAILED", sendingAt: null },
-    });
-    return r.count;
+  async alreadySent(id: string) {
+    const rows = await this.db.whatsappMessage.findMany({ where: { campaignId: id, direction: "OUT", kind: "campaign", status: { not: "failed" } }, select: { contactPhone: true, status: true } });
+    return { phones: new Set(rows.map((r) => r.contactPhone)), sent: new Set(rows.filter((r) => r.status !== "unknown").map((r) => r.contactPhone)).size };
+  }
+
+  async newRound(id: string) {
+    await this.db.whatsappMessage.updateMany({ where: { campaignId: id, kind: "campaign" }, data: { kind: "campaign_past" } });
+  }
+
+  async expireStale(tenantId: string | null, before: Date, exceptIds: string[], note: string) {
+    const where = { ...(tenantId ? { tenantId } : {}), status: "SENDING" as const, OR: [{ sendingAt: null }, { sendingAt: { lt: before } }], id: { notIn: exceptIds } };
+    const stale = await this.db.whatsappCampaign.findMany({ where, select: { id: true }, take: 50 });
+    let n = 0;
+    for (const { id } of stale) {
+      // العدد الحقيقي من الرسايل المسجلة (العدّاد بيتحدث كل 10 رسايل بس)
+      const sentCount = (await this.alreadySent(id)).sent;
+      n += (await this.db.whatsappCampaign.updateMany({ where: { ...where, id }, data: { status: "FAILED", sendingAt: null, sentCount, lastError: note } })).count;
+    }
+    return n;
   }
 
   async recordOutgoing(m: OutgoingMessage) {
@@ -182,7 +202,7 @@ export class PrismaCampaignRepository implements CampaignStore {
       body: m.body,
       kind: "campaign",
       waMessageId: m.waMessageId,
-      status: m.ok ? "sent" : "failed",
+      status: m.ok ? "sent" : m.unknown ? "unknown" : "failed",
       error: m.error,
       campaignId: m.campaignId ?? null,
     });

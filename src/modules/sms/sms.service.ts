@@ -1,8 +1,11 @@
+import { isShuttingDown, trackWork } from "../../utils/shutdown";
 import { randomUUID } from "crypto";
 import { AppError, NotFoundError, ValidationError } from "../../core/errors";
 import type { CampaignInput, CampaignRow, CampaignStatus, SmsStore } from "./sms.repository";
 import type { SmsProvider } from "./sms-provider";
 import { countSegments, normalizePhone, parsePastedList, renderSmsBody, SENDER_NAME_RE, SMS_BODY_MAX, type Recipient } from "./sms-text";
+
+const STOPPED_NOTE = "Sending stopped before it finished. Unsent SMS were returned to your balance — press Send again to reach the rest.";
 
 export const SMS_LIMITS = {
   concurrency: 5, // كام رسالة في نفس الوقت
@@ -195,6 +198,7 @@ export class SmsService {
       .catch((err) => console.error(`[sms] campaign ${c.id} crashed: ${(err as Error)?.message}`))
       .finally(() => this.running.delete(c.id));
     this.running.set(c.id, work);
+    void trackWork(work);
     return { ok: true as const, status: "SENDING" as const, total: aud.recipients.length, totalSegments: aud.totalSegments, skippedOptedOut: aud.skippedOptedOut };
   }
 
@@ -234,7 +238,7 @@ export class SmsService {
       // فلو الحملة وقفت مرتين الرصيد ماكانش بيرجع كله
       const refund = Math.max(0, (await this.store.chargedSegmentsForCampaign(c.tenantId, c.id)) - used);
       if (refund > 0) await this.store.adjust(c.tenantId, refund, { reason: "REFUND", refId: c.id, note: "Campaign stopped — unsent SMS returned" });
-      await this.store.finish(c.id, { status: "FAILED", sentCount: c.sentCount, failedCount: c.failedCount, segmentsUsed: used, lastError: "Sending stopped before it finished. Unsent SMS were returned to your balance — press Send again to reach the rest." });
+      await this.store.finish(c.id, { status: "FAILED", sentCount: c.sentCount, failedCount: c.failedCount, segmentsUsed: used, lastError: STOPPED_NOTE });
     }
     for (const { id, tenantId } of await this.store.dueCampaigns(now, this.limits.dueBatch)) {
       try {
@@ -347,8 +351,9 @@ export class SmsService {
     let lastError: string | null = null;
     let done = 0;
     let next = 0;
+    // السيرفر بيتقفل: نقف بين الرسايل، والباقي رصيده يرجع والتاجر يكمّل بعدين (OPS-R-19)
     const worker = async () => {
-      while (next < aud.recipients.length) {
+      while (!isShuttingDown() && next < aud.recipients.length) {
         const r = aud.recipients[next++];
         let ok = false;
         try {
@@ -372,6 +377,13 @@ export class SmsService {
       }
     };
     await Promise.all(Array.from({ length: Math.min(this.limits.concurrency, aud.recipients.length) }, worker));
+    const unsent = aud.recipients.slice(next);
+    if (unsent.length > 0) {
+      const back = unsent.reduce((s, r) => s + r.segments, 0) + failedSegments;
+      await this.store.adjust(c.tenantId, back, { reason: "REFUND", refId: c.id, note: "Campaign stopped — unsent SMS returned" });
+      await this.store.finish(c.id, { status: "FAILED", sentCount, failedCount, segmentsUsed: aud.totalSegments - back, lastError: STOPPED_NOTE });
+      return;
+    }
     if (failedSegments > 0) await this.store.adjust(c.tenantId, failedSegments, { reason: "REFUND", refId: c.id, note: `${failedCount} campaign SMS failed` });
     const status: CampaignStatus = sentCount > 0 ? "SENT" : "FAILED";
     const err = failedCount === 0 ? null : sentCount === 0 ? `No SMS could be sent: ${lastError ?? "provider error"}` : `${failedCount} SMS failed (${lastError ?? "provider error"}). Their cost was returned.`;

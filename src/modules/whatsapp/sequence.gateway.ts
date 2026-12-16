@@ -17,7 +17,7 @@ export class MetaSequenceSender implements SequenceSender {
     if (!sender) return { ok: false, error: "WhatsApp isn't connected" };
 
     const params = templateVarCount(tpl.bodyText) > 0 ? [name.trim() || "-"] : [];
-    let result: { ok: boolean; messageId?: string; error?: string };
+    let result: { ok: boolean; messageId?: string; error?: string; unknown?: boolean };
     if (needsRichSend(tpl)) {
       const up = await uploadTemplateImages(sender.token, sender.phoneNumberId, tpl);
       if (!up.ok) return { ok: false, error: up.error };
@@ -33,10 +33,11 @@ export class MetaSequenceSender implements SequenceSender {
       body: renderTemplatePreview(tpl, params),
       kind: "sequence",
       waMessageId: result.ok ? result.messageId ?? null : null,
-      status: result.ok ? "sent" : "failed",
+      status: result.ok ? "sent" : result.unknown ? "unknown" : "failed",
       error: result.ok ? null : result.error ?? null,
       phoneNumberId: sender.phoneNumberId,
     }).catch(() => {});
-    return result.ok ? { ok: true } : { ok: false, error: result.error };
+    // مهلة = ممكن تكون وصلت: نكمّل للخطوة اللي بعدها من غير ما نعيدها
+    return result.ok || result.unknown ? { ok: true } : { ok: false, error: result.error };
   }
 }

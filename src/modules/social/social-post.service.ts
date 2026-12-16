@@ -1,3 +1,4 @@
+import { trackWork } from "../../utils/shutdown";
 import crypto from "crypto";
 import { AppError, NotFoundError, ValidationError } from "../../core/errors";
 import type { MediaRef, PostPatch, SocialStore } from "./social.repository";
@@ -230,6 +231,7 @@ export class SocialPostService {
       .catch((err) => console.error(`[social] publishing post ${id} failed:`, err))
       .finally(() => this.running.delete(id));
     this.running.set(id, work);
+    void trackWork(work);
   }
 
   // للاختبارات: نستنى أي نشر شغال في الخلفية
@@ -240,7 +242,10 @@ export class SocialPostService {
   // كل البوستات اللي جه ميعادها (الـ job كل دقيقة)
   async runDue(limit = 20) {
     const now = this.now();
-    const expired = await this.store.expireStale(new Date(now.getTime() - SOCIAL_LIMITS.staleAfterMs));
+    const interrupted = await this.store.expireStale(new Date(now.getTime() - SOCIAL_LIMITS.staleAfterMs));
+    const expired = interrupted.length;
+    // البوست المتكرر اللي اتقطع: السلسلة تكمّل عادي (قبل كده كانت بتقف من غير ما حد يعرف)
+    for (const p of interrupted) await this.afterPublish(p.id, p.tenantId, p.status);
     const ids = await this.store.dueIds(now, limit);
     let published = 0;
     for (const id of ids) {
@@ -306,6 +311,10 @@ export class SocialPostService {
     }
     const status = failed === 0 ? "PUBLISHED" : ok === 0 ? "FAILED" : "PARTIAL";
     await this.store.finishPost(id, status, ok > 0 ? this.now() : null);
-    if (this.hooks.afterPublish) await this.hooks.afterPublish({ id, tenantId: post.tenantId, status }).catch((err) => console.warn(`[social] after-publish for ${id} failed: ${(err as Error)?.message}`));
+    await this.afterPublish(id, post.tenantId, status);
+  }
+
+  private async afterPublish(id: string, tenantId: string, status: "PUBLISHED" | "PARTIAL" | "FAILED") {
+    if (this.hooks.afterPublish) await this.hooks.afterPublish({ id, tenantId, status }).catch((err) => console.warn(`[social] after-publish for ${id} failed: ${(err as Error)?.message}`));
   }
 }

@@ -1,5 +1,5 @@
 import { container } from "../core/container";
-import { isShuttingDown } from "../utils/shutdown";
+import { isShuttingDown, trackWork } from "../utils/shutdown";
 
 // كل دقيقة: حملات واتساب المجدولة اللي جه ميعادها بتبدأ تتبعت. DISABLE_CAMPAIGN_SCHEDULER=1 يوقفه
 let timer: NodeJS.Timeout | null = null;
@@ -11,8 +11,7 @@ export function startCampaignScheduler(intervalMs = 60 * 1000) {
     if (isShuttingDown()) return;
     if (busy) return;
     busy = true;
-    container.campaignSender
-      .runDue()
+    trackWork(container.campaignSender.runDue())
       .then((r) => {
         if (r.started || r.failed) console.log(`[whatsapp] scheduled campaigns: ${r.started} started, ${r.failed} failed`);
       })

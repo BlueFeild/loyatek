@@ -38,7 +38,8 @@ const createEntrySchema = z.object({
         credit: z.number().min(0).optional(),
       })
     )
-    .min(2),
+    .min(2)
+    .max(500),
 });
 
 // إنشاء قيد يومية - محاسب أو مدير بس، مش موظف تشغيلي عادي

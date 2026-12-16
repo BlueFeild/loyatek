@@ -1,3 +1,4 @@
+import { outcomeUnknown, timedFetch } from "../../utils/timed-fetch";
 import { prisma } from "../../config/db";
 
 // عنوان Meta Graph API - ثابت في الإنتاج، وبيتغير بس في الاختبارات (سيرفر Meta
@@ -23,6 +24,7 @@ export async function getOrCreateWhatsappSettings(tenantId: string) {
 }
 
 interface SendMessageResult {
+  unknown?: boolean; // ماعرفناش النتيجة (مهلة): ممكن تكون وصلت
   ok: boolean;
   messageId?: string;
   error?: string;
@@ -56,7 +58,7 @@ export async function sendWhatsappTestMessage(
   languageCode: string = "en_US"
 ): Promise<SendMessageResult> {
   try {
-    const res = await fetch(`${graphBase()}/${phoneNumberId}/messages`, {
+    const res = await timedFetch(`${graphBase()}/${phoneNumberId}/messages`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -78,7 +80,7 @@ export async function sendWhatsappTestMessage(
 
     return { ok: true, messageId: data?.messages?.[0]?.id };
   } catch (err: unknown) {
-    return { ok: false, error: `Could not reach Meta: ${errorMessage(err)}` };
+    return { ok: false, unknown: outcomeUnknown(err), error: `Could not reach Meta: ${errorMessage(err)}` };
   }
 }
 
@@ -98,7 +100,7 @@ export async function sendWhatsappTemplate(
       // Meta بترفض متغير فاضي - بنحط شرطة بداله
       template.components = [{ type: "body", parameters: bodyParams.map((t) => ({ type: "text", text: (t || "").trim() || "-" })) }];
     }
-    const res = await fetch(`${graphBase()}/${phoneNumberId}/messages`, {
+    const res = await timedFetch(`${graphBase()}/${phoneNumberId}/messages`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${accessToken}` },
       body: JSON.stringify({ messaging_product: "whatsapp", to: toPhoneNumber.replace(/[^\d]/g, ""), type: "template", template }),
@@ -107,7 +109,7 @@ export async function sendWhatsappTemplate(
     if (!res.ok) return { ok: false, error: data?.error?.message || "Meta rejected the template message" };
     return { ok: true, messageId: data?.messages?.[0]?.id };
   } catch (err: unknown) {
-    return { ok: false, error: `Could not reach Meta: ${errorMessage(err)}` };
+    return { ok: false, unknown: outcomeUnknown(err), error: `Could not reach Meta: ${errorMessage(err)}` };
   }
 }
 
@@ -119,14 +121,14 @@ export async function verifyWhatsappConnection(
   wabaId?: string | null
 ): Promise<{ ok: boolean; displayPhoneNumber?: string; verifiedName?: string; qualityRating?: string; wabaName?: string; error?: string }> {
   try {
-    const res = await fetch(`${graphBase()}/${phoneNumberId}?fields=display_phone_number,verified_name,quality_rating`, {
+    const res = await timedFetch(`${graphBase()}/${phoneNumberId}?fields=display_phone_number,verified_name,quality_rating`, {
       headers: { Authorization: `Bearer ${accessToken}` },
     });
     const data = (await res.json()) as MetaGraphResponse & { display_phone_number?: string; verified_name?: string; quality_rating?: string };
     if (!res.ok) return { ok: false, error: data?.error?.message || "Meta couldn't find this phone number with this token" };
     let wabaName: string | undefined;
     if (wabaId) {
-      const w = await fetch(`${graphBase()}/${wabaId}?fields=name`, { headers: { Authorization: `Bearer ${accessToken}` } });
+      const w = await timedFetch(`${graphBase()}/${wabaId}?fields=name`, { headers: { Authorization: `Bearer ${accessToken}` } });
       const wd = (await w.json()) as MetaGraphResponse & { name?: string };
       if (!w.ok) return { ok: false, error: `Phone number OK, but the WABA ID was rejected: ${wd?.error?.message || "unknown error"}` };
       wabaName = wd.name;
@@ -145,7 +147,7 @@ export async function findWhatsappTemplateByName(
   language: string
 ): Promise<{ id: string; status: string } | null> {
   try {
-    const res = await fetch(`${graphBase()}/${wabaId}/message_templates?name=${encodeURIComponent(name)}&fields=id,name,language,status`, {
+    const res = await timedFetch(`${graphBase()}/${wabaId}/message_templates?name=${encodeURIComponent(name)}&fields=id,name,language,status`, {
       headers: { Authorization: `Bearer ${accessToken}` },
     });
     const data = (await res.json()) as { data?: { id: string; name: string; language: string; status: string }[] };
@@ -207,7 +209,7 @@ export async function sendWhatsappTextMessage(
   body: string
 ): Promise<SendMessageResult> {
   try {
-    const res = await fetch(`${graphBase()}/${phoneNumberId}/messages`, {
+    const res = await timedFetch(`${graphBase()}/${phoneNumberId}/messages`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${accessToken}` },
       body: JSON.stringify({ messaging_product: "whatsapp", to: toPhoneNumber.replace(/[^\d]/g, ""), type: "text", text: { body } }),
@@ -233,7 +235,7 @@ export async function sendWhatsappInteractiveMessage(accessToken: string, phoneN
       ? { type: "button", body: { text: m.text.slice(0, 1024) }, action: { buttons: m.buttons.slice(0, 3).map((b) => ({ type: "reply", reply: { id: b.id, title: b.title.slice(0, 20) } })) } }
       : { type: "list", body: { text: m.text.slice(0, 1024) }, action: { button: m.button.slice(0, 20), sections: [{ title: "Options", rows: m.rows.slice(0, 10).map((r) => ({ id: r.id, title: r.title.slice(0, 24) })) }] } };
   try {
-    const res = await fetch(`${graphBase()}/${phoneNumberId}/messages`, {
+    const res = await timedFetch(`${graphBase()}/${phoneNumberId}/messages`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${accessToken}` },
       body: JSON.stringify({ messaging_product: "whatsapp", to: toPhoneNumber.replace(/[^\d]/g, ""), type: "interactive", interactive }),
@@ -261,7 +263,7 @@ export async function uploadWhatsappAudio(
     form.append("messaging_product", "whatsapp");
     form.append("file", blob, "voice-note.webm");
 
-    const res = await fetch(`${graphBase()}/${phoneNumberId}/media`, {
+    const res = await timedFetch(`${graphBase()}/${phoneNumberId}/media`, {
       method: "POST",
       headers: { Authorization: `Bearer ${accessToken}` },
       body: form,
@@ -287,7 +289,7 @@ export async function sendWhatsappAudioMessage(
   mediaId: string
 ): Promise<SendMessageResult> {
   try {
-    const res = await fetch(`${graphBase()}/${phoneNumberId}/messages`, {
+    const res = await timedFetch(`${graphBase()}/${phoneNumberId}/messages`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${accessToken}` },
       body: JSON.stringify({
@@ -303,7 +305,7 @@ export async function sendWhatsappAudioMessage(
     if (!res.ok) return { ok: false, error: data?.error?.message || "Meta rejected the audio message" };
     return { ok: true, messageId: data?.messages?.[0]?.id };
   } catch (err: unknown) {
-    return { ok: false, error: `Could not reach Meta: ${errorMessage(err)}` };
+    return { ok: false, unknown: outcomeUnknown(err), error: `Could not reach Meta: ${errorMessage(err)}` };
   }
 }
 
@@ -319,9 +321,10 @@ interface UnifiedContact {
 // بيانات حقيقية موجودة بالفعل في النظام.
 export async function getUnifiedContacts(tenantId: string): Promise<UnifiedContact[]> {
   const [walletCustomers, bookings, orders] = await Promise.all([
-    prisma.walletCustomer.findMany({ where: { tenantId } }),
-    prisma.booking.findMany({ where: { tenantId } }),
-    prisma.catalogOrder.findMany({ where: { tenantId } }),
+    // الأعمدة المطلوبة بس (OPS-R-15)
+    prisma.walletCustomer.findMany({ where: { tenantId }, select: { name: true, phone: true, lastVisitAt: true, createdAt: true } }),
+    prisma.booking.findMany({ where: { tenantId }, select: { customerName: true, customerPhone: true, createdAt: true } }),
+    prisma.catalogOrder.findMany({ where: { tenantId }, select: { customerName: true, customerPhone: true, createdAt: true } }),
   ]);
 
   const byPhone = new Map<string, UnifiedContact>();
@@ -400,7 +403,7 @@ export async function createWhatsappTemplate(
       }
     }
 
-    const res = await fetch(`${graphBase()}/${wabaId}/message_templates`, {
+    const res = await timedFetch(`${graphBase()}/${wabaId}/message_templates`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${accessToken}` },
       body: JSON.stringify({
@@ -426,7 +429,7 @@ export async function getWhatsappTemplateStatus(
   metaTemplateId: string
 ): Promise<{ ok: boolean; status?: string; rejectionReason?: string; error?: string }> {
   try {
-    const res = await fetch(`${graphBase()}/${metaTemplateId}?fields=status,rejected_reason`, {
+    const res = await timedFetch(`${graphBase()}/${metaTemplateId}?fields=status,rejected_reason`, {
       headers: { Authorization: `Bearer ${accessToken}` },
       signal: AbortSignal.timeout(META_SEND_TIMEOUT_MS),
     });
@@ -453,7 +456,7 @@ export async function uploadTemplateHeaderImage(
     const buffer = Buffer.from(imageBase64, "base64");
 
     // خطوة 1: فتح جلسة رفع
-    const sessionRes = await fetch(
+    const sessionRes = await timedFetch(
       `${graphBase()}/${appId}/uploads?file_length=${buffer.length}&file_type=${encodeURIComponent(mimeType)}&access_token=${accessToken}`,
       { method: "POST" }
     );
@@ -463,11 +466,11 @@ export async function uploadTemplateHeaderImage(
     }
 
     // خطوة 2: رفع البايتات الفعلية على نفس الجلسة
-    const uploadRes = await fetch(`${graphBase()}/${sessionData.id}`, {
+    const uploadRes = await timedFetch(`${graphBase()}/${sessionData.id}`, {
       method: "POST",
       headers: { Authorization: `OAuth ${accessToken}`, file_offset: "0" },
       body: buffer,
-    });
+    }, META_UPLOAD_TIMEOUT_MS);
     const uploadData = (await uploadRes.json()) as { h?: string; error?: { message?: string } };
     if (!uploadRes.ok || !uploadData.h) {
       return { ok: false, error: uploadData?.error?.message || "Failed to upload the image bytes to Meta" };

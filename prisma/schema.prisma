@@ -957,6 +957,8 @@ model Booking {
   // الملغي يرجع متاح. Prisma 5 مابيكتبش partial index في الـ schema، فهو موجود في الـ SQL بس.
   @@index([resourceId, date, hour])
   @@index([tenantId, branchId])
+  @@index([tenantId, date])
+  @@index([paymentStatus, createdAt])
   @@map("bookings")
 }
 
@@ -1074,6 +1076,7 @@ model SeatOrder {
   reservations SeatReservation[]
 
   @@index([tenantId, eventId])
+  @@index([paymentStatus, createdAt])
   @@map("seat_orders")
 }
 
@@ -2044,6 +2047,7 @@ model SubscriptionOrder {
   updatedAt            DateTime                @updatedAt
 
   @@index([tenantId])
+  @@index([status, createdAt])
   @@map("subscription_orders")
 }
 
@@ -2478,6 +2482,7 @@ model PlatformEvent {
   createdAt DateTime          @default(now())
 
   @@index([type, createdAt])
+  @@index([createdAt])
   @@map("platform_events")
 }
 
@@ -3495,6 +3500,7 @@ model StoreOrder {
 
   @@unique([tenantId, number])
   @@index([tenantId, createdAt])
+  @@index([paymentStatus, createdAt])
   @@map("store_orders")
 }
 

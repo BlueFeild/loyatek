@@ -97,7 +97,7 @@ export async function customerRescheduleBooking(tenantId: string, token: string,
   if (!day) throw new AppError(400, "BAD_DATE", "Please pick a day again.");
   const key = calendarDateKey(day);
   if (key < todayKeyInTimezone(settings.timezone)) throw new AppError(400, "DAY_PASSED", "This day has already passed — please pick another day.");
-  if (!isOfferedStart(settings, key, input.hour, input.minute)) throw new AppError(400, "TIME_NOT_OFFERED", "This time isn't available — please pick one of the times shown.");
+  if (!isOfferedStart(settings, key, input.hour, input.minute, booking.durationMin ?? 60)) throw new AppError(400, "TIME_NOT_OFFERED", "This time isn't available — please pick one of the times shown.");
   const startsAt = new Date(zonedDateHourToUtc(key, input.hour, settings.timezone || "Asia/Qatar").getTime() + input.minute * 60000);
   if (startsAt.getTime() <= Date.now()) throw new AppError(400, "TIME_PASSED", "This time has already passed — please pick a later time.");
   try {

@@ -120,11 +120,12 @@ publicWalletRouter.post("/:slug/join", async (req, res) => {
   const already = await prisma.walletCustomer.findFirst({ where: { tenantId: tenant.id, ...walletPhoneMatch(parsed.data.phone) } });
   // مشترك قبل كده: مانطلّعش بياناته على الشاشة - بنبعتله لينك كارته على الواتساب بتاعه
   if (already) {
-    const sent = await sendCardLink(tenant.id, already.id, { force: true }).catch(() => "failed" as const);
+    const sent = await sendCardLink(tenant.id, already.id, { rejoin: true }).catch(() => "failed" as const);
+    const onWhatsapp = sent === "template" || sent === "text" || sent === "recently_sent";
     return res.status(409).json({
-      error: sent === "template" || sent === "text" ? "You're already a member — we sent your card link to your WhatsApp." : "You're already a member. Ask the staff to send you your card link.",
+      error: onWhatsapp ? "You're already a member — we sent your card link to your WhatsApp." : "You're already a member. Ask the staff to send you your card link.",
       code: "ALREADY_MEMBER",
-      sentOnWhatsapp: sent === "template" || sent === "text",
+      sentOnWhatsapp: onWhatsapp,
     });
   }
 

@@ -23,7 +23,7 @@ export interface WhatsappAnalytics {
 const AI = new Set(["ai"]);
 const BOT = new Set(["bot", "bot-fallback"]);
 const TEAM = new Set(["text", "app"]);
-const CAMPAIGN = new Set(["campaign"]);
+const CAMPAIGN = new Set(["campaign", "campaign_past"]);
 
 const pct = (n: number, d: number) => (d > 0 ? Math.round((n / d) * 1000) / 10 : 0);
 
@@ -81,7 +81,7 @@ export function summarizeWhatsapp(
     else answeredBy.automatic++;
 
     if (m.status === "failed") delivery.failed++;
-    else {
+    else if (m.status !== "unknown") {
       delivery.sent++;
       if (m.status === "delivered" || m.status === "read") delivery.delivered++;
       if (m.status === "read") delivery.read++;

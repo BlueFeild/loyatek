@@ -198,6 +198,8 @@ async function createOrderInner(input: CreateOrderInput) {
   const [menuItems, settings] = await Promise.all([
     prisma.menuItem.findMany({
       where: { tenantId: input.tenantId, id: { in: input.items.map((i) => i.menuItemId) } },
+      // من غير صورة الصنف (OPS-R-13)
+      select: { id: true, name: true, price: true, discountPct: true, discountEndsAt: true, options: true, soldOut: true, soldOutUntil: true, catering: true },
     }),
     getOrCreateCatalogSettings(input.tenantId),
   ]);

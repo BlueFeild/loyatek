@@ -1,5 +1,5 @@
-import * as XLSX from "xlsx";
 import { normalizePhone, rowsToContacts } from "./contact-book.service";
+import { readSheet } from "./safe-sheet";
 
 // جمهور الحملة من أرقام مكتوبة أو ملف: تنضيف + شيل المكرر + شيل اللي لغى الاشتراك + حد أقصى
 export const AUDIENCE_LIMITS = { maxRecipients: 20_000, maxTextChars: 400_000, maxFileBase64: 7_000_000 };
@@ -73,17 +73,10 @@ export function parseTypedNumbers(text: string): ParsedAudience {
   return c.result();
 }
 
-export function parseAudienceFile(fileBase64: string): ParsedAudience | null {
-  let rows: Record<string, unknown>[];
-  let grid: unknown[][];
-  try {
-    const wb = XLSX.read(Buffer.from(fileBase64, "base64"), { type: "buffer" });
-    const sheet = wb.Sheets[wb.SheetNames[0]];
-    rows = XLSX.utils.sheet_to_json(sheet, { defval: "" });
-    grid = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: "" });
-  } catch {
-    return null;
-  }
+export async function parseAudienceFile(fileBase64: string): Promise<ParsedAudience | null> {
+  const sheet = await readSheet(fileBase64);
+  if (!sheet) return null;
+  const { rows, grid } = sheet;
   const c = new Collector();
   // ملف من غير عناوين (أول صف رقم): كل صف = رقم + اسم
   const first = grid[0] ?? [];

@@ -2,6 +2,7 @@ import { createHash, randomInt, randomUUID, timingSafeEqual } from "crypto";
 import jwt from "jsonwebtoken";
 import { AppError, ValidationError } from "../../core/errors";
 import { WA_LOGIN_LIMITS, type CodeAttempt, type OtpSender, type SmsOtpSender, type WaLoginChannel, type WaLoginPurpose, type WaLoginSource, type WaLoginStore } from "./wa-login.types";
+import { envNumber } from "../../utils/rate-limit";
 import { assertFlowOn, purposeFor, rowPurpose } from "./wa-login-flows";
 
 // توكن إعادة كلمة السر له audience لوحده: أي كود قديم بيقرا توكن الدخول هيرفضه تلقائيًا، والعكس
@@ -52,15 +53,9 @@ export class WaLoginService {
     }
     const now = this.now();
     const since = new Date(now.getTime() - WA_LOGIN_LIMITS.windowMs);
-    const [byPhone, byIp] = await Promise.all([
-      this.store.countCodesSince(input.tenantId, { phone }, since),
-      input.ip ? this.store.countCodesSince(input.tenantId, { ip: input.ip }, since) : Promise.resolve(0),
-    ]);
-    if (byPhone >= WA_LOGIN_LIMITS.perPhone || byIp >= WA_LOGIN_LIMITS.perIp) {
-      throw new AppError(429, "TOO_MANY_CODES", "Too many codes were sent. Please wait a few minutes and try again.");
-    }
+    const tooMany = () => new AppError(429, "TOO_MANY_CODES", "Too many codes were sent. Please wait a few minutes and try again.");
     const code = String(randomInt(0, 10 ** WA_LOGIN_LIMITS.codeLength)).padStart(WA_LOGIN_LIMITS.codeLength, "0");
-    const id = await this.store.createCode({
+    const row = {
       tenantId: input.tenantId,
       phone,
       codeHash: this.hash(input.tenantId, phone, code),
@@ -68,7 +63,24 @@ export class WaLoginService {
       ip: input.ip,
       source: input.source,
       purpose,
-    });
+    };
+    let id: string | null;
+    if (this.store.reserveCode) {
+      id = await this.store.reserveCode(row, {
+        since,
+        perPhone: WA_LOGIN_LIMITS.perPhone,
+        perIp: WA_LOGIN_LIMITS.perIp,
+        hourAgo: new Date(now.getTime() - 3600_000),
+        perTenantHour: envNumber("WA_LOGIN_CODES_PER_HOUR", WA_LOGIN_LIMITS.perTenantHour),
+      });
+    } else {
+      const [byPhone, byIp] = await Promise.all([
+        this.store.countCodesSince(input.tenantId, { phone }, since),
+        input.ip ? this.store.countCodesSince(input.tenantId, { ip: input.ip }, since) : Promise.resolve(0),
+      ]);
+      id = byPhone >= WA_LOGIN_LIMITS.perPhone || byIp >= WA_LOGIN_LIMITS.perIp ? null : await this.store.createCode(row);
+    }
+    if (!id) throw tooMany();
     let channel: WaLoginChannel = "whatsapp";
     const sent = await this.sender.send(input.tenantId, phone, code, settings.templateLang);
     if (!sent.ok) {
@@ -130,11 +142,21 @@ export class WaLoginService {
     }
   }
 
-  // نفس الرقم؟ (بالأرقام بس، أو آخر 8 أرقام لو حد كتب الرقم من غير كود الدولة)
-  static samePhone(a: string, b: string): boolean {
-    const x = a.replace(/\D/g, "");
-    const y = b.replace(/\D/g, "");
-    return x === y || (x.length >= 8 && y.length >= 8 && x.slice(-8) === y.slice(-8));
+  // نفس الرقم؟ verified = من توكن التأكيد: دايمًا دولي. typed = اللي العميل كتبه (SEC-R-13).
+  // مكتوب بـ + أو 00 = لازم يتطابق بالكامل. مكتوب محلي (55551234 / 01012345678) = باقي الرقم المؤكد بعد كود الدولة
+  static samePhone(verified: string, typed: string): boolean {
+    const read = (raw: string) => {
+      const s = raw.trim();
+      const digits = s.replace(/\D/g, "");
+      const intl = s.startsWith("+") || digits.startsWith("00");
+      return { intl, digits: digits.replace(/^0+/, "") };
+    };
+    const full = read(verified).digits;
+    const t = read(typed);
+    if (!full || !t.digits) return false;
+    if (full === t.digits) return true;
+    const code = full.length - t.digits.length;
+    return !t.intl && t.digits.length >= 7 && code >= 1 && code <= 4 && full.endsWith(t.digits);
   }
 }
 

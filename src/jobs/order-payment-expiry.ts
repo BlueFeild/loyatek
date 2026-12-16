@@ -1,6 +1,6 @@
 import { container } from "../core/container";
 import { settleUnpaidMenuOrders } from "../modules/catalog/catalog.service";
-import { isShuttingDown } from "../utils/shutdown";
+import { isShuttingDown, trackWork } from "../utils/shutdown";
 
 // كل 5 دقايق: طلبات المنيو/الكاترينج والتذاكر المستنية دفع بالكارت (SkipCash / MyFatoorah). بنسأل البوابة:
 // مدفوعة = تتأكد (حتى لو العميل قفل الصفحة)، ومش مدفوعة بعد المهلة (ORDER_PAYMENT_HOLD_MINUTES، 60 دقيقة - نفس قاعدة
@@ -25,7 +25,7 @@ export function startOrderPaymentExpiryScheduler(intervalMs = 5 * 60 * 1000) {
   const tick = () => {
     if (isShuttingDown() || busy) return;
     busy = true;
-    runOrderPaymentExpiry()
+    trackWork(runOrderPaymentExpiry())
       .then(({ menu, tickets }) => {
         if (menu.expired || menu.paid || tickets.expired || tickets.paid)
           console.log(`[order-payments] menu: ${menu.expired} unpaid cancelled, ${menu.paid} found paid; tickets: ${tickets.expired} unpaid cancelled, ${tickets.paid} found paid`);

@@ -1,3 +1,4 @@
+import { timedFetch } from "../../utils/timed-fetch";
 import { prisma } from "../../config/db";
 import { getOrCreateWhatsappSettings, getWhatsappTemplateStatus, findWhatsappTemplateByName, graphBase, recordWhatsappMessage } from "../whatsapp/whatsapp.service";
 import type { OtpSender } from "./wa-login.types";
@@ -25,7 +26,7 @@ export async function submitLoginTemplate(tenantId: string, lang: "en" | "ar") {
 
   let metaTemplateId: string | undefined;
   let status: "PENDING" | "APPROVED" | "REJECTED" = "PENDING";
-  const res = await fetch(`${graphBase()}/${settings.metaWabaId}/message_templates`, {
+  const res = await timedFetch(`${graphBase()}/${settings.metaWabaId}/message_templates`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${settings.metaAccessToken}` },
     body: JSON.stringify({
@@ -96,7 +97,7 @@ export class MetaOtpSender implements OtpSender {
       return { ok: false as const, error: "WhatsApp login isn't ready yet (the code message is waiting for Meta's approval).", code: "TEMPLATE_NOT_APPROVED" };
     }
     try {
-      const res = await fetch(`${graphBase()}/${settings.metaPhoneNumberId}/messages`, {
+      const res = await timedFetch(`${graphBase()}/${settings.metaPhoneNumberId}/messages`, {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${settings.metaAccessToken}` },
         body: JSON.stringify({

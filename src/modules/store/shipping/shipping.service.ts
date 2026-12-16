@@ -1,3 +1,4 @@
+import { SlidingWindowLimiter, envNumber } from "../../../utils/rate-limit";
 import { Prisma } from "@prisma/client";
 import { onOrderStatus } from "../store-notify";
 import { AppError, NotFoundError } from "../../../core/errors";
@@ -59,7 +60,10 @@ export interface CheckoutShippingInput {
   weights: Map<string, number | null>;
   dest: Destination;
   declaredUsd: number;
+  live?: LiveRates;
 }
+// always = طلب فعلي. limited = عرض سعر (حد لكل متجر). cache = الجهاز عدّى حده: المحفوظ بس
+export type LiveRates = "always" | "limited" | "cache";
 
 export class ShippingService {
   private cache = new Map<string, { at: number; ttl: number; value: CarrierQuoteResult }>();
@@ -250,7 +254,7 @@ export class ShippingService {
           return;
         }
         const key = rateCacheKey(tenantId, carrier, a.mode, originAddr, dest, parcel, input.declaredUsd);
-        const result = await this.cachedQuote(key, async () => {
+        const result = await this.cachedQuote(tenantId, key, async () => {
           const { client } = await this.client(tenantId, carrier);
           const rates = await client.quoteRates({ origin: originAddr, destination: destAddr, parcel, declaredValue: { amount: round6(input.declaredUsd), currency: "USD" }, shipDate: this.now() });
           const withUsd = [];
@@ -263,18 +267,23 @@ export class ShippingService {
             if (value != null) withUsd.push({ ...r, usd: value });
           }
           return { ok: true as const, rates: withUsd };
-        });
+        }, input.live);
         for (const m of mine) out.set(m.id, result);
       })
     );
     return out;
   }
 
-  private async cachedQuote(key: string, fn: () => Promise<CarrierQuoteResult>): Promise<CarrierQuoteResult> {
+  // أقصى عدد أسئلة لشركات الشحن لكل متجر (اللي مش في الكاش) - يحمي حساب التاجر عندهم (SEC-R-05)
+  private readonly carrierCalls = new SlidingWindowLimiter(envNumber("STORE_CARRIER_QUOTES_PER_10MIN", 600), 10 * 60_000);
+
+  private async cachedQuote(tenantId: string, key: string, fn: () => Promise<CarrierQuoteResult>, live: LiveRates = "always"): Promise<CarrierQuoteResult> {
     const hit = this.cache.get(key);
     if (hit && Date.now() - hit.at < hit.ttl) return hit.value;
     const running = this.inflight.get(key);
     if (running) return running;
+    // فوق الحد: آخر سعر معروف لنفس العنوان لو موجود. الطلب الفعلي ("always") مابيتمنعش
+    if (live === "cache" || (live === "limited" && this.carrierCalls.hit(tenantId))) return hit?.value.ok ? hit.value : { ok: false, reason: "Not available right now" };
     const p = fn()
       .catch((e): CarrierQuoteResult => {
         if (e instanceof CarrierError || e instanceof AppError) console.warn(`[shipping] live rate failed: ${(e as Error).message}`);

@@ -56,6 +56,21 @@ describe("sms-auto logic", () => {
 });
 
 describe("SmsAutoService", () => {
+  it("two events at the same moment: the loser is refunded and nothing is sent twice (PRD-R-16)", async () => {
+    const t = setup({ rules: on("always") });
+    (t.svc as any).settingsStore.alreadySent = async () => false; // الاتنين عدّوا من الفحص الأول
+    (t.svc as any).settingsStore.reserveMessage = async (m: any) => {
+      if (t.msgs.some((x) => x.ref === m.ref)) return false;
+      t.msgs.push({ id: m.id, status: "QUEUED", ref: m.ref, event: m.event, body: m.body });
+      return true;
+    };
+    const before = t.balance;
+    const r = await Promise.all([1, 2].map(() => t.svc.send("t", "booking_confirmed", "+97455551234", vars, { whatsappDelivered: false, ref: "b1" })));
+    expect(r.sort()).toEqual(["duplicate", "sent"]);
+    expect(t.msgs).toHaveLength(1);
+    expect(t.ledgerLog.reduce((a, b) => a + b, 0)).toBe(t.ledgerLog[0]); // خصم واحد بس
+    expect(t.balance).toBe(before + t.ledgerLog[0]);
+  });
   it("always mode sends even when WhatsApp worked, once per ref", async () => {
     const t = setup({ rules: on("always") });
     expect(await t.svc.send("t", "booking_confirmed", "+974 5555 1234", vars, { whatsappDelivered: true, ref: "b1" })).toBe("sent");

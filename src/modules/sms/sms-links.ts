@@ -1,3 +1,4 @@
+import { linkSecret } from "../../utils/link-secret";
 import { createHmac, randomBytes, randomUUID } from "crypto";
 import type { PrismaClient } from "@prisma/client";
 import { publicApiBaseUrl } from "../../utils/public-url";
@@ -48,7 +49,7 @@ export function findLinks(text: string): string[] {
 }
 
 function secret() {
-  return process.env.SMS_LINK_SECRET || process.env.JWT_ACCESS_SECRET || "bf-sms-links-dev";
+  return linkSecret("bf-sms-links-dev", "SMS_LINK_SECRET");
 }
 
 // بصمة ثابتة لرقم المستلم في لينك معيّن (نفس الرقم = نفس البصمة)

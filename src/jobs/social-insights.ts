@@ -1,4 +1,4 @@
-import { isShuttingDown } from "../utils/shutdown";
+import { isShuttingDown, trackWork } from "../utils/shutdown";
 
 // كل 6 ساعات (افتراضي): أرقام البوستات اللي نزلت في آخر 30 يوم (Meta + تيك توك).
 // DISABLE_SOCIAL_INSIGHTS=1 يوقفه، SOCIAL_INSIGHTS_INTERVAL_MS يغيّر المدة
@@ -11,7 +11,7 @@ export function startSocialInsightsJob(intervalMs = 6 * 60 * 60 * 1000) {
     if (isShuttingDown() || busy) return;
     busy = true;
     import("../modules/social/social-growth.wiring")
-      .then(({ socialInsightsService }) => socialInsightsService.runDue())
+      .then(({ socialInsightsService }) => trackWork(socialInsightsService.runDue()))
       .then((r) => {
         if (r.checked) console.log(`[social-insights] checked ${r.checked}: saved ${r.saved}, not available ${r.unavailable}, failed ${r.failed}`);
       })

@@ -1,5 +1,5 @@
 import { expireUnpaidBookings } from "../modules/booking/bookings.service";
-import { isShuttingDown } from "../utils/shutdown";
+import { isShuttingDown, trackWork } from "../utils/shutdown";
 
 // كل 5 دقايق: حجوزات الدفع الأونلاين اللي ماتدفعتش في المهلة بتتلغي والميعاد يرجع متاح (تدقيق COM-02).
 // DISABLE_BOOKING_PAYMENT_EXPIRY=1 يقفله، BOOKING_PAYMENT_EXPIRY_INTERVAL_MS يغيّر الفترة
@@ -11,7 +11,7 @@ export function startBookingPaymentExpiryScheduler(intervalMs = 5 * 60 * 1000) {
   const tick = () => {
     if (isShuttingDown() || busy) return;
     busy = true;
-    expireUnpaidBookings()
+    trackWork(expireUnpaidBookings())
       .then((r) => {
         if (r.expired || r.paid) console.log(`[booking-payments] ${r.expired} unpaid bookings expired, ${r.paid} found paid`);
       })

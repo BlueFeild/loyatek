@@ -1,3 +1,4 @@
+import { timedFetch } from "./timed-fetch";
 import { prisma } from "../config/db";
 import { isShuttingDown } from "./shutdown";
 
@@ -125,7 +126,7 @@ export async function getRatesTable() {
 export async function refreshRatesFromInternet(): Promise<{ ok: boolean; updated: number; error?: string }> {
   const url = process.env.EXCHANGE_RATES_URL || "https://open.er-api.com/v6/latest/USD";
   try {
-    const res = await fetch(url);
+    const res = await timedFetch(url);
     const data = (await res.json()) as { result?: string; rates?: Record<string, number> };
     if (!res.ok || data.result === "error" || !data.rates) return { ok: false, updated: 0, error: `rates source returned ${res.status}` };
     let updated = 0;

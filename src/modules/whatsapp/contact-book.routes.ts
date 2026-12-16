@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { z } from "zod";
-import * as XLSX from "xlsx";
+import { readSheet, SHEET_LIMITS } from "./safe-sheet";
 import { requireRole } from "../../middleware/auth";
 import { container } from "../../core/container";
 import { ValidationError } from "../../core/errors";
@@ -60,18 +60,13 @@ contactBookRouter.delete("/:id", requireRole(...EDITORS), async (req, res) => {
 });
 
 // ملف إكسل أو CSV (base64): أعمدة Phone / Name / Tags (بأي اسم قريب، عربي أو إنجليزي)
-const importSchema = z.object({ fileBase64: z.string().min(1).max(15_000_000), tags: tagsField });
+const importSchema = z.object({ fileBase64: z.string().min(1).max(SHEET_LIMITS.maxBase64, "The file is too big — up to 5 MB."), tags: tagsField });
 
 contactBookRouter.post("/import", requireRole(...EDITORS), async (req, res) => {
   const body = parse(importSchema, req.body);
-  let rows: Record<string, unknown>[];
-  try {
-    const workbook = XLSX.read(Buffer.from(body.fileBase64, "base64"), { type: "buffer" });
-    rows = XLSX.utils.sheet_to_json(workbook.Sheets[workbook.SheetNames[0]], { defval: "" });
-  } catch {
-    throw new ValidationError("Couldn't read this file — upload an Excel (.xlsx) or CSV file.");
-  }
-  res.json(await container.contactBookService.importRows(req.auth!.tenantId, rows, body.tags));
+  const sheet = await readSheet(body.fileBase64);
+  if (!sheet) throw new ValidationError("Couldn't read this file — upload an Excel (.xlsx) or CSV file.");
+  res.json(await container.contactBookService.importRows(req.auth!.tenantId, sheet.rows, body.tags));
 });
 
 contactBookRouter.post("/sync-customers", requireRole(...EDITORS), async (req, res) => {

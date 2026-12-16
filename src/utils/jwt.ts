@@ -53,6 +53,17 @@ export function isManageSession(p: Pick<AccessTokenPayload, "impersonatedBy" | "
   return Boolean(p.impersonatedBy) && p.impersonationKind !== "switch";
 }
 
+// الهيدر فيه توكن دخول موقّع مننا فعلًا؟ (المنتهي مقبول هنا: بياخد 401 بعدين والواجهة تجدده). توقيع بس، من غير DB
+export function hasSignedAccessToken(authorization: string | undefined): boolean {
+  if (!authorization?.startsWith("Bearer ")) return false;
+  try {
+    jwt.verify(authorization.slice(7), ACCESS_SECRET, { ignoreExpiration: true });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 // Access token قصير العمر - يتبعت مع كل request
 export function signAccessToken(payload: AccessTokenPayload): string {
   return jwt.sign(payload, ACCESS_SECRET, { expiresIn: "15m" });

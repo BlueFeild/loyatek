@@ -15,12 +15,14 @@ import { startShippingTrackingScheduler } from "./jobs/shipping-tracking";
 import { startStorePaymentExpiryScheduler } from "./jobs/store-payment-expiry";
 import { startOrderPaymentExpiryScheduler } from "./jobs/order-payment-expiry";
 import { prisma, sealLegacyWhatsappSecrets } from "./config/db";
-import { isShuttingDown, markShuttingDown } from "./utils/shutdown";
+import { isShuttingDown, markShuttingDown, pendingWork } from "./utils/shutdown";
+import { logEnvWarnings } from "./config/env-check";
 
 const PORT = process.env.PORT || 4000;
 
 const server = app.listen(PORT, () => {
   console.log(`ERP Kernel backend running on http://localhost:${PORT}`);
+  logEnvWarnings();
   // توكنات واتساب القديمة (نص عادي) تتشفّر مرة واحدة (تدقيق MSG-08). بعد دقيقتين - وقت النشر النسخة
   // القديمة بتفضل شغالة ثواني ومابتعرفش تفك التشفير، فنستنى لحد ما تقفل
   setTimeout(() => {
@@ -57,7 +59,7 @@ const server = app.listen(PORT, () => {
 // إيقاف هادي (تدقيق INFRA-003): Railway بيبعت SIGTERM قبل ما يقفل النسخة القديمة.
 // نبطّل طلبات جديدة، نستنى اللي شغال (لحد SHUTDOWN_GRACE_MS، افتراضي 20 ثانية)،
 // الـ jobs ماتبدأش دورة جديدة، وبعدين نقفل قاعدة البيانات ونخرج
-function shutdown(signal: string) {
+function shutdown(signal: string, exitCode = 0) {
   if (isShuttingDown()) return;
   markShuttingDown();
   console.log(`[server] ${signal} received — finishing open requests before stopping`);
@@ -68,12 +70,24 @@ function shutdown(signal: string) {
     done = true;
     console.log(`[server] stopping (${reason})`);
     await prisma.$disconnect().catch(() => undefined);
-    process.exit(0);
+    process.exit(exitCode);
   };
-  server.close(() => void finish("all requests finished"));
+  // وكمان الـ jobs والحملات اللي شغالة (OPS-R-19): الحملة بتقف بين الرسايل وتتكمّل بعدين
+  const closed = new Promise<void>((resolve) => server.close(() => resolve()));
+  void closed.then(pendingWork).then(() => finish("requests and background work finished"));
   // الاتصالات الفاضية (keep-alive) تتقفل فورًا عشان close مايستناهاش
   server.closeIdleConnections?.();
   setTimeout(() => void finish("grace period ended"), graceMs).unref();
 }
 process.once("SIGTERM", () => shutdown("SIGTERM"));
 process.once("SIGINT", () => shutdown("SIGINT"));
+
+// أخطاء محدش مسكها (OPS-R-10): Node كان بيقفل السيرفر كله من غير أي سجل مفهوم.
+// promise منسية = سجل بس والباقي يكمّل. exception = الحالة مش مضمونة: سجل + إيقاف هادي (Railway بيشغّله تاني)
+process.on("unhandledRejection", (reason) => {
+  console.error("[server] unhandled rejection:", reason instanceof Error ? reason.stack : reason);
+});
+process.on("uncaughtException", (err) => {
+  console.error("[server] uncaught exception:", err?.stack ?? err);
+  shutdown("uncaughtException", 1);
+});

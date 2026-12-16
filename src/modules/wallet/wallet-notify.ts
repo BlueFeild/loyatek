@@ -9,7 +9,8 @@ import { sendAutoSms } from "../sms/sms-auto";
 import { balanceLabel, fillMessage, studioOf, unitLabel, type WalletStudio } from "./wallet-studio";
 import { memberLevel } from "./wallet-members";
 
-export type LoyaltyNotifyResult = "template" | "text" | "failed" | "not_connected" | "off";
+// recently_sent = اتبعتله على الواتساب فعلًا من شوية (فمابنبعتش تاني)
+export type LoyaltyNotifyResult = "recently_sent" | "template" | "text" | "failed" | "not_connected" | "off";
 
 const clean = (v: string, max = 200) => v.replace(/\s+/g, " ").trim().slice(0, max);
 
@@ -63,17 +64,49 @@ async function sendPlain(tenantId: string, wa: any, customer: { name: string; ph
   return sent.ok ? "text" : "failed";
 }
 
+// أي حد يقدر يكتب رقم عميل في صفحة الاشتراك، فكل محاولة كانت بتبعت رسالة مدفوعة للعميل ده (SEC-R-02).
+// null = ينفع نبعت. من الرسايل المتسجلة بس: اللي وصلت بتوقف الإعادة 10 دقايق (و3 في اليوم)، والمحاولات
+// الفاشلة مابتوقفهاش لكن ليها حد يومي. "recently_sent" بس لو فيه رسالة واتساب اتبعتت فعلًا
+async function resendBlock(tenantId: string, phone: string, link: string): Promise<"recently_sent" | "failed" | null> {
+  const digits = phone.replace(/\D/g, "");
+  const day = new Date(Date.now() - 24 * 3600_000);
+  const [wa, sms] = await Promise.all([
+    prisma.whatsappMessage.findMany({ where: { tenantId, direction: "OUT", contactPhone: digits, createdAt: { gte: day }, body: { contains: link } }, select: { createdAt: true, status: true }, orderBy: { createdAt: "desc" }, take: 20 }),
+    prisma.smsMessage.findMany({ where: { tenantId, autoEvent: "wallet_card", to: { endsWith: digits }, createdAt: { gte: day }, status: { not: "FAILED" } }, select: { createdAt: true }, take: 20 }),
+  ]);
+  const recent = (m: { createdAt: Date }) => Date.now() - m.createdAt.getTime() < 10 * 60_000;
+  const ok = wa.filter((m) => m.status !== "failed" && m.status !== "unknown");
+  if (ok.some(recent) || ok.length >= 3) return "recently_sent";
+  return sms.some(recent) || sms.length >= 3 || wa.length >= 6 ? "failed" : null;
+}
+// طلبات في نفس اللحظة لنفس العميل = إرسال واحد ونفس النتيجة
+const rejoining = new Map<string, Promise<LoyaltyNotifyResult>>();
+
 // لينك الكارت (أول اشتراك، أو العميل نسي كارته، أو الموظف داس "ابعت الكارت"). force = من التاجر حتى لو الرسايل التلقائية مقفولة
-export async function sendCardLink(tenantId: string, customerId: string, opts: { force?: boolean } = {}): Promise<LoyaltyNotifyResult> {
+// rejoin = حد كتب رقم مشترك في صفحة الاشتراك العامة: إعداد التاجر بيتحترم (مقفول = مافيش رسالة)، ومرة كل 10 دقايق و3 في اليوم بالكتير
+export function sendCardLink(tenantId: string, customerId: string, opts: { force?: boolean; rejoin?: boolean } = {}): Promise<LoyaltyNotifyResult> {
+  if (!opts.rejoin) return sendCard(tenantId, customerId, opts);
+  const running = rejoining.get(customerId);
+  if (running) return running;
+  const p = sendCard(tenantId, customerId, opts).finally(() => rejoining.delete(customerId));
+  rejoining.set(customerId, p);
+  return p;
+}
+
+async function sendCard(tenantId: string, customerId: string, opts: { force?: boolean; rejoin?: boolean }): Promise<LoyaltyNotifyResult> {
   const { tenant, ws, studio, business, lang } = await context(tenantId);
   const customer = await prisma.walletCustomer.findFirst({ where: { id: customerId, tenantId } });
   if (!tenant?.slug || !customer) return "failed";
   const link = walletCardUrl(tenant.slug, customer.id);
   const off = !opts.force && ws && (ws.waNotify === false || studio?.wa.cardOn === false);
+  if (opts.rejoin && !off) {
+    const block = await resendBlock(tenantId, customer.phone, link);
+    if (block) return block;
+  }
   const own = ws && studio?.wa.cardText ? fillMessage(studio.wa.cardText, messageVars(studio, ws, customer, business, link, lang)) : undefined;
   const r = off ? "off" : await send(tenantId, "LOYALTY_CARD", lang, customer, { customer_name: clean(customer.name), business: clean(business), link }, own).catch(() => "failed" as const);
   // SMS تلقائي بلينك الكارت (لو التاجر مفعّله). من زرار التاجر = مرة كمان، تلقائي = مرة واحدة للعميل
-  await sendAutoSms(tenantId, "wallet_card", customer.phone, { name: clean(customer.name), business: clean(business), link }, { whatsappDelivered: r === "template" || r === "text", ref: opts.force ? null : customer.id });
+  await sendAutoSms(tenantId, "wallet_card", customer.phone, { name: clean(customer.name), business: clean(business), link }, { whatsappDelivered: r === "template" || r === "text", ref: opts.force || (opts.rejoin && !off) ? null : customer.id });
   return r;
 }
 

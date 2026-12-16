@@ -1,5 +1,5 @@
 import { storeService } from "../modules/store/store.routes";
-import { isShuttingDown } from "../utils/shutdown";
+import { isShuttingDown, trackWork } from "../utils/shutdown";
 
 // كل 5 دقايق: طلبات المتجر اللي اندفعت بالكارت وماخلصتش في المهلة (STORE_PAYMENT_HOLD_MINUTES، 60 دقيقة)
 // بتتلغي والمخزون يرجع. DISABLE_STORE_PAYMENT_EXPIRY=1 يقفله، STORE_PAYMENT_EXPIRY_INTERVAL_MS يغيّر الفترة
@@ -11,8 +11,7 @@ export function startStorePaymentExpiryScheduler(intervalMs = 5 * 60 * 1000) {
   const tick = () => {
     if (isShuttingDown() || busy) return;
     busy = true;
-    storeService
-      .expireUnpaidOrders()
+    trackWork(storeService.expireUnpaidOrders())
       .then((r) => {
         if (r.expired || r.paid) console.log(`[store-payments] ${r.expired} unpaid orders cancelled, ${r.paid} found paid`);
       })

@@ -1,5 +1,5 @@
 import { container } from "../core/container";
-import { isShuttingDown } from "../utils/shutdown";
+import { isShuttingDown, trackWork } from "../utils/shutdown";
 
 // كل دقيقة: أي بوست سوشيال جه ميعاده بيتنشر، وأي بوست اتقطع في النص (السيرفر اتعاد
 // تشغيله) بيتعلّم FAILED عشان التاجر يعيده. DISABLE_SOCIAL_PUBLISHER=1 يوقفه
@@ -12,8 +12,7 @@ export function startSocialPublisherScheduler(intervalMs = 60 * 1000) {
     if (isShuttingDown()) return;
     if (busy) return;
     busy = true;
-    container.socialPostService
-      .runDue()
+    trackWork(container.socialPostService.runDue())
       .then((r) => {
         if (r.started || r.expired) console.log(`[social] published ${r.started} due post(s), ${r.expired} interrupted`);
       })

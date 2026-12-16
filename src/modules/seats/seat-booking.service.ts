@@ -9,6 +9,7 @@ import { bestAvailable, lonelySeatLeft, lonelySeatMessage } from "./seat-picking
 import { checkAnswers, questionsSchema, readQuestions } from "./seat-questions";
 import { AUTO_GATEWAYS, askGateway, forEachPage, recheckCancelled } from "../payments/unpaid-sweep";
 import { utcToZonedParts, zonedDateTimeToUtc } from "../../utils/timezone";
+import { isShuttingDown } from "../../utils/shutdown";
 import {
   applyTicketTypeChanges,
   catalogOf,
@@ -781,14 +782,19 @@ export class SeatBookingService {
   async runReminders() {
     const now = this.now();
     let sent = 0;
-    for (const o of await this.repo.reminderCandidates(now)) {
-      const hours = o.event.reminderHours ?? 0;
-      const windowStart = o.event.startsAt.getTime() - hours * 3600_000;
-      // حجز اتعمل جوه فترة التذكير = كفاية رسالة التذكرة
-      if (!hours || now.getTime() < windowStart || o.createdAt.getTime() >= windowStart) continue;
-      if (!(await this.repo.claimReminder(o.id, now))) continue;
-      const ok = await this.notifier.reminder(this.ticketInfo(o, o.event, null)).catch(() => false);
-      if (ok) sent++;
+    for (const e of await this.repo.reminderEvents(now)) {
+      let after: string | null = null;
+      for (;;) {
+        const orders: Awaited<ReturnType<SeatRepository["reminderOrders"]>> = await this.repo.reminderOrders(e.id, e.windowStart, after);
+        if (orders.length === 0) break;
+        for (const o of orders) {
+          after = o.id;
+          if (isShuttingDown()) return sent; // الباقي بياخد تذكيره من النسخة الجديدة
+          if (!(await this.repo.claimReminder(o.id, now))) continue;
+          const ok = await this.notifier.reminder(this.ticketInfo(o, o.event, null)).catch(() => false);
+          if (ok) sent++;
+        }
+      }
     }
     return sent;
   }

@@ -34,7 +34,8 @@ const createPOSchema = z.object({
         unitCost: z.number().min(0),
       })
     )
-    .min(1),
+    .min(1)
+    .max(500),
 });
 
 purchaseOrdersRouter.post("/", requireRole("OWNER", "ADMIN", "MANAGER"), async (req, res) => {

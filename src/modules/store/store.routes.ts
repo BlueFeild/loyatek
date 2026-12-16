@@ -269,11 +269,26 @@ publicStoreRouter.get("/:slug/products/:id", async (req, res) => {
   if (!/^[\p{L}\p{N}-]{1,100}$/u.test(req.params.id)) return res.status(404).json({ error: "Product not found" });
   res.json(await svc.shopProduct(req.params.slug, req.params.id));
 });
-// كل حساب ممكن يسأل شركات الشحن عن السعر (تدقيق PAY-R-13) - حد واسع، السلة بتتحسب مع كل تغيير
-const quoteLimiter = new SlidingWindowLimiter(envNumber("STORE_QUOTES_PER_10MIN", 300), 10 * 60_000);
+// حساب السلة (SEC-R-05): كل طلب ممكن ينادي شركة الشحن بمفاتيح التاجر، وبيقول لو الكوبون صالح.
+// الحدود لكل متجر + IP (ناس كتير على نفس الشبكة)، وعمرها ماتوقّف الدفع: فوق الحد = أسعار الشحن المحفوظة بس،
+// وأكواد كتير = السعر من غير الكود + رسالة
+const quoteLimiter = new SlidingWindowLimiter(envNumber("STORE_QUOTES_PER_10MIN", 600), 10 * 60_000);
+const couponLimiter = new SlidingWindowLimiter(envNumber("STORE_COUPON_TRIES_PER_10MIN", 30), 10 * 60_000);
+const couponSeen = new SlidingWindowLimiter(1, 10 * 60_000);
+function tooManyCoupons(who: string, code: unknown) {
+  const c = typeof code === "string" ? code.trim().toUpperCase().slice(0, 30) : "";
+  if (!c) return false;
+  // نفس الكود تاني (السلة بتتحسب مع كل تغيير في العنوان) مابيتحسبش محاولة جديدة
+  if (couponSeen.isLimited(`${who}:${c}`)) return false;
+  if (couponLimiter.hit(who)) return true;
+  couponSeen.hit(`${who}:${c}`);
+  return false;
+}
 publicStoreRouter.post("/:slug/quote", async (req, res) => {
-  if (quoteLimiter.hit(clientIp(req))) return res.status(429).json({ error: "Too many tries from this device — please wait a few minutes.", code: "RATE_LIMITED" });
-  res.json(await svc.quote(req.params.slug, body(quoteInput, req)));
+  const who = `${req.params.slug.toLowerCase()}:${clientIp(req)}`;
+  const liveRates = !quoteLimiter.hit(who);
+  const input = body(quoteInput, req);
+  res.json(await svc.quote(req.params.slug, input, { liveRates, couponBlocked: tooManyCoupons(who, input.couponCode) }));
 });
 publicStoreRouter.post("/:slug/orders", async (req, res) => {
   if (tooManyOrders(clientIp(req))) return res.status(429).json({ error: "Too many orders from this device — please wait a few minutes.", code: "RATE_LIMITED" });

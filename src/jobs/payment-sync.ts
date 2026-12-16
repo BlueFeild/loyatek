@@ -3,7 +3,7 @@ import { prisma } from "../config/db";
 import { forEachPage } from "../modules/payments/unpaid-sweep";
 import { notifySuperAdmins } from "../modules/notifications/notifications.service";
 import { AUTO_ACTIVATE_DAYS, autoActivateSince, syncOrderPayment } from "../modules/checkout/order-activation";
-import { isShuttingDown } from "../utils/shutdown";
+import { isShuttingDown, trackWork } from "../utils/shutdown";
 
 // كل دقيقتين: أي طلب اشتراك لسه PENDING/PAID وليه دفعة SkipCash أو فاتورة MyFatoorah (آخر 3
 // أيام) بنسأل عنه MyFatoorah - لو اتدفع بيتفعّل. كده الخدمة بتتفعّل حتى لو
@@ -65,7 +65,7 @@ export function startPaymentSyncScheduler(intervalMs = 2 * 60 * 1000) {
   const tick = () => {
     if (isShuttingDown() || busy) return;
     busy = true;
-    runPaymentSync()
+    trackWork(runPaymentSync())
       .then((r) => {
         if (r.activated) console.log(`[payment-sync] activated ${r.activated} paid order(s)`);
       })

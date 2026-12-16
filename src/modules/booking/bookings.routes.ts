@@ -38,7 +38,7 @@ const updateSettingsSchema = z.object({
   industry: z.string().optional(),
   brandName: z.string().optional(),
   logoDataUrl: imageDataUrlSchema().nullable().optional(),
-  services: z.array(z.string()).optional(),
+  services: z.array(z.string().max(120)).max(200).optional(),
   // سعر كل خدمة بالدولار (الفرونت بيحوّل من عملة الشركة)
   servicePrices: z.record(z.string().max(120), z.number().min(0).max(1_000_000)).optional(),
   // خصم كل خدمة: نسبة 1-90 + تاريخ انتهاء اختياري (null = مفتوح)
@@ -47,7 +47,7 @@ const updateSettingsSchema = z.object({
     .optional(),
   openHour: z.number().int().min(0).max(23).optional(),
   closeHour: z.number().int().min(1).max(24).optional(),
-  disabledHours: z.array(z.number().int()).optional(),
+  disabledHours: z.array(z.number().int()).max(24).optional(),
   // مواعيد كل يوم لوحده + أيام الإجازة
   weeklyHours: weeklyHoursSchema.optional(),
   holidays: holidaysSchema.optional(),
@@ -127,7 +127,8 @@ bookingsRouter.get("/", async (req, res) => {
   const phone = req.query.phone as string | undefined;
   const bookings = await prisma.booking.findMany({
     where: { tenantId: req.auth!.tenantId, ...(phone ? phoneMatch(phone) : {}) },
-    include: { resource: true },
+    // من غير صورة الموظف: كانت بتتكرر مع كل حجز (2000 حجز = 122MB) - OPS-R-14
+    include: { resource: { select: { id: true, name: true, title: true, type: true } } },
     orderBy: { date: "desc" },
   });
   res.json(bookings);
@@ -136,12 +137,12 @@ bookingsRouter.get("/", async (req, res) => {
 const createBookingSchema = z.object({
   branchId: z.string().uuid(),
   resourceId: z.string().uuid(),
-  customerName: z.string().min(2),
-  customerPhone: z.string().min(4),
-  date: z.string(),
+  customerName: z.string().trim().min(2).max(100),
+  customerPhone: z.string().trim().min(4).max(30),
+  date: z.string().max(40),
   hour: z.number().int().min(0).max(23),
   minute: z.number().int().min(0).max(59).optional(),
-  note: z.string().optional(),
+  note: z.string().max(1000).optional(),
   paymentMethodId: z.string().max(64).optional(),
   // الخدمات اللي اختارها (السعر بيتحسب على السيرفر)
   services: z.array(z.string().max(120)).max(30).optional(),
