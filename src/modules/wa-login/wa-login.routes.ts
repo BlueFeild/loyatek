@@ -1,3 +1,4 @@
+import { devOrigins } from "../../utils/dev-origins";
 import { Router, type Request, type Response, type NextFunction } from "express";
 import { z } from "zod";
 import { prisma } from "../../config/db";
@@ -192,8 +193,7 @@ function clientIp(req: Request): string | null {
 
 const ownOrigins = () =>
   [
-    "http://localhost:5173",
-    "http://localhost:4173",
+    ...devOrigins(),
     ...(process.env.ALLOWED_ORIGINS ?? "").split(","),
     process.env.FRONTEND_BASE_URL ?? "",
   ]

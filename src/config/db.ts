@@ -15,7 +15,9 @@ export function sealSecret(value: unknown): unknown {
   if (typeof value !== "string" || value === "" || ENCRYPTED.test(value)) return value;
   try {
     return encryptToken(value);
-  } catch {
+  } catch (err) {
+    // على السيرفر الحقيقي مانحفظش مفتاح واتساب نص عادي أبدًا (SEC-R-15)
+    if (process.env.NODE_ENV === "production") throw err;
     return value; // مفيش مفتاح (تطوير محلي) - بيتحفظ زي ما هو
   }
 }

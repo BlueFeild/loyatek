@@ -6,6 +6,8 @@
 import { Router } from "express";
 import type { AppleWalletService } from "./apple-wallet.service";
 import { appleWallet } from "./apple-wallet.wiring";
+import { SlidingWindowLimiter } from "../../../utils/rate-limit";
+import { clientIp } from "../../../utils/visitor-country";
 
 const SAFE = /^[A-Za-z0-9._-]{1,200}$/;
 
@@ -40,9 +42,11 @@ export function createAppleWalletRouter(service: () => AppleWalletService = appl
   });
 
   // الآيفون بيبعت أخطاءه هنا - بنسجلها (مختصرة) عشان نعرف لو في مشكلة
+  // عام من غير دخول (مواصفات Apple): حد لكل جهاز، وسطر واحد من غير رموز تحكم عشان محدش يزوّر سطور في اللوج (SEC-R-14)
+  const logLimiter = new SlidingWindowLimiter(10, 10 * 60_000);
   r.post("/v1/log", (req, res) => {
-    const logs = Array.isArray(req.body?.logs) ? req.body.logs.slice(0, 10) : [];
-    for (const l of logs) console.warn("[apple-wallet] device log:", String(l).slice(0, 300));
+    const logs = !logLimiter.hit(clientIp(req)) && Array.isArray(req.body?.logs) ? req.body.logs.slice(0, 5) : [];
+    for (const l of logs) console.warn("[apple-wallet] device log:", String(l).slice(0, 300).replace(/[\p{C}\u2028\u2029]+/gu, " "));
     res.status(200).end();
   });
 

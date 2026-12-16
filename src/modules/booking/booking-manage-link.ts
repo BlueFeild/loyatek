@@ -1,3 +1,4 @@
+import { linkSecret } from "../../utils/link-secret";
 import { createHmac, timingSafeEqual } from "crypto";
 import { prisma } from "../../config/db";
 
@@ -6,7 +7,7 @@ import { prisma } from "../../config/db";
 // (تأكيد الكاش، بعد "Mark paid"، التذكير). اللي معاه اللينك بس يقدر يشوف/يغيّر الحجز ده بالذات.
 
 function key() {
-  const base = process.env.BOOKING_LINK_SECRET || process.env.JWT_ACCESS_SECRET || "dev-booking-link-secret";
+  const base = linkSecret("dev-booking-link-secret", "BOOKING_LINK_SECRET");
   return `${base}:booking-manage`;
 }
 

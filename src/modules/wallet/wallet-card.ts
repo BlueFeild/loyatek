@@ -1,5 +1,6 @@
 // صفحة "كارتي" للعميل (2026-12-01): لينك ثابت /card/:slug/:token بيوري الأختام + الهدية + الـ QR في أي وقت.
 // التوكن = HMAC لرقم العميل (مافيش عمود في الداتابيز). اللي معاه اللينك = صاحب الكارت (زي لينك تغيير الحجز).
+import { linkSecret } from "../../utils/link-secret";
 import crypto from "node:crypto";
 import { prisma } from "../../config/db";
 import { frontendBaseUrl } from "../booking/booking-manage-link";
@@ -10,7 +11,7 @@ import { studioOf } from "./wallet-studio";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function secret() {
-  const base = process.env.WALLET_CARD_SECRET || process.env.JWT_ACCESS_SECRET || "dev-wallet-card";
+  const base = linkSecret("dev-wallet-card", "WALLET_CARD_SECRET");
   return `${base}:wallet-card`;
 }
 

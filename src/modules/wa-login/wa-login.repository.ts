@@ -1,5 +1,5 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
-import type { StoredCode, WaLoginChannel, WaLoginPurpose, WaLoginSettingsView, WaLoginSource, WaLoginStore } from "./wa-login.types";
+import type { CodeLimits, StoredCode, WaLoginChannel, WaLoginPurpose, WaLoginSettingsView, WaLoginSource, WaLoginStore } from "./wa-login.types";
 import { cleanFlows } from "./wa-login-flows";
 import type { UsageGroup } from "./wa-login-costs";
 
@@ -33,6 +33,17 @@ export class PrismaWaLoginStore implements WaLoginStore {
 
   async createCode(row: { tenantId: string; phone: string; codeHash: string; expiresAt: Date; ip: string | null; source: WaLoginSource; purpose?: WaLoginPurpose; channel?: WaLoginChannel }) {
     return (await this.db.waLoginCode.create({ data: row, select: { id: true } })).id;
+  }
+
+  reserveCode(row: Parameters<WaLoginStore["createCode"]>[0], l: CodeLimits): Promise<string | null> {
+    return this.db.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`wa-login:${row.tenantId}`}, 0))`;
+      const count = (where: { phone?: string; ip?: string }, since: Date) => tx.waLoginCode.count({ where: { tenantId: row.tenantId, createdAt: { gte: since }, ...where } });
+      if ((await count({ phone: row.phone }, l.since)) >= l.perPhone) return null;
+      if (row.ip && (await count({ ip: row.ip }, l.since)) >= l.perIp) return null;
+      if ((await count({}, l.hourAgo)) >= l.perTenantHour) return null;
+      return (await tx.waLoginCode.create({ data: row, select: { id: true } })).id;
+    });
   }
 
   async deleteCode(id: string) {

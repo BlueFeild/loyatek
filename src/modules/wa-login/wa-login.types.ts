@@ -44,11 +44,21 @@ export interface StoredCode {
   purpose?: string;
 }
 
+export interface CodeLimits {
+  since: Date;
+  perPhone: number;
+  perIp: number;
+  hourAgo: Date;
+  perTenantHour: number;
+}
+
 export interface WaLoginStore {
   settings(tenantId: string): Promise<WaLoginSettingsView>;
   saveSettings(tenantId: string, patch: Partial<WaLoginSettingsView>): Promise<WaLoginSettingsView>;
   countCodesSince(tenantId: string, by: { phone?: string; ip?: string }, since: Date): Promise<number>;
   createCode(row: { tenantId: string; phone: string; codeHash: string; expiresAt: Date; ip: string | null; source: WaLoginSource; purpose?: WaLoginPurpose; channel?: WaLoginChannel }): Promise<string>;
+  // نفس createCode بس الحدود (الرقم / الجهاز / الشركة) والتسجيل تحت قفل واحد: طلبات متوازية ماتعدّيش الحد (SEC-R-01)
+  reserveCode?(row: Parameters<WaLoginStore["createCode"]>[0], limits: CodeLimits): Promise<string | null>;
   deleteCode(id: string): Promise<void>;
   // purpose = كود السبب ده بس (كود الدخول ماينفعش لإعادة كلمة السر)
   latestOpenCode(tenantId: string, phone: string, now: Date, purpose?: WaLoginPurpose): Promise<StoredCode | null>;
@@ -86,6 +96,8 @@ export const WA_LOGIN_LIMITS = {
   perPhone: 3,
   perIp: 10,
   windowMs: 10 * 60 * 1000,
+  // كل كود رسالة مدفوعة على حساب التاجر: حد للشركة كلها في الساعة (WA_LOGIN_CODES_PER_HOUR يغيّره)
+  perTenantHour: 500,
   tokenDays: 30,
   // توكن "نسيت كلمة السر" قصير جدًا ومختلف عن توكن الدخول
   resetTokenMinutes: 10,

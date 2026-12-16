@@ -1,9 +1,10 @@
 // توكن الكارت عند Apple (authenticationToken): HMAC لرقم العميل - مافيش عمود في الداتابيز.
 // الموبايل بيبعته في كل طلب للـ web service ("ApplePass <token>").
+import { linkSecret } from "../../../utils/link-secret";
 import crypto from "node:crypto";
 
 function secret() {
-  const base = process.env.APPLE_PASS_AUTH_SECRET || process.env.WALLET_CARD_SECRET || process.env.JWT_ACCESS_SECRET || "dev-apple-pass";
+  const base = linkSecret("dev-apple-pass", "APPLE_PASS_AUTH_SECRET", "WALLET_CARD_SECRET");
   return `${base}:apple-pass`;
 }
 
