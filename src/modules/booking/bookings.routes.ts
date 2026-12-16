@@ -2,7 +2,6 @@ import { AppError } from "../../core/errors";
 import { Router } from "express";
 import { DISCOUNT_MAX_PCT, DISCOUNT_MIN_PCT, readServiceDiscounts } from "../../utils/discount";
 import { keepKnownServices, pageDesignFields } from "./page-design";
-import { phoneMatch } from "../../utils/phone";
 import { z } from "zod";
 import { prisma } from "../../config/db";
 import { requireAuth, requireRole } from "../../middleware/auth";
@@ -17,6 +16,7 @@ import {
   rescheduleBooking,
   getBookingStats,
 } from "./bookings.service";
+import { listBookings } from "./bookings-list";
 import { parseCalendarDate } from "../../utils/calendarDate";
 import { isValidTimeZone } from "../../utils/timezone";
 import { holidaysSchema, weeklyHoursSchema } from "./opening-hours";
@@ -125,13 +125,7 @@ bookingsRouter.get("/slots", async (req, res) => {
 
 bookingsRouter.get("/", async (req, res) => {
   const phone = req.query.phone as string | undefined;
-  const bookings = await prisma.booking.findMany({
-    where: { tenantId: req.auth!.tenantId, ...(phone ? phoneMatch(phone) : {}) },
-    // من غير صورة الموظف: كانت بتتكرر مع كل حجز (2000 حجز = 122MB) - OPS-R-14
-    include: { resource: { select: { id: true, name: true, title: true, type: true } } },
-    orderBy: { date: "desc" },
-  });
-  res.json(bookings);
+  res.json(await listBookings(req.auth!.tenantId, phone));
 });
 
 const createBookingSchema = z.object({

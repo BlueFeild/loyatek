@@ -84,6 +84,11 @@ authRouter.post("/refresh", async (req, res) => {
     const result = await refreshAccessToken(refreshToken);
     res.json(result);
   } catch (err: any) {
+    // مشكلة مؤقتة في قاعدة البيانات مش معناها إن الجلسة خلصت: 503 (الواجهة بتحاول تاني) بدل 401 (بتخرّج المستخدم)
+    if (String(err?.name).startsWith("PrismaClient")) {
+      console.error("[auth] refresh failed:", err.name, err.code ?? "");
+      return res.status(503).json({ error: "Temporary problem. Please try again in a moment.", code: "TRY_AGAIN" });
+    }
     res.status(401).json({ error: err.message });
   }
 });
