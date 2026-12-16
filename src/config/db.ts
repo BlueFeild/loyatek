@@ -2,7 +2,8 @@ import { PrismaClient } from "@prisma/client";
 import { decryptToken, encryptToken } from "../modules/social/token-crypto";
 
 // نسخة واحدة من الاتصال بقاعدة البيانات تُستخدم في كل المشروع
-export const prisma = new PrismaClient();
+// وقت الزحمة: العملية تستنى اتصال فاضي 10 ثواني (الافتراضي 2) بدل ما طلب مدفوع أو حجز يفشل
+export const prisma = new PrismaClient({ transactionOptions: { maxWait: 10_000 } });
 
 // ---------------------------------------------------------------------------
 // تدقيق MSG-08: توكن واتساب (Meta) والـ App Secret كانوا متخزنين نص عادي في whatsapp_settings.
