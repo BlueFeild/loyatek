@@ -73,7 +73,7 @@ vi.mock("../core/container", () => ({
 vi.mock("../utils/platform-config", () => ({ getPlatformConfig: async () => ({ aiMonthlyCredits: 100, aiYearlyCredits: 1500 }) }));
 vi.mock("../modules/notifications/notifications.service", () => ({ createNotification: async () => null, notifySuperAdmins: async () => null }));
 vi.mock("../modules/checkout/myfatoorah", () => ({ checkPlatformInvoice: async () => ({}) }));
-vi.mock("../modules/tenants/company-creation.service", () => ({ createLinkedCompanyInTx: async () => ({ id: "new", name: "New" }), afterCompanyCreated: async () => null }));
+vi.mock("../modules/tenants/company-creation.service", () => ({ createLinkedCompanyInTx: async () => ({ id: "new", name: "New" }), withCompanyDetails: async (_n: string, _o: unknown, run: any) => run({ slug: "new", trialExpiresAt: null }), afterCompanyCreated: async () => null }));
 
 import { activateSubscriptionOrder } from "../modules/checkout/order-activation";
 

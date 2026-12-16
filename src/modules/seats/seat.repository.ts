@@ -159,6 +159,15 @@ export class SeatRepository {
       take,
     });
   }
+  // ملغي ولسه مش مدفوع ومعاه صفحة دفع: ممكن العميل يكون دفع بعد الإلغاء
+  cancelledUnpaidGatewayOrders(since: Date, gateways: string[], afterId: string, take: number) {
+    return this.db.seatOrder.findMany({
+      where: { id: { gt: afterId }, status: "CANCELLED", paymentStatus: "AWAITING_PAYMENT", paymentMethodType: { in: gateways }, myFatoorahInvoiceId: { not: null }, createdAt: { gte: since } },
+      select: { id: true, tenantId: true, paymentMethodType: true, myFatoorahInvoiceId: true, createdAt: true },
+      orderBy: { id: "asc" },
+      take,
+    });
+  }
   listOrders(tenantId: string, eventId: string) {
     return this.db.seatOrder.findMany({ where: { tenantId, eventId, status: { in: ["AWAITING_PAYMENT", "CONFIRMED", "CANCELLED"] } }, orderBy: { createdAt: "desc" }, take: 2000 });
   }

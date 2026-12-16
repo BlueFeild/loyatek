@@ -27,6 +27,43 @@ describe("PAY-R-05 production never uses SkipCash's test site by accident", () =
   });
 });
 
+describe("N3 what counts as production, and the only accepted address", () => {
+  const ok = (env: Record<string, string>) => platformSandboxProblem(env as any) === null;
+  it("NODE_ENV in any case, or any Railway variable", () => {
+    for (const env of [{ NODE_ENV: " Production " }, { RAILWAY_ENVIRONMENT: "production" }, { RAILWAY_PUBLIC_DOMAIN: "x" }, { NODE_ENV: "development", RAILWAY_SERVICE_ID: "1" }] as Record<string, string>[]) {
+      expect(ok(env)).toBe(false);
+      expect(ok({ ...env, SKIPCASH_BASE_URL: "https://api.skipcash.app/" })).toBe(true);
+      expect(ok({ ...env, SKIPCASH_ALLOW_TEST: "1" })).toBe(true);
+    }
+    expect(ok({ NODE_ENV: "development", SKIPCASH_BASE_URL: "http://127.0.0.1:4627" })).toBe(true);
+  });
+  it("only https://api.skipcash.app", () => {
+    for (const u of ["http://api.skipcash.app", "api.skipcash.app", "https://api.skipcash.app.evil.test", "https://api.skipcash.app:8443", "https://skipcashtest.azurewebsites.net", "https://other.test"])
+      expect(ok({ NODE_ENV: "production", SKIPCASH_BASE_URL: u }), u).toBe(false);
+  });
+});
+
+describe("N9 a gateway that hangs", () => {
+  afterEach(() => void vi.useRealTimers());
+  it("after 3 slow silences the company's other orders wait for the next run; other companies are still asked; fast errors don't count", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const row = (tenantId: string) => ({ tenantId, paymentMethodType: "SKIPCASH", myFatoorahInvoiceId: "i", createdAt: new Date() }) as any;
+    const silent = new Map<string, number>();
+    let wait = 8000;
+    verify.mockReset().mockImplementation(async (t: string) => {
+      if (t === "good") return { paid: true };
+      vi.setSystemTime(Date.now() + wait);
+      return { paid: false, unreachable: true };
+    });
+    for (let i = 0; i < 10; i++) expect(await askGateway(row("hangs"), new Date(), silent)).toBe("unknown");
+    expect(verify).toHaveBeenCalledTimes(3);
+    expect(await askGateway(row("good"), new Date(), silent)).toBe("paid");
+    wait = 5;
+    for (let i = 0; i < 10; i++) await askGateway(row("fast404"), new Date(), silent);
+    expect(verify).toHaveBeenCalledTimes(14);
+  });
+});
+
 describe("PAY-R-03 unpaid sweep", () => {
   const row = { tenantId: "t", paymentMethodType: "SKIPCASH", myFatoorahInvoiceId: "i", createdAt: new Date(Date.now() - 3600_000) };
   beforeEach(() => {

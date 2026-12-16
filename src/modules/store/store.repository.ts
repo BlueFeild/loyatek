@@ -149,6 +149,15 @@ export class StoreRepository {
       take,
     });
   }
+  // ملغي ولسه مش مدفوع ومعاه صفحة دفع: ممكن العميل يكون دفع بعد الإلغاء
+  cancelledUnpaidGatewayOrders(since: Date, take: number, afterId = "") {
+    return this.db.storeOrder.findMany({
+      where: { id: { gt: afterId }, paymentStatus: "UNPAID", status: "CANCELLED", paymentMethodType: { in: ["MYFATOORAH", "SKIPCASH"] }, myFatoorahInvoiceId: { not: null }, createdAt: { gte: since } },
+      select: { id: true, tenantId: true, paymentMethodType: true, myFatoorahInvoiceId: true, createdAt: true },
+      orderBy: { id: "asc" },
+      take,
+    });
+  }
   markPaidIfUnpaid(tenantId: string, id: string) {
     return this.db.storeOrder.updateMany({ where: { id, tenantId, paymentStatus: "UNPAID" }, data: { paymentStatus: "PAID" } });
   }

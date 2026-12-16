@@ -11,7 +11,7 @@ import { todayKeyInTimezone } from "../../utils/calendarDate";
 import { zonedDateHourToUtc } from "../../utils/timezone";
 import { checkTenantMyFatoorahPaymentStatus, getTenantPaymentMethods, paymentInvoiceMatch, startTenantPayment, verifyTenantGatewayPayment } from "../checkout/myfatoorah";
 import { findOrderMethod, buildPaymentLink, chargeFor, confirmsOnOrder, isAutoGateway, pickPaymentMethod, publicPaymentMethods, shortReference, type PaymentMethod } from "../payment-settings/payment-methods";
-import { askGateway, forEachPage } from "../payments/unpaid-sweep";
+import { askGateway, forEachPage, recheckCancelled } from "../payments/unpaid-sweep";
 import { MAX_PHOTOS, MAX_PRODUCTS, canChangeStatus, decodeDataUrl, readAreas, type CheckoutInput, type OrderStatus, type QuoteInput } from "./store.logic";
 import type { productInput, productPatch, settingsInput, variationInput, variationPatch, variationsBulkInput } from "./store.logic";
 import {
@@ -599,10 +599,11 @@ export class StoreService {
     const before = new Date(now.getTime() - holdMinutes * 60_000);
     let expired = 0;
     let paid = 0;
+    const silent = new Map<string, number>();
     await forEachPage(
       (afterId) => this.repo.staleUnpaidGatewayOrders(before, 50, afterId),
       async (o) => {
-        const answer = await askGateway(o, now);
+        const answer = await askGateway(o, now, silent);
         if (answer === "unknown") return;
         if (answer === "paid") {
           if (await this.recordGatewayPaid(o.tenantId, o.id)) paid++;
@@ -612,6 +613,13 @@ export class StoreService {
         if (done) expired++;
       },
       "store-payments"
+    );
+    await recheckCancelled(
+      "store-payments-cancelled",
+      now,
+      (since, afterId) => this.repo.cancelledUnpaidGatewayOrders(since, 50, afterId),
+      (o) => this.recordGatewayPaid(o.tenantId, o.id),
+      silent
     );
     return { expired, paid };
   }
@@ -1333,13 +1341,14 @@ export class StoreService {
   }
 
   // صفحة الطلب للعميل (الـ id عشوائي = محدش يخمّنه)
-  async customerOrder(slug: string, id: string, paymentId?: string, mayAsk = true) {
+  async customerOrder(slug: string, id: string, paymentId?: string, mayAsk: () => boolean = () => true) {
     const tenant = await this.liveTenant(slug);
     let o = await this.repo.order(tenant.id, id);
     if (!o) throw new NotFoundError("Order not found");
 
-    // المستني دفع بالكارت: نسأل البوابة نفسها (mayAsk = false لو الجهاز ده سأل كتير - بنرجّع المتسجّل)
-    if (mayAsk && o.paymentStatus === "UNPAID" && (await this.confirmGatewayPayment(tenant.id, id, paymentId))) o = (await this.repo.order(tenant.id, id))!;
+    // المستني دفع بالكارت: نسأل البوابة نفسها (mayAsk = الحد، بيتحسب بس لو هنسأل فعلًا - بعده بنرجّع المتسجّل)
+    const asks = o.paymentStatus === "UNPAID" && ((o.paymentMethodType === "SKIPCASH" && Boolean(o.myFatoorahInvoiceId)) || (o.paymentMethodType === "MYFATOORAH" && Boolean(paymentId)));
+    if (asks && mayAsk() && (await this.confirmGatewayPayment(tenant.id, id, paymentId))) o = (await this.repo.order(tenant.id, id))!;
 
     const s = await this.repo.settings(tenant.id);
     // الشحنة (رقم التتبع + الأحداث) بتظهر للعميل بعد ما التاجر يعملها فعلًا

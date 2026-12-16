@@ -7,7 +7,7 @@ import { ACTIVE_ORDER, type SeatEventRow, type SeatOrderRow, type SeatRepository
 import { earlyBirdActive, priceOrder, promoAppliesTo, promoProblem, type PromoRule } from "./seat-pricing";
 import { bestAvailable, lonelySeatLeft, lonelySeatMessage } from "./seat-picking";
 import { checkAnswers, questionsSchema, readQuestions } from "./seat-questions";
-import { AUTO_GATEWAYS, askGateway, forEachPage } from "../payments/unpaid-sweep";
+import { AUTO_GATEWAYS, askGateway, forEachPage, recheckCancelled } from "../payments/unpaid-sweep";
 import { utcToZonedParts, zonedDateTimeToUtc } from "../../utils/timezone";
 import {
   applyTicketTypeChanges,
@@ -61,7 +61,8 @@ export interface SeatNotifier {
   // تذكير قبل العرض
   reminder(info: SeatTicketInfo): Promise<boolean>;
   // العميل دفع فعلًا لطلب أو عرض ملغي - التاجر لازم يعرف
-  paidAfterCancel(info: { tenantId: string; title: string; customerName: string; customerPhone: string; amountText: string | null; eventCancelled: boolean }): Promise<void>;
+  // (late = العرض بدأ أو خلص: الطلب متسجّل مدفوع بس العميل ماوصلوش رسالة)
+  paidAfterCancel(info: { tenantId: string; title: string; customerName: string; customerPhone: string; amountText: string | null; eventCancelled: boolean; late?: boolean }): Promise<void>;
   // كراسي فضيت لحد في قائمة الانتظار
   waitlistOpen(info: { tenantId: string; eventId: string; title: string; startsAt: Date; name: string; phone: string; email: string | null }): Promise<boolean>;
 }
@@ -558,14 +559,15 @@ export class SeatBookingService {
   }
 
   // رجوع العميل من صفحة الدفع (أو webhook SkipCash): بنسأل البوابة نفسها (مش بنصدق الرابط)
-  // ask: auto = صفحة العميل / webhook | always = الـ job (برقم الفاتورة عندنا) | never = رجّع المتسجّل بس (الجهاز ده سأل كتير)
-  async confirmPayment(tenantId: string, orderId: string, paymentIdFromQuery: string | undefined, ask: "auto" | "always" | "never" = "auto") {
+  // ask: auto = صفحة العميل / webhook | always = الـ job (برقم الفاتورة عندنا)
+  // mayAsk = حد صفحة العميل: بيتحسب بس لو هنسأل البوابة فعلًا، وبعده بنرجّع المتسجّل
+  async confirmPayment(tenantId: string, orderId: string, paymentIdFromQuery: string | undefined, ask: "auto" | "always" = "auto", mayAsk: () => boolean = () => true) {
     const order = await this.repo.findOrder(tenantId, orderId);
     if (!order) throw new NotFoundError("Booking not found");
     const gateway = order.paymentMethodType === "SKIPCASH" || (order.paymentMethodType === "MYFATOORAH" && (Boolean(paymentIdFromQuery) || ask === "always"));
     // الملغي كمان: ممكن العميل يكون دفع بعد ما المهلة خلصت أو التاجر لغى (تدقيق PAY-R-06)
     const waiting = order.paymentStatus === "AWAITING_PAYMENT" && ["AWAITING_PAYMENT", "CANCELLED"].includes(order.status);
-    if (ask !== "never" && gateway && waiting) {
+    if (gateway && waiting && mayAsk()) {
       const check = await this.payments.verify(tenantId, order.paymentMethodType, order.myFatoorahInvoiceId, paymentIdFromQuery);
       const paymentId = check.paymentId;
       if (check.paid && paymentId && (await this.repo.findOrderByInvoice(tenantId, paymentId, order.id)) === null) {
@@ -576,7 +578,10 @@ export class SeatBookingService {
           { status: "CONFIRMED", paymentStatus: "PAID", myFatoorahPaymentId: paymentId }
         );
         if (paid) {
-          await this.notifyConfirmed(paid);
+          // العرض بدأ أو خلص (تدقيق N1): مدفوع والتذكرة بتاعته، بس مانبعتش "تذكرتك جاهزة" عن عرض عدّى - التاجر بس يعرف
+          const event = await this.repo.findEvent(tenantId, order.eventId);
+          if (event && event.startsAt <= this.now()) await this.tellLatePayment(paid, event, true);
+          else await this.notifyConfirmed(paid);
           return publicOrder(paid);
         }
         await this.recordPaidAfterCancel(order, paymentId);
@@ -591,7 +596,10 @@ export class SeatBookingService {
     const recorded = await this.repo.transition(order.id, { paymentStatus: "AWAITING_PAYMENT", status: { in: ["AWAITING_PAYMENT", "CANCELLED"] } }, { paymentStatus: "PAID", myFatoorahPaymentId: paymentId });
     if (!recorded) return;
     await this.repo.cancelOrder(order.id, ["AWAITING_PAYMENT"]);
-    const event = await this.repo.findEvent(order.tenantId, order.eventId);
+    await this.tellLatePayment(order, await this.repo.findEvent(order.tenantId, order.eventId), false);
+  }
+
+  private async tellLatePayment(order: SeatOrderRow, event: { title: string; status: string } | null, late: boolean) {
     await this.notifier
       .paidAfterCancel({
         tenantId: order.tenantId,
@@ -600,8 +608,9 @@ export class SeatBookingService {
         customerPhone: order.customerPhone ?? "",
         amountText: order.payAmount != null && order.payCurrency ? `${order.payCurrency} ${Number(order.payAmount)}` : null,
         eventCancelled: event?.status === "CANCELLED",
+        late,
       })
-      .catch((err) => console.warn("[seats] paid-after-cancel notice failed:", (err as Error).message));
+      .catch((err) => console.warn("[seats] late payment notice failed:", (err as Error).message));
   }
 
   // تذاكر مستنية دفع بالكارت (تدقيق PAY-R-04 / PRD-R-04): المدفوع يتأكد حتى لو العميل مارجعش للصفحة، والمش مدفوع
@@ -611,11 +620,12 @@ export class SeatBookingService {
     let expired = 0;
     let paid = 0;
     const freed = new Map<string, string>(); // eventId -> tenantId
+    const silent = new Map<string, number>();
     const askBefore = new Date(now.getTime() - Math.min(3, holdMinutes) * 60_000);
     await forEachPage(
       (afterId) => this.repo.waitingGatewayOrders(askBefore, AUTO_GATEWAYS, afterId, 50),
       async (o) => {
-        const answer = await askGateway(o, now);
+        const answer = await askGateway(o, now, silent);
         if (answer === "paid") {
           if ((await this.confirmPayment(o.tenantId, o.id, undefined, "always")).paymentStatus === "PAID") paid++;
           return;
@@ -628,6 +638,13 @@ export class SeatBookingService {
         freed.set(o.eventId, o.tenantId);
       },
       "ticket-payments"
+    );
+    await recheckCancelled(
+      "ticket-payments-cancelled",
+      now,
+      (since, afterId) => this.repo.cancelledUnpaidGatewayOrders(since, AUTO_GATEWAYS, afterId, 50),
+      (o) => this.confirmPayment(o.tenantId, o.id, undefined, "always"),
+      silent
     );
     for (const [eventId, tenantId] of freed) await this.notifyWaitlist(tenantId, eventId).catch(() => 0);
     return { expired, paid };

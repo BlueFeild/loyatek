@@ -30,9 +30,12 @@ export async function createNotification(input: CreateNotificationInput) {
 }
 
 // إشعار للسوبر أدمن (حساباته على شركة المنصة) - بيتبعت لكل شركة سوبر أدمن مرة واحدة
-export async function notifySuperAdmins(input: Omit<CreateNotificationInput, "tenantId">) {
+export async function notifySuperAdmins(input: Omit<CreateNotificationInput, "tenantId">, opts: { onceInDays?: number } = {}) {
   const admins = await prisma.user.findMany({ where: { isSuperAdmin: true, isActive: true }, select: { tenantId: true }, distinct: ["tenantId"] });
-  for (const a of admins) await createNotification({ tenantId: a.tenantId, ...input });
+  for (const a of admins) {
+    if (opts.onceInDays) await createNotificationOnce({ tenantId: a.tenantId, ...input }, opts.onceInDays);
+    else await createNotification({ tenantId: a.tenantId, ...input });
+  }
 }
 
 // إشعار مايتكررش: نفس العنوان لنفس الشركة مرة واحدة كل كام يوم (الـ jobs بتلف كل 5 دقايق).

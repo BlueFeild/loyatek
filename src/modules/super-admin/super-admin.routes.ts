@@ -469,7 +469,7 @@ superAdminRouter.get("/orders/export.csv", async (req, res) => {
 // "Check payment": نسأل بوابة الدفع (SkipCash / MyFatoorah) عن دفعة الطلب دلوقتي - لو اتدفعت بتتفعّل
 superAdminRouter.post("/orders/:id/check-payment", async (req, res) => {
   try {
-    const r = await syncOrderPayment(req.params.id);
+    const r = await syncOrderPayment(req.params.id, { manual: true });
     res.json(r);
   } catch (err) {
     res.status(400).json({ error: (err as Error).message });

@@ -10,8 +10,11 @@ process.env.MYFATOORAH_BASE_URL = "http://127.0.0.1:9";
 process.env.JWT_ACCESS_SECRET ||= "local-e2e-a";
 process.env.JWT_REFRESH_SECRET ||= "local-e2e-b";
 process.env.CHECKOUT_ORDERS_PER_10MIN = "3";
-process.env.PAYMENT_CHECKS_PER_10MIN = "5";
+process.env.PAYMENT_CHECKS_PER_ORDER_10MIN = "5";
+process.env.PAYMENT_CHECKS_PER_10MIN = "12";
+const OUTBOX = (process.env.EMAIL_OUTBOX_FILE = require("path").join(require("os").tmpdir(), `ready-pay-${process.pid}.txt`));
 import { randomBytes } from "crypto";
+import { existsSync, readFileSync, rmSync } from "fs";
 import http from "http";
 import { app } from "../src/app";
 import { prisma } from "../src/config/db";
@@ -42,13 +45,16 @@ const section = async (name: string, f: () => Promise<void>) => {
 };
 // بوابة وهمية: id بيبدأ بـ paid- = مدفوع، down- = مابتردش، غير كده = لسه مش مدفوع. إنشاء دفعة = مرفوض دايمًا
 let asked = 0;
+const askedIds: string[] = [];
+const paidLater = new Set<string>(); // اتدفع بعد ما الطلب اتعمل
 const gateway = http.createServer((q, r) => {
   const id = decodeURIComponent((q.url ?? "").split("/").pop() ?? "");
   r.setHeader("content-type", "application/json");
   if (q.method === "POST") return void r.writeHead(400).end(JSON.stringify({ resultObj: null, returnCode: 400, errorMessage: "refused", hasError: true }));
   asked++;
+  askedIds.push(id);
   if (id.startsWith("down-")) return void r.writeHead(503).end("{}");
-  r.end(JSON.stringify({ resultObj: { id, statusId: id.startsWith("paid-") ? 2 : 0, amount: "10.00", currency: "QAR", visaId: `V${id}` }, returnCode: 200 }));
+  r.end(JSON.stringify({ resultObj: { id, statusId: id.startsWith("paid-") || paidLater.has(id) ? 2 : 0, amount: "10.00", currency: "QAR", visaId: `V${id}` }, returnCode: 200 }));
 });
 const tag = Date.now().toString(36);
 let n = 0;
@@ -115,12 +121,12 @@ const code = (pr: Promise<unknown>) => pr.then(() => "ok", (e) => e.code ?? e.me
     await Promise.all([syncOrderPayment(cancelled.id), syncOrderPayment(cancelled.id)]);
     const after = await p.subscriptionOrder.findUnique({ where: { id: cancelled.id } });
     check("PAY-R-06 cancelled platform order paid late: recorded, stays cancelled, super admin told once", after.status === "CANCELLED" && Boolean(after.skipcashVisaId) && (await notices(admin.id, "Payment received for a cancelled order")) === 1, after);
-    const oldPaid = await mk({ status: "PAID", skipcashPaymentId: `paid-o${tag}`, createdAt: ago(60 * 24 * 30) });
+    const oldPaid = await mk({ status: "PAID", skipcashPaymentId: `paid-o${tag}`, createdAt: ago(60 * 24 * 29) });
     for (let i = 0; i < 60; i++) await mk({ status: "PENDING", skipcashPaymentId: `wait-${tag}${i}`, createdAt: ago(60) });
     const late = await mk({ status: "PENDING", skipcashPaymentId: `paid-z${tag}` });
     const [a, b] = await Promise.all([runPaymentSync(), runPaymentSync()]);
     const st = async (id: string) => (await p.subscriptionOrder.findUnique({ where: { id } })).status;
-    check("PAY-R-07 more than 50 orders: all checked; a 30-day-old paid order is activated", a.checked >= 62 && (await st(oldPaid.id)) === "ACTIVATED" && (await st(late.id)) === "ACTIVATED", { a, b });
+    check("PAY-R-07 more than 50 orders: all checked; a 29-day-old paid order is activated", a.checked >= 62 && (await st(oldPaid.id)) === "ACTIVATED" && (await st(late.id)) === "ACTIVATED", { a, b });
 
     const cancel = (id: string) => fetch(`${base}/api/super-admin/orders/${id}/cancel`, { method: "POST", headers: auth(admin, true) });
     const r1 = await cancel(oldPaid.id);
@@ -300,6 +306,156 @@ const code = (pr: Promise<unknown>) => pr.then(() => "ok", (e) => e.code ?? e.me
     check("PAY-R-06 store: webhook still records the payment when the shop's subscription ended", (await get(z.id)).paymentStatus === "PAID");
   });
 
+  // ===== ملاحظات المراجع (N1-N8) =====
+  const title = "Late payment received";
+  const bodies = async (t: any) => (await p.notification.findMany({ where: { tenantId: t.id } })).map((x: any) => x.title);
+  const outbox = () => (existsSync(OUTBOX) ? readFileSync(OUTBOX, "utf8") : "");
+  const waitMails = () => new Promise((r) => setTimeout(r, 400));
+  const menuOrder = (t: any, x: object) => p.catalogOrder.create({ data: { tenantId: t.id, branchId: t.branches[0].id, mode: "PICKUP", customerName: "C", customerPhone: "+97455551234", totalAmount: 10, payAmount: 10, payCurrency: "QAR", paymentStatus: "AWAITING_PAYMENT", paymentMethodType: "SKIPCASH", ...x } });
+  const show = (t: any, startsAt: Date) => p.seatEvent.create({ data: { tenantId: t.id, title: "Show", startsAt, layout: {}, seating: "GENERAL", ticketTypes: [{ id: "gen", name: "General", priceUsd: 10, quantity: 9 }], status: "ON_SALE" } });
+  const ticketOrder = async (t: any, e: any, x: object, seat = "GA.gen.1") => {
+    const o = await p.seatOrder.create({ data: { tenantId: t.id, eventId: e.id, status: "AWAITING_PAYMENT", paymentStatus: "AWAITING_PAYMENT", paymentMethodType: "SKIPCASH", seatIds: [seat], amount: 10, subtotal: 10, discount: 0, payAmount: 10, payCurrency: "QAR", customerName: "C", customerPhone: "+97455551234", customerEmail: "buyer@x.test", holdTokenHash: randomBytes(16).toString("hex"), ticketCode: randomBytes(10).toString("hex"), ...x } });
+    if ((x as any).status !== "CANCELLED") await p.seatReservation.create({ data: { tenantId: t.id, eventId: e.id, orderId: o.id, seatId: seat } });
+    return o;
+  };
+  const storeOrder = (t: any, number: number, x: object) => p.storeOrder.create({ data: { tenantId: t.id, number, customerName: "C", customerPhone: "+97455551234", fulfillment: "PICKUP", items: [], subtotal: 10, total: 10, payableAmount: 10, currency: "QAR", paymentStatus: "UNPAID", paymentMethodType: "SKIPCASH", ...x } });
+
+  await section("N1", async () => {
+    const t = await tenant({ subscribedModules: ["catalog", "tickets", "booking"] });
+    await p.catalogSettings.create({ data: { tenantId: t.id, merchantEmail: "kitchen@x.test" } });
+    const old = await menuOrder(t, { myFatoorahInvoiceId: `paid-n1a${tag}`, createdAt: ago(60 * 24 * 200) });
+    const e = await show(t, ago(60 * 24 * 150));
+    const tk = await ticketOrder(t, e, { myFatoorahInvoiceId: `paid-n1b${tag}`, createdAt: ago(60 * 24 * 200) });
+    const b = await booking(t, { myFatoorahInvoiceId: `paid-n1c${tag}`, createdAt: ago(60 * 24 * 200), date: new Date(Date.UTC(2026, 0, 5)) });
+    if (existsSync(OUTBOX)) rmSync(OUTBOX);
+    await Promise.all([runOrderPaymentExpiry(), runOrderPaymentExpiry(), expireUnpaidBookings()]);
+    await runOrderPaymentExpiry();
+    await waitMails();
+    const [m, s, bk] = [await p.catalogOrder.findUnique({ where: { id: old.id } }), await p.seatOrder.findUnique({ where: { id: tk.id } }), await p.booking.findUnique({ where: { id: b.id } })];
+    check("N1 old menu order / finished show / past booking: the payment is recorded", m.paymentStatus === "PAID" && s.paymentStatus === "PAID" && s.status === "CONFIRMED" && bk.paymentStatus === "PAID", { m: m.paymentStatus, s: s.status, b: bk.paymentStatus });
+    const titles = await bodies(t);
+    check("N1 one merchant notice each, no 'new order' / 'booking confirmed'", titles.length === 3 && titles.every((x: string) => x === title), titles);
+    check("N1 no email to the kitchen or to the ticket buyer", !outbox().includes("kitchen@x.test") && !outbox().includes("buyer@x.test"), outbox().slice(0, 300));
+    const today = await menuOrder(t, { myFatoorahInvoiceId: `paid-n1d${tag}`, createdAt: ago(30) });
+    const soon = await menuOrder(t, { myFatoorahInvoiceId: `paid-n1e${tag}`, createdAt: ago(60 * 24 * 3), isCatering: true, people: 10, eventAt: new Date(Date.now() + 864e5) });
+    const next = await ticketOrder(t, await show(t, new Date(Date.now() + 864e5)), { myFatoorahInvoiceId: `paid-n1f${tag}`, createdAt: ago(30) });
+    await runOrderPaymentExpiry();
+    await waitMails();
+    const after = await bodies(t);
+    check("N1 today's order, upcoming catering and upcoming show still get the normal messages", after.includes("New order received") && after.includes("New catering order") && after.filter((x: string) => x === title).length === 3 && outbox().includes("kitchen@x.test") && outbox().includes("buyer@x.test"), { after, ids: [today.id, soon.id, next.id] });
+  });
+
+  await section("N2", async () => {
+    const sub = (t: any, x: object) => p.subscriptionOrder.create({ data: { tenantId: t.id, selectedModules: ["booking"], amount: 10, currency: "QAR", paymentProvider: "SKIPCASH", status: "PAID", ...x } });
+    const st = async (id: string) => (await p.subscriptionOrder.findUnique({ where: { id } })).status;
+    const t = await tenant({}, false);
+    const old = await sub(t, { skipcashPaymentId: `paid-n2a${tag}`, createdAt: ago(60 * 24 * 31) });
+    const oldPending = await sub(t, { status: "PENDING", skipcashPaymentId: `paid-n2b${tag}`, createdAt: ago(60 * 24 * 31) });
+    await p.notification.deleteMany({ where: { tenantId: admin.id } });
+    await runPaymentSync();
+    await fetch(`${base}/api/public/checkout/orders/${oldPending.id}/status`);
+    await runPaymentSync();
+    const adminTitles = await bodies(admin);
+    check("N2 orders older than 30 days stay PAID, no service added", (await st(old.id)) === "PAID" && (await st(oldPending.id)) === "PAID" && (await p.tenant.findUnique({ where: { id: t.id } })).subscribedModules.length === 0, [await st(old.id), await st(oldPending.id)]);
+    check("N2 one super admin notice over several runs", adminTitles.filter((x: string) => x === "Old paid orders need your decision").length === 1, adminTitles);
+    const r = await fetch(`${base}/api/super-admin/orders/${old.id}/check-payment`, { method: "POST", headers: auth(admin, true) });
+    check("N2 the Check payment button activates it by hand", r.status === 200 && (await st(old.id)) === "ACTIVATED", { s: r.status, b: await r.text() });
+    const u = await tenant({ subscribedModules: ["booking", "store"], moduleExpirations: { store: ago(60 * 24).toISOString() } }, false);
+    const o = await sub(u, { selectedModules: ["booking", "store", "ai"] });
+    await activateSubscriptionOrder(o.id);
+    const f = await p.tenant.findUnique({ where: { id: u.id } });
+    check("N2 an unlimited service stays unlimited; the expired and the new one get a date", !("booking" in f.moduleExpirations) && new Date(f.moduleExpirations.store) > new Date() && Boolean(f.moduleExpirations.ai) && f.subscribedModules.length === 3, f.moduleExpirations);
+  });
+
+  await section("N4", async () => {
+    const t = await tenant({ subscribedModules: ["catalog", "tickets", "booking", "store"] });
+    const e = await show(t, new Date(Date.now() + 9e8));
+    const id = (k: string) => `wait-n4${k}${tag}`;
+    const at = { createdAt: ago(60 * 4) };
+    const m = await menuOrder(t, { ...at, myFatoorahInvoiceId: id("m") });
+    const c = await menuOrder(t, { ...at, myFatoorahInvoiceId: id("c"), isCatering: true });
+    const s = await ticketOrder(t, e, { ...at, myFatoorahInvoiceId: id("s") });
+    const b = await booking(t, { ...at, myFatoorahInvoiceId: id("b") });
+    const st = await storeOrder(t, 1, { ...at, status: "NEW", myFatoorahInvoiceId: id("st") });
+    const ancient = await menuOrder(t, { createdAt: ago(60 * 24 * 4), status: "CANCELLED", myFatoorahInvoiceId: id("old") });
+    const run = async (now = new Date()) => { await runOrderPaymentExpiry(now as any); await expireUnpaidBookings(now); await storeService.expireUnpaidOrders(now, 60); };
+    await run();
+    const view = async () => ({ m: await p.catalogOrder.findUnique({ where: { id: m.id } }), c: await p.catalogOrder.findUnique({ where: { id: c.id } }), s: await p.seatOrder.findUnique({ where: { id: s.id } }), b: await p.booking.findUnique({ where: { id: b.id } }), st: await p.storeOrder.findUnique({ where: { id: st.id } }) });
+    const v1: any = await view();
+    const allCancelled = Object.values(v1).every((x: any) => x.status === "CANCELLED" && x.paymentStatus !== "PAID");
+    for (const k of ["m", "c", "s", "b", "st", "old"]) paidLater.add(id(k));
+    await Promise.all([run(), run()]);
+    await run();
+    const v2: any = await view();
+    check("N4 paid after the automatic cancel, customer never came back: the job records it (menu, catering, tickets, booking, store)", allCancelled && Object.values(v2).every((x: any) => x.status === "CANCELLED" && x.paymentStatus === "PAID"), Object.fromEntries(Object.entries(v2).map(([k, x]: any) => [k, `${x.status}/${x.paymentStatus}`])));
+    const titles = (await bodies(t)).filter((x: string) => x.startsWith("Payment received for"));
+    check("N4 one paid-after-cancel notice each", titles.length === 5, titles);
+    check("N4 orders older than 3 days are not asked about", !askedIds.includes(id("old")) && (await p.catalogOrder.findUnique({ where: { id: ancient.id } })).paymentStatus === "AWAITING_PAYMENT");
+  });
+
+  await section("N5", async () => {
+    const owners = await Promise.all(Array.from({ length: 24 }, () => tenant({}, false)));
+    const orders = await Promise.all(owners.map((t) => p.subscriptionOrder.create({ data: { tenantId: t.id, orderType: "EXTRA_COMPANY", extraCompanyName: `Same ${tag}`, extraCompanyIndustry: "RETAIL", selectedModules: ["sms", "ai"], amount: 10, status: "PAID" } })));
+    const t0 = Date.now();
+    const r = await Promise.all(orders.map((o: any) => code(activateSubscriptionOrder(o.id))));
+    check("N5 24 extra companies with the same name at once: all created, pool never blocks", r.every((x) => x === "ok") && Date.now() - t0 < 9000, { ms: Date.now() - t0, r: r.filter((x) => x !== "ok").slice(0, 3) });
+  });
+
+  await section("N6", async () => {
+    const t = await tenant({ subscribedModules: ["store", "catalog", "tickets", "booking"] });
+    const get = async (path: string) => (await (await fetch(`${base}${path}`)).json()) as any;
+    const cash = await storeOrder(t, 1, { paymentMethodType: "CASH" });
+    for (let i = 0; i < 30; i++) await get(`/api/public/store/${t.slug}/orders/${cash.id}`);
+    // ناس تانية على نفس الـ IP خلّصوا الحد الواسع (12)
+    const noisy = await menuOrder(t, { myFatoorahInvoiceId: `wait-n6${tag}` });
+    for (let i = 0; i < 30; i++) await get(`/api/public/menu/${t.slug}/orders/${noisy.id}/payment-status`);
+    const st = await storeOrder(t, 2, { myFatoorahInvoiceId: `paid-n6a${tag}` });
+    const m = await menuOrder(t, { myFatoorahInvoiceId: `paid-n6b${tag}` });
+    const s = await ticketOrder(t, await show(t, new Date(Date.now() + 9e8)), { myFatoorahInvoiceId: `paid-n6c${tag}` });
+    const b = await booking(t, { myFatoorahInvoiceId: `paid-n6d${tag}` });
+    const seen = [await get(`/api/public/store/${t.slug}/orders/${st.id}`), await get(`/api/public/menu/${t.slug}/orders/${m.id}/payment-status`), await get(`/api/public/seats/${t.slug}/orders/${s.id}/payment-status`), await get(`/api/public/booking/${t.slug}/bookings/${b.id}/payment-status`)].map((x) => x.paymentStatus);
+    check("N6 real payers on a busy shared IP still see PAID (store, menu, tickets, booking)", seen.every((x) => x === "PAID"), seen);
+    asked = 0;
+    for (let i = 0; i < 10; i++) await get(`/api/public/store/${t.slug}/orders/${st.id}`);
+    check("N6 an already paid order never asks the gateway", asked === 0, asked);
+    const late = await menuOrder(t, { myFatoorahInvoiceId: `wait-n6z${tag}` });
+    for (let i = 0; i < 8; i++) await get(`/api/public/menu/${t.slug}/orders/${late.id}/payment-status`);
+    await p.catalogOrder.update({ where: { id: late.id }, data: { paymentStatus: "PAID" } });
+    check("N6 over the limit the page shows the stored status", (await get(`/api/public/menu/${t.slug}/orders/${late.id}/payment-status`)).paymentStatus === "PAID");
+  });
+
+  await section("N7/N8", async () => {
+    const t = await tenant({}, false);
+    await p.notification.deleteMany({ where: { tenantId: admin.id } });
+    const o = await p.subscriptionOrder.create({ data: { tenantId: t.id, selectedModules: ["booking"], amount: 10, currency: "QAR", paymentProvider: "SKIPCASH", status: "PENDING", skipcashPaymentId: `paid-n8${tag}` } });
+    const real = p.subscriptionOrder.updateMany;
+    let once = true;
+    // السوبر أدمن بيلغي بالظبط بين "اتسجّل مدفوع" و"اتفعّل"
+    p.subscriptionOrder.updateMany = async (a: any) => {
+      const r = await real.call(p.subscriptionOrder, a);
+      if (once && a.data.status === "PAID") { once = false; await real.call(p.subscriptionOrder, { where: { id: o.id }, data: { status: "CANCELLED" } }); }
+      return r;
+    };
+    const r = await syncOrderPayment(o.id).catch((e) => ({ status: e.message }));
+    p.subscriptionOrder.updateMany = real;
+    await runPaymentSync();
+    check("N8 cancelled between paid and activated → super admin told once, no service", r.status === "CANCELLED" && (await notices(admin.id, "Payment received for a cancelled order")) === 1 && (await p.tenant.findUnique({ where: { id: t.id } })).subscribedModules.length === 0, r);
+    const v: any = await (await fetch(`${base}/api/public/checkout/orders/${o.id}/status`)).json();
+    check("N7 checkout status tells the page: CANCELLED + paidAfterCancel", v.status === "CANCELLED" && v.paidAfterCancel === true, v);
+  });
+
+  await section("N10", async () => {
+    const t = await tenant({}, false);
+    const c = await p.smsCampaign.create({ data: { tenantId: t.id, name: "C", body: "x" } });
+    const msg = (x: object) => p.smsMessage.create({ data: { tenantId: t.id, campaignId: c.id, to: "+97455551234", body: "x", segments: 2, ...x } });
+    await msg({ status: "DELIVERED", providerId: `a${tag}` });
+    await msg({ status: "FAILED", providerId: `b${tag}` });
+    await msg({ status: "FAILED" });
+    const { PrismaSmsStore } = require("../src/modules/sms/sms.repository");
+    check("N10 a message the provider accepted but the phone network refused stays charged; a refused one doesn't", (await new PrismaSmsStore().sentSegmentsForCampaign(c.id)) === 4);
+  });
+
+  if (existsSync(OUTBOX)) rmSync(OUTBOX);
   console.log(`\n${pass} passed, ${fail} failed`);
   api.close();
   gateway.close();

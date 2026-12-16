@@ -222,8 +222,9 @@ export class PrismaSmsStore implements SmsStore {
     return new Set(rows.map((r) => r.to));
   }
 
+  // اللي المزوّد استلمه (providerId) بيتحاسب عليه حتى لو تقرير التوصيل قال بعدها إنه ماوصلش (تدقيق N10)
   async sentSegmentsForCampaign(campaignId: string) {
-    const r = await prisma.smsMessage.aggregate({ where: { campaignId, status: { in: ["SENT", "DELIVERED"] } }, _sum: { segments: true } });
+    const r = await prisma.smsMessage.aggregate({ where: { campaignId, OR: [{ status: { in: ["SENT", "DELIVERED"] } }, { status: "FAILED", providerId: { not: null } }] }, _sum: { segments: true } });
     return r._sum.segments ?? 0;
   }
 

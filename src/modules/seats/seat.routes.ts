@@ -251,5 +251,5 @@ publicSeatsRouter.post("/:slug/orders/:id/checkout", async (req, res) => {
 publicSeatsRouter.get("/:slug/orders/:id/payment-status", async (req, res) => {
   const tenant = await tenantBySlug(req.params.slug);
   if (!tenant) return res.status(404).json({ error: "Page not found" });
-  res.json(payerView(await svc().confirmPayment(tenant.id, req.params.id, (req.query.paymentId as string | undefined) || undefined, mayAskGateway(req) ? "auto" : "never")));
+  res.json(payerView(await svc().confirmPayment(tenant.id, req.params.id, (req.query.paymentId as string | undefined) || undefined, "auto", () => mayAskGateway(req, req.params.id))));
 });

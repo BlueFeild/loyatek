@@ -35,12 +35,22 @@ export function platformSkipCashCredentials(env: NodeJS.ProcessEnv = process.env
 
 // حماية الإنتاج (تدقيق PAY-R-05): من غير SKIPCASH_BASE_URL حقيقي كنا بنرجع للـ sandbox من غير ما حد ياخد باله،
 // وأي حد يقدر يشترك ببلاش بكارت تجربة. SKIPCASH_ALLOW_TEST=1 = سماح مقصود (تجربة قبل الإطلاق)
+// الإنتاج = NODE_ENV=production أو شغال على Railway (لو NODE_ENV اتنسى الحماية ماتتفتحش - تدقيق N3)
+function isProductionServer(env: NodeJS.ProcessEnv): boolean {
+  return env.NODE_ENV?.trim().toLowerCase() === "production" || Object.keys(env).some((k) => k.startsWith("RAILWAY_") && Boolean(env[k]?.trim()));
+}
 export function platformSandboxProblem(env: NodeJS.ProcessEnv = process.env): string | null {
-  if (env.NODE_ENV !== "production" || env.SKIPCASH_ALLOW_TEST?.trim() === "1") return null;
-  const url = env.SKIPCASH_BASE_URL?.trim();
-  if (!url) return "SKIPCASH_BASE_URL is not set on the server, so online payment is off (it would use SkipCash's test site)";
-  if (/sandbox/i.test(url) || url.replace(/\/+$/, "") === SKIPCASH_SANDBOX_URL) return "SKIPCASH_BASE_URL points to SkipCash's test site, so online payment is off";
-  return null;
+  if (!isProductionServer(env) || env.SKIPCASH_ALLOW_TEST?.trim() === "1") return null;
+  const raw = env.SKIPCASH_BASE_URL?.trim();
+  if (!raw) return "SKIPCASH_BASE_URL is not set on the server, so online payment is off (it would use SkipCash's test site)";
+  // العنوان الحقيقي بس هو المسموح (مش "أي حاجة غير التجربة")
+  try {
+    const url = new URL(raw);
+    if (url.protocol === "https:" && url.host === new URL(SKIPCASH_LIVE_URL).host) return null;
+  } catch {
+    // عنوان مش مفهوم = مقفول
+  }
+  return `SKIPCASH_BASE_URL is not SkipCash's live address (${SKIPCASH_LIVE_URL}), so online payment is off`;
 }
 
 // حساب التاجر: تجربة = sandbox، حقيقي = live. SKIPCASH_MERCHANT_BASE_URL للاختبار المحلي بس (سيرفر وهمي)

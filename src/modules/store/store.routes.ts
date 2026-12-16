@@ -286,5 +286,5 @@ publicStoreRouter.post("/:slug/orders", async (req, res) => {
 publicStoreRouter.get("/:slug/orders/:id", async (req, res) => {
   if (!UUID.test(req.params.id)) return res.status(404).json({ error: "Order not found" });
   const paymentId = typeof req.query.paymentId === "string" ? req.query.paymentId.slice(0, 100) : undefined;
-  res.json(await svc.customerOrder(req.params.slug, req.params.id, paymentId, mayAskGateway(req)));
+  res.json(await svc.customerOrder(req.params.slug, req.params.id, paymentId, () => mayAskGateway(req, req.params.id)));
 });

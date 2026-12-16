@@ -16,7 +16,7 @@ import { promoCodes } from "../promo/promo.wiring";
 import { assertTenantOwns } from "../../utils/tenant-owned";
 import { zeroOnUniqueClash } from "../../utils/prisma-errors";
 import { nextOrderNumber } from "./kitchen";
-import { AUTO_GATEWAYS, askGateway, forEachPage } from "../payments/unpaid-sweep";
+import { AUTO_GATEWAYS, askGateway, forEachPage, recheckCancelled } from "../payments/unpaid-sweep";
 import { MenuOptionError, optionsText, readOptionGroups, resolveOptions, type PickedOptions } from "./menu-options";
 import { isSoldOut, menuOpenState, menuTimezone } from "./menu-hours";
 import { AppError } from "../../core/errors";
@@ -389,6 +389,20 @@ export async function confirmOrderPaymentIfPaid(orderId: string, paymentIdFromQu
     return updated;
   }
 
+  // طلب قديم (أول تشغيل للـ job، أو البوابة كانت واقعة): الفلوس بتتسجّل والتاجر بس يتبلّغ - المطبخ والعميل مايوصلهمش
+  // "طلب جديد" عن أكل من زمان (تدقيق N1). الكاترينج بميعاد المناسبة: لسه جاية = طلب عادي
+  const tooLate = updated.isCatering && updated.eventAt ? updated.eventAt.getTime() <= Date.now() : updated.createdAt.getTime() < Date.now() - 24 * 3600_000;
+  if (tooLate) {
+    await createNotification({
+      tenantId: updated.tenantId,
+      type: "CATALOG_ORDER",
+      title: "Late payment received",
+      body: `${updated.customerName} (${updated.customerPhone}) paid for ${updated.orderNumber ? `order #${updated.orderNumber}` : "an order"} from ${updated.createdAt.toISOString().slice(0, 10)}. It's too late to prepare, so we didn't send it to the kitchen. Please contact them or refund them.`,
+      link: updated.isCatering ? "/catering" : "/catalog?tab=orders",
+    });
+    return updated;
+  }
+
   await notifyNewOrder(updated, updated.tenantId);
   return updated;
 }
@@ -422,16 +436,18 @@ export async function settleUnpaidMenuOrders(now = new Date(), holdMinutes = 60)
   const askBefore = new Date(now.getTime() - Math.min(holdMinutes, ASK_AFTER_MIN) * 60_000);
   let expired = 0;
   let paid = 0;
+  const silent = new Map<string, number>();
+  const select = { id: true, tenantId: true, paymentMethodType: true, myFatoorahInvoiceId: true, createdAt: true } as const;
   await forEachPage(
     (afterId) =>
       prisma.catalogOrder.findMany({
         where: { id: { gt: afterId }, paymentStatus: "AWAITING_PAYMENT", status: { notIn: ["CANCELLED", "COMPLETED"] }, paymentMethodType: { in: AUTO_GATEWAYS }, createdAt: { lt: askBefore } },
-        select: { id: true, tenantId: true, paymentMethodType: true, myFatoorahInvoiceId: true, createdAt: true },
+        select,
         orderBy: { id: "asc" },
         take: 50,
       }),
     async (o) => {
-      const answer = await askGateway(o, now);
+      const answer = await askGateway(o, now, silent);
       if (answer === "paid") {
         const r = await confirmOrderPaymentIfPaid(o.id);
         if (r.paymentStatus === "PAID") paid++;
@@ -443,6 +459,19 @@ export async function settleUnpaidMenuOrders(now = new Date(), holdMinutes = 60)
       if (done.count) await promoCodes.release(o.tenantId, "menu", o.id);
     },
     "menu-payments"
+  );
+  await recheckCancelled(
+    "menu-payments-cancelled",
+    now,
+    (since, afterId) =>
+      prisma.catalogOrder.findMany({
+        where: { id: { gt: afterId }, paymentStatus: "AWAITING_PAYMENT", status: "CANCELLED", paymentMethodType: { in: AUTO_GATEWAYS }, myFatoorahInvoiceId: { not: null }, createdAt: { gte: since } },
+        select,
+        orderBy: { id: "asc" },
+        take: 50,
+      }),
+    (o) => confirmOrderPaymentIfPaid(o.id),
+    silent
   );
   return { expired, paid };
 }

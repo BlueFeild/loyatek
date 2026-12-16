@@ -20,7 +20,7 @@ import { bookingEventData } from "../integrations/event-data";
 import { assertTenantOwns } from "../../utils/tenant-owned";
 import { zeroOnUniqueClash } from "../../utils/prisma-errors";
 import { AppError } from "../../core/errors";
-import { AUTO_GATEWAYS, askGateway, forEachPage } from "../payments/unpaid-sweep";
+import { AUTO_GATEWAYS, askGateway, forEachPage, recheckCancelled } from "../payments/unpaid-sweep";
 import { promoCodes } from "../promo/promo.wiring";
 import { bookingDurationMin, bookingRange, nowMinuteInTimezone, overlaps, slotTimes, timeLabel, type TakenRange } from "./slot-times";
 import { bookingManageUrl } from "./booking-manage-link";
@@ -434,6 +434,19 @@ export async function confirmBookingPaymentIfPaid(bookingId: string, paymentIdFr
     return { ...updated, whatsappConfirmationSent: false };
   }
 
+  // الميعاد عدّى خلاص (مثلًا البوابة كانت مقفولة ورجعت): الفلوس بتتسجّل والتاجر بس يتبلّغ - العميل مايوصلوش
+  // "حجزك اتأكد" على يوم فات (تدقيق N1). اليوم + 36 ساعة = فات في أي توقيت
+  if (updated.date.getTime() + 36 * 3600_000 < Date.now()) {
+    await createNotification({
+      tenantId: updated.tenantId,
+      type: "BOOKING_CONFIRMED",
+      title: "Late payment received",
+      body: `${updated.customerName} (${updated.customerPhone}) paid for a booking whose day has already passed. We didn't message them. Please check it and refund them if needed.`,
+      link: "/booking?tab=calendar",
+    });
+    return { ...updated, whatsappConfirmationSent: false };
+  }
+
   const whatsappConfirmationSent = await runBookingConfirmationSideEffects(updated, updated.tenantId, updated.resource.name);
   return { ...updated, whatsappConfirmationSent };
 }
@@ -467,16 +480,18 @@ export async function expireUnpaidBookings(now = new Date(), holdMinutes = Numbe
   const before = new Date(now.getTime() - holdMinutes * 60_000);
   let expired = 0;
   let paid = 0;
+  const silent = new Map<string, number>();
+  const select = { id: true, tenantId: true, paymentMethodType: true, myFatoorahInvoiceId: true, createdAt: true } as const;
   await forEachPage(
     (afterId) =>
       prisma.booking.findMany({
         where: { id: { gt: afterId }, paymentStatus: "AWAITING_PAYMENT", status: { not: "CANCELLED" }, paymentMethodType: { in: AUTO_GATEWAYS }, createdAt: { lt: before } },
-        select: { id: true, tenantId: true, paymentMethodType: true, myFatoorahInvoiceId: true, createdAt: true },
+        select,
         orderBy: { id: "asc" },
         take: 50,
       }),
     async (b) => {
-      const answer = await askGateway(b, now);
+      const answer = await askGateway(b, now, silent);
       // البوابة مارديتش - نجرّب الدورة الجاية بدل ما نلغي حجز ممكن يكون مدفوع
       if (answer === "unknown") return;
       if (answer === "paid") {
@@ -490,6 +505,19 @@ export async function expireUnpaidBookings(now = new Date(), holdMinutes = Numbe
       if (done.count) await promoCodes.release(b.tenantId, "booking", b.id);
     },
     "booking-payments"
+  );
+  await recheckCancelled(
+    "booking-payments-cancelled",
+    now,
+    (since, afterId) =>
+      prisma.booking.findMany({
+        where: { id: { gt: afterId }, paymentStatus: "AWAITING_PAYMENT", status: "CANCELLED", paymentMethodType: { in: AUTO_GATEWAYS }, myFatoorahInvoiceId: { not: null }, createdAt: { gte: since } },
+        select,
+        orderBy: { id: "asc" },
+        take: 50,
+      }),
+    (o) => confirmBookingPaymentIfPaid(o.id),
+    silent
   );
   return { expired, paid };
 }

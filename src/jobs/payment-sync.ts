@@ -1,7 +1,8 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../config/db";
 import { forEachPage } from "../modules/payments/unpaid-sweep";
-import { syncOrderPayment } from "../modules/checkout/order-activation";
+import { notifySuperAdmins } from "../modules/notifications/notifications.service";
+import { AUTO_ACTIVATE_DAYS, autoActivateSince, syncOrderPayment } from "../modules/checkout/order-activation";
 import { isShuttingDown } from "../utils/shutdown";
 
 // كل دقيقتين: أي طلب اشتراك لسه PENDING/PAID وليه دفعة SkipCash أو فاتورة MyFatoorah (آخر 3
@@ -24,8 +25,8 @@ export async function runPaymentSync() {
       },
       "payment-sync"
     );
-  // المدفوع ومااتفعّلش الأول ومن غير حد للعمر (فلوس وصلت فعلًا)، وبعده المستني دفع آخر 3 أيام - كلهم مش أول 50 بس (تدقيق PAY-R-07)
-  await run({ status: "PAID" });
+  // المدفوع ومااتفعّلش الأول (آخر 30 يوم)، وبعده المستني دفع آخر 3 أيام - كلهم مش أول 50 بس (تدقيق PAY-R-07)
+  await run({ status: "PAID", createdAt: { gte: autoActivateSince() } });
   await run({ status: "PENDING", createdAt: { gte: since } });
   // اتلغى وممكن يكون اتدفع بعدها (تدقيق PAY-R-06): بيتسجّل مرة واحدة والسوبر أدمن بيتبلّغ
   await run({
@@ -36,7 +37,26 @@ export async function runPaymentSync() {
       { paymentProvider: { not: "SKIPCASH" }, myFatoorahPaymentId: null },
     ],
   });
+  await tellAboutOldPaidOrders();
   return { checked, activated };
+}
+
+// مدفوع من أكتر من 30 يوم ومااتفعّلش (تدقيق N2): مابيتفعّلش لوحده - إشعار واحد للسوبر أدمن فيه العدد
+// (بيتكرر كل 30 يوم بس لو لسه فيه طلبات كده)
+async function tellAboutOldPaidOrders() {
+  const old = await prisma.subscriptionOrder.count({
+    where: { status: "PAID", createdAt: { lt: autoActivateSince() }, OR: [{ myFatoorahInvoiceId: { not: null } }, { skipcashPaymentId: { not: null } }] },
+  });
+  if (!old) return;
+  await notifySuperAdmins(
+    {
+      type: "SUBSCRIPTION_ACTIVATED",
+      title: "Old paid orders need your decision",
+      body: `${old} order(s) older than ${AUTO_ACTIVATE_DAYS} days are marked as paid but were never activated. We didn't activate them automatically. Open Payments and, for each one, press "Check payment" to activate it, or cancel it if you already handled it.`,
+      link: "/super-admin?tab=payments",
+    },
+    { onceInDays: 30 }
+  );
 }
 
 export function startPaymentSyncScheduler(intervalMs = 2 * 60 * 1000) {

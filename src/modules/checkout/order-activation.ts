@@ -1,6 +1,6 @@
 import { prisma } from "../../config/db";
 import { computeExpiryDate, normalizeModules } from "../../utils/modules";
-import { afterCompanyCreated, createLinkedCompanyInTx } from "../tenants/company-creation.service";
+import { afterCompanyCreated, createLinkedCompanyInTx, withCompanyDetails, type NewCompanyDetails } from "../tenants/company-creation.service";
 import { createNotification } from "../notifications/notifications.service";
 import { checkPlatformInvoice } from "./myfatoorah";
 import { container } from "../../core/container";
@@ -31,11 +31,11 @@ export async function activateSubscriptionOrder(orderId: string) {
     const plan = modules.includes("ai") || modules.includes("sms") ? await getPlatformConfig() : null;
     // القفل + الشركة + الخدمات + الأرصدة في transaction واحدة (تدقيق PAY-R-02): لو أي خطوة فشلت الطلب
     // يفضل مدفوع ويتعاد تفعيله - مش "مفعّل" من غير شركة. والقفل بيمنع شركتين من طلب واحد
-    const created = await prisma.$transaction(
+    const createAndActivate = (details: NewCompanyDetails) => prisma.$transaction(
       async (tx) => {
         const claimed = await tx.subscriptionOrder.updateMany({ where: { id: order.id, status: { in: ["PENDING", "PAID"] } }, data: { status: "ACTIVATED" } });
         if (claimed.count === 0) return null;
-        const company = await createLinkedCompanyInTx(tx, owner.id, order.extraCompanyName!, order.extraCompanyIndustry!);
+        const company = await createLinkedCompanyInTx(tx, owner.id, order.extraCompanyName!, order.extraCompanyIndustry!, details);
         const expiry = computeExpiryDate(order.billingCycle).toISOString();
         await tx.tenant.update({
           where: { id: company.id },
@@ -53,6 +53,7 @@ export async function activateSubscriptionOrder(orderId: string) {
       },
       { timeout: 20_000 }
     );
+    const created = await withCompanyDetails(order.extraCompanyName, {}, createAndActivate);
     if (!created) return { ok: true as const, alreadyActive: true };
     const newTenant = created;
     // الشركة اتعملت خلاص بخدماتها - مشكلة هنا (نقاط التجربة) ماتوقفش إشعار صاحب الحساب
@@ -103,6 +104,8 @@ export async function activateSubscriptionOrder(orderId: string) {
     const existingExpirations = (tenant.moduleExpirations as Record<string, string>) ?? {};
     const nextExpirations: Record<string, string> = { ...existingExpirations };
     for (const moduleId of modules) {
+      // خدمة شغالة من غير تاريخ انتهاء (السوبر أدمن مديها مفتوحة): الدفع مايحوّلهاش لاشتراك بينتهي (تدقيق N2)
+      if (tenant.subscribedModules.includes(moduleId) && !existingExpirations[moduleId]) continue;
       const currentExpiry = existingExpirations[moduleId] ? new Date(existingExpirations[moduleId]) : null;
       const startFrom = currentExpiry && currentExpiry > new Date() ? currentExpiry : new Date();
       nextExpirations[moduleId] = computeExpiryDate(order.billingCycle, startFrom).toISOString();
@@ -130,6 +133,10 @@ async function recordPaidAfterCancel(
 ) {
   const claimed = await zeroOnUniqueClash(prisma.subscriptionOrder.updateMany({ where: { id: order.id, status: "CANCELLED", ...empty }, data: ref }));
   if (claimed.count === 0) return;
+  await tellPaidAfterCancel(order);
+}
+
+async function tellPaidAfterCancel(order: { id: string; tenantId: string; amount: unknown; currency: string }) {
   const company = await prisma.tenant.findUnique({ where: { id: order.tenantId }, select: { name: true } });
   console.warn(`[checkout] order ${order.id} was paid after it was cancelled`);
   await notifySuperAdmins({
@@ -140,13 +147,34 @@ async function recordPaidAfterCancel(
   });
 }
 
+// التفعيل لوحده للطلبات الجديدة بس (تدقيق N2): طلب مدفوع من شهور ممكن يكون اتحل بإيد السوبر أدمن أو اترجعت فلوسه.
+// الأقدم بيفضل PAID والسوبر أدمن بيتبلّغ (jobs/payment-sync.ts) ويفعّله بإيده من "Check payment" أو "Activate"
+export const AUTO_ACTIVATE_DAYS = 30;
+export const autoActivateSince = (now = Date.now()) => new Date(now - AUTO_ACTIVATE_DAYS * 86400_000);
+export const TOO_OLD_TO_ACTIVATE = `paid, but the order is older than ${AUTO_ACTIVATE_DAYS} days - a super admin has to activate it`;
+
+// الطلب بقى PAID: نفعّله. justPaid = إحنا اللي سجّلنا الدفع دلوقتي
+export async function activatePaidOrder(order: { id: string; tenantId: string; amount: unknown; currency: string; createdAt: Date }, justPaid: boolean, manual = false): Promise<{ status: string; gateway?: string }> {
+  if (!manual && order.createdAt < autoActivateSince()) return { status: "PAID", gateway: TOO_OLD_TO_ACTIVATE };
+  const failed = await activateSubscriptionOrder(order.id).then(() => null, (err: Error) => err);
+  const now = await prisma.subscriptionOrder.findUnique({ where: { id: order.id }, select: { status: true } });
+  // السوبر أدمن لغى الطلب بين تسجيل الدفع والتفعيل (تدقيق N8): الفلوس وصلت ولازم يعرف
+  if (now?.status === "CANCELLED") {
+    if (justPaid) await tellPaidAfterCancel(order);
+    return { status: "CANCELLED", gateway: PAID_AFTER_CANCEL };
+  }
+  if (failed) throw failed;
+  return { status: now?.status ?? "ACTIVATED" };
+}
+
 // بنسأل MyFatoorah عن فاتورة الطلب نفسها (برقمها)، ولو اتدفعت: PAID + تفعيل على
 // طول. ده اللي بيشتغل لوحده كل دقيقتين (jobs/payment-sync.ts) ومن زرار
 // "Check payment" في السوبر أدمن - من غير ما يعتمد إن العميل رجع للموقع
-export async function syncOrderPayment(orderId: string) {
+// manual = السوبر أدمن داس "Check payment" بنفسه: بيفعّل مهما كان عمر الطلب
+export async function syncOrderPayment(orderId: string, opts: { manual?: boolean } = {}): Promise<{ status: string; gateway: string }> {
   const order = await prisma.subscriptionOrder.findUnique({ where: { id: orderId } });
   if (!order) throw new Error("Order not found");
-  if (order.paymentProvider === "SKIPCASH") return syncSkipCashOrder(order);
+  if (order.paymentProvider === "SKIPCASH") return syncSkipCashOrder(order, opts.manual);
   if (!order.myFatoorahInvoiceId) return { status: order.status, gateway: "no MyFatoorah invoice on this order" };
   if (order.status === "ACTIVATED") return { status: order.status, gateway: "already handled" };
   const check = await checkPlatformInvoice(order.myFatoorahInvoiceId);
@@ -158,6 +186,7 @@ export async function syncOrderPayment(orderId: string) {
     await recordPaidAfterCancel(order, { myFatoorahPaymentId: null }, { myFatoorahPaymentId: check.paymentId ?? `invoice-${order.myFatoorahInvoiceId}` });
     return { status: order.status, gateway: PAID_AFTER_CANCEL };
   }
+  let justPaid = false;
   if (order.status === "PENDING") {
     // رقم الدفعة unique (تدقيق PAY-01): لو اتستخدم لطلب تاني مانفعّلش
     const claimed = await zeroOnUniqueClash(
@@ -166,18 +195,19 @@ export async function syncOrderPayment(orderId: string) {
         data: { status: "PAID", ...(check.paymentId ? { myFatoorahPaymentId: check.paymentId } : {}) },
       })
     );
+    justPaid = claimed.count === 1;
     if (claimed.count === 0) {
       const now = await prisma.subscriptionOrder.findUnique({ where: { id: order.id }, select: { status: true } });
       if (now?.status !== "PAID") return { status: now?.status ?? order.status, gateway: "payment already used for another order" };
     }
   }
-  await activateSubscriptionOrder(order.id);
-  return { status: "ACTIVATED", gateway: check.status };
+  const r = await activatePaidOrder(order, justPaid, opts.manual);
+  return { status: r.status, gateway: r.gateway ?? check.status };
 }
 
 // SkipCash: بنسأل SkipCash عن دفعة الطلب نفسه (رقمها متخزن عندنا) - المبلغ والعملة ورقم الطلب لازم يطابقوا.
 // الطلب ده بيتنادى من رجوع العميل، والـ webhook، والـ sync كل دقيقتين، وزرار "Check payment" - التفعيل مرة واحدة بس
-async function syncSkipCashOrder(order: NonNullable<Awaited<ReturnType<typeof prisma.subscriptionOrder.findUnique>>>) {
+async function syncSkipCashOrder(order: NonNullable<Awaited<ReturnType<typeof prisma.subscriptionOrder.findUnique>>>, manual?: boolean) {
   if (!order.skipcashPaymentId) return { status: order.status, gateway: "no SkipCash payment on this order" };
   if (order.status === "ACTIVATED") return { status: order.status, gateway: "already handled" };
   const skipcash = container.skipcash;
@@ -194,11 +224,13 @@ async function syncSkipCashOrder(order: NonNullable<Awaited<ReturnType<typeof pr
     await recordPaidAfterCancel(order, { skipcashVisaId: null }, { skipcashVisaId: check.payment.visaId || "paid" });
     return { status: order.status, gateway: PAID_AFTER_CANCEL };
   }
+  let justPaid = false;
   if (order.status === "PENDING") {
-    await prisma.subscriptionOrder.updateMany({ where: { id: order.id, status: "PENDING" }, data: { status: "PAID", skipcashVisaId: check.payment.visaId } });
+    const claimed = await prisma.subscriptionOrder.updateMany({ where: { id: order.id, status: "PENDING" }, data: { status: "PAID", skipcashVisaId: check.payment.visaId || "paid" } });
+    justPaid = claimed.count === 1;
   }
-  await activateSubscriptionOrder(order.id);
-  return { status: "ACTIVATED", gateway: label };
+  const r = await activatePaidOrder(order, justPaid, manual);
+  return { status: r.status, gateway: r.gateway ?? label };
 }
 
 const SKIPCASH_STATUS_LABELS: Record<number, string> = {

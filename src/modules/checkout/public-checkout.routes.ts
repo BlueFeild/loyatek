@@ -2,7 +2,7 @@ import { mayAskGateway } from "../../utils/gateway-check-limit";
 import { Router } from "express";
 import { prisma } from "../../config/db";
 import { checkMyFatoorahPaymentStatus, paymentInvoiceMatch } from "./myfatoorah";
-import { activateSubscriptionOrder, syncOrderPayment } from "./order-activation";
+import { activatePaidOrder, syncOrderPayment } from "./order-activation";
 import { zeroOnUniqueClash } from "../../utils/prisma-errors";
 
 // راوتر عام - العميل بيرجع له من صفحة MyFatoorah بعد الدفع، من غير
@@ -13,9 +13,11 @@ import { zeroOnUniqueClash } from "../../utils/prisma-errors";
 export const publicCheckoutRouter = Router();
 
 // الرد العام فيه الحالة بس (تدقيق SEC-005): قبل كده كان بيرجّع صف الطلب كله (روابط الدفع وأرقام الفواتير)
-function publicOrderView(order: { id: string; status: string; selectedModules: string[]; billingCycle: string; currency: string | null } | null) {
+function publicOrderView(order: { id: string; status: string; selectedModules: string[]; billingCycle: string; currency: string | null; skipcashVisaId: string | null; myFatoorahPaymentId: string | null } | null) {
   if (!order) return null;
-  return { id: order.id, status: order.status, selectedModules: order.selectedModules, billingCycle: order.billingCycle, currency: order.currency };
+  // paidAfterCancel: الفلوس وصلت بس الطلب ملغي - الصفحة لازم تقول كده مش "الخدمات هتتفعّل لوحدها" (تدقيق N7)
+  const paidAfterCancel = order.status === "CANCELLED" && Boolean(order.skipcashVisaId || order.myFatoorahPaymentId);
+  return { id: order.id, status: order.status, paidAfterCancel, selectedModules: order.selectedModules, billingCycle: order.billingCycle, currency: order.currency };
 }
 
 publicCheckoutRouter.get("/orders/:id/status", async (req, res) => {
@@ -24,7 +26,9 @@ publicCheckoutRouter.get("/orders/:id/status", async (req, res) => {
   const fresh = async () => publicOrderView(await prisma.subscriptionOrder.findUnique({ where: { id: order.id } }));
 
   // حد لكل جهاز: بعده بنرجّع الحالة المتسجّلة من غير ما نسأل البوابة (تدقيق PAY-R-13)
-  if (!mayAskGateway(req)) return res.json(publicOrderView(order));
+  // (اللي اتفعّل أو ماعندوش صفحة دفع مابنسألش عنه أصلًا، فمابيتحسبش - تدقيق N6)
+  const asks = order.status !== "ACTIVATED" && Boolean(order.myFatoorahInvoiceId || order.skipcashPaymentId);
+  if (!asks || !mayAskGateway(req, order.id)) return res.json(publicOrderView(order));
 
   const paymentId = typeof req.query.paymentId === "string" ? req.query.paymentId.slice(0, 100) : undefined;
 
@@ -41,7 +45,7 @@ publicCheckoutRouter.get("/orders/:id/status", async (req, res) => {
       );
       if (claimed.count === 1) {
         try {
-          await activateSubscriptionOrder(order.id);
+          await activatePaidOrder(order, true);
         } catch (err) {
           console.warn(`[checkout] auto-activation failed for order ${order.id}: ${(err as Error).message}`);
         }
@@ -53,14 +57,10 @@ publicCheckoutRouter.get("/orders/:id/status", async (req, res) => {
 
   // من غير paymentId (أو الرد مش واضح): نسأل برقم الفاتورة نفسها
   // (الملغي كمان: لو العميل دفع بعد الإلغاء السوبر أدمن لازم يعرف - تدقيق PAY-R-06)
-  if (order.status !== "ACTIVATED") {
-    try {
-      await syncOrderPayment(order.id);
-      return res.json(await fresh());
-    } catch (err) {
-      console.warn(`[checkout] invoice check failed for order ${order.id}: ${(err as Error).message}`);
-    }
+  try {
+    await syncOrderPayment(order.id);
+  } catch (err) {
+    console.warn(`[checkout] invoice check failed for order ${order.id}: ${(err as Error).message}`);
   }
-
-  res.json(publicOrderView(order));
+  res.json(await fresh());
 });

@@ -37,11 +37,24 @@ const TELL_AFTER_MS = 3 * 3600_000;
 
 // اتدفع؟ "unknown" = البوابة مارديتش أو مفاتيح التاجر اتشالت → مانلغيش حاجة ممكن تكون مدفوعة، والتاجر
 // بيتبلّغ (مرة كل أسبوع مش كل دورة) يراجعها بنفسه
-export async function askGateway(o: WaitingPayment, now = new Date()): Promise<"paid" | "unpaid" | "unknown"> {
+//  silent = عدّاد الدورة دي: بوابة شركة علّقت 3 مرات ورا بعض = واقعة، بنعدّي باقي طلبات الشركة للدورة الجاية
+//  بدل ما الشركات التانية تستنى (تدقيق N9). الرد السريع بغلط (رقم قديم مثلًا) مابيتعدّش
+//  tell = false: طلب ملغي أصلًا - مش محتاجين نزعج التاجر إننا ماعرفناش نسأل
+const SLOW_MS = 1000;
+const MAX_SILENT = 3;
+export async function askGateway(o: WaitingPayment, now = new Date(), silent: Map<string, number> = new Map(), tell = true): Promise<"paid" | "unpaid" | "unknown"> {
   // صفحة الدفع مااتفتحتش أصلًا = مفيش دفعة ممكن تكون اتدفعت
   if (!o.myFatoorahInvoiceId) return "unpaid";
+  const key = `${o.tenantId}:${o.paymentMethodType}`;
+  if ((silent.get(key) ?? 0) >= MAX_SILENT) return "unknown";
+  const startedAt = Date.now();
   const check = await verifyTenantGatewayPayment(o.tenantId, { paymentMethodType: o.paymentMethodType, invoiceId: o.myFatoorahInvoiceId }).catch(() => null);
-  if (check && !check.unreachable) return check.paid ? "paid" : "unpaid";
+  if (check && !check.unreachable) {
+    silent.delete(key);
+    return check.paid ? "paid" : "unpaid";
+  }
+  if (Date.now() - startedAt >= SLOW_MS) silent.set(key, (silent.get(key) ?? 0) + 1);
+  if (!tell) return "unknown";
   if (check?.noKeys || now.getTime() - o.createdAt.getTime() > TELL_AFTER_MS) {
     const gateway = o.paymentMethodType === "SKIPCASH" ? "SkipCash" : "MyFatoorah";
     await createNotificationOnce({
@@ -53,4 +66,29 @@ export async function askGateway(o: WaitingPayment, now = new Date()): Promise<"
     });
   }
   return "unknown";
+}
+
+// طلب اتلغى (المهلة خلصت أو التاجر لغاه) والعميل ممكن يكون دفع بعدها من صفحة الدفع اللي كانت مفتوحة (تدقيق N4):
+// MyFatoorah مالهاش webhook عندنا، فبنسأل عن الملغي لمدة 3 أيام من الطلب. أول 6 ساعات كل دورة، وبعدها مرة في الساعة
+// (عشان مانسألش البوابة مئات المرات عن كل طلب). مدفوع → confirm بتسجّل الفلوس وتبلّغ التاجر مرة واحدة
+const RECHECK_HOURS = 3 * 24;
+const EVERY_RUN_HOURS = 6;
+const lastFullRecheck = new Map<string, number>();
+export async function recheckCancelled<T extends WaitingPayment & { id: string }>(
+  label: string,
+  now: Date,
+  fetch: (since: Date, afterId: string) => Promise<T[]>,
+  confirm: (row: T) => Promise<unknown>,
+  silent: Map<string, number> = new Map()
+): Promise<void> {
+  const full = Math.abs(now.getTime() - (lastFullRecheck.get(label) ?? 0)) >= 3600_000;
+  if (full) lastFullRecheck.set(label, now.getTime());
+  const since = new Date(now.getTime() - (full ? RECHECK_HOURS : EVERY_RUN_HOURS) * 3600_000);
+  await forEachPage(
+    (afterId) => fetch(since, afterId),
+    async (o) => {
+      if ((await askGateway(o, now, silent, false)) === "paid") await confirm(o);
+    },
+    label
+  );
 }
