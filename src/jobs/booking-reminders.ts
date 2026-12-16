@@ -3,7 +3,7 @@ import { calendarDateKey, formatCalendarDate } from "../utils/calendarDate";
 import { isValidTimeZone, zonedDateHourToUtc } from "../utils/timezone";
 import { confirmsOnOrder } from "../modules/payment-settings/payment-methods";
 import { getApprovedBookingTemplate, sendBookingTemplate, type TemplateLang } from "../modules/whatsapp/booking-templates";
-import { isShuttingDown } from "../utils/shutdown";
+import { isShuttingDown, trackWork } from "../utils/shutdown";
 import { sendAutoSms, smsAutoService } from "../modules/sms/sms-auto";
 
 // تذكير واتساب تلقائي قبل الميعاد (افتراضيًا 24 ساعة) بالقالب المعتمد
@@ -47,7 +47,7 @@ export async function runBookingReminders(now: Date = new Date()) {
         status: { not: "CANCELLED" },
         date: { gte: new Date(calendarDateKey(from) + "T00:00:00Z"), lte: new Date(calendarDateKey(to) + "T00:00:00Z") },
       },
-      include: { resource: true },
+      include: { resource: { select: { name: true } } }, // من غير صورة الموظف (OPS-R-13)
     });
     for (const b of bookings) {
       // حجز لسه مستني دفع (تحويل/لينك) مايتبعتلوش تذكير لحد ما يتأكد
@@ -92,7 +92,7 @@ export function startBookingReminderScheduler(intervalMs = 5 * 60 * 1000) {
   if (timer || process.env.DISABLE_REMINDERS === "1") return;
   const tick = () =>
     !isShuttingDown() &&
-    runBookingReminders()
+    trackWork(runBookingReminders())
       .then((r) => {
         if (r.sent || r.failed) console.log(`[reminders] sent ${r.sent}, failed ${r.failed}`);
       })

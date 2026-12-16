@@ -87,6 +87,13 @@ class MemoryCampaigns implements CampaignStore {
   async recordOutgoing(m: OutgoingMessage) {
     this.inbox.push(m);
   }
+  past = new Set<OutgoingMessage>();
+  async alreadySent(id: string) {
+    return new Set(this.inbox.filter((m) => m.campaignId === id && m.ok && !this.past.has(m)).map((m) => m.contactPhone));
+  }
+  async newRound(id: string) {
+    for (const m of this.inbox) if (m.campaignId === id) this.past.add(m);
+  }
 }
 
 // واتساب وهمي: بنعدّ النداءات وبنقيس أقصى عدد شغال في نفس الوقت
@@ -194,6 +201,28 @@ describe("CampaignSender", () => {
     await sender.start("t1", "c1");
     await sender.whenIdle();
     expect(store.campaigns.get("c1")).toMatchObject({ status: "SENT", sentCount: 3 });
+  });
+  // OPS-R-06: السيرفر وقف في نص الحملة
+  it("an interrupted campaign continues with the rest only, and the counter includes the first part", async () => {
+    const { store, gateway, sender } = setup();
+    const list = people(6);
+    store.add({ id: "c1", recipients: list, status: "FAILED", sentCount: 4 });
+    for (const r of list.slice(0, 4)) await store.recordOutgoing({ tenantId: "t1", contactPhone: r.phone, contactName: null, body: "x", waMessageId: null, ok: r !== list[0], error: null, campaignId: "c1" });
+    expect(await sender.start("t1", "c1")).toMatchObject({ total: 3 }); // الأول كان فشل = يتبعت تاني
+    await sender.whenIdle();
+    expect(gateway.sends.map((s) => s.to).sort()).toEqual([list[0], list[4], list[5]].map((r) => r.phone).sort());
+    expect(store.campaigns.get("c1")).toMatchObject({ status: "SENT", sentCount: 6 });
+  });
+  it("a new recipient list on the same campaign is a new sending: everyone gets it", async () => {
+    const { store, gateway, sender } = setup();
+    const list = people(3);
+    store.add({ id: "c1", recipients: list });
+    await sender.start("t1", "c1");
+    await sender.whenIdle();
+    Object.assign(store.campaigns.get("c1")!, { status: "DRAFT", sentCount: 0 });
+    await sender.start("t1", "c1");
+    await sender.whenIdle();
+    expect(gateway.sends).toHaveLength(6);
   });
   it("checks happen BEFORE the claim: >1 blank, not approved, no list, not connected, other company", async () => {
     const { store, gateway, sender } = setup();

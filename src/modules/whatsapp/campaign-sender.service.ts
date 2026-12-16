@@ -1,6 +1,7 @@
 import { AppError, NotFoundError, ValidationError } from "../../core/errors";
 import type { CampaignForSend, CampaignStore, CampaignTemplate, MetaConnection } from "./campaign.repository";
 import type { CampaignGateway, SendResult } from "./campaign-gateway";
+import { isShuttingDown, trackWork } from "../../utils/shutdown";
 import { buildSendComponents, renderTemplatePreview, templateVarCount } from "./rich-templates";
 
 export const CAMPAIGN_LIMITS = {
@@ -15,6 +16,9 @@ export const CAMPAIGN_LIMITS = {
 
 // رسالة "مستنيين موافقة ميتا" (الشاشة بتعرض الحملة المجدولة دي كـ "مستنية الموافقة")
 export const WAITING_APPROVAL_NOTE = "WAITING_FOR_META_APPROVAL";
+
+// الإرسال اتقطع في النص (السيرفر اتعاد تشغيله): التاجر بيدوس Send تاني ونكمّل الباقي بس
+export const INTERRUPTED_NOTE = "Sending stopped before it finished. Press Send again to reach only the people who haven't received it yet.";
 
 type Recipient = { phone: string; name: string };
 
@@ -55,11 +59,24 @@ export class CampaignSender {
       throw err;
     }
 
-    const work = this.deliver(conn, { ...campaign, recipients }, plan, skipped)
+    // حملة اتقطعت (أو فشل جزء منها) = نكمّل: اللي وصلتهم مايتبعتلهمش تاني. مسودة / قايمة جديدة = إرسال جديد للكل
+    const resuming = campaign.status === "FAILED" || (campaign.status === "SCHEDULED" && campaign.sentCount > 0);
+    let already = new Set<string>();
+    try {
+      if (resuming) already = await this.store.alreadySent(campaign.id);
+      else await this.store.newRound(campaign.id);
+    } catch (err) {
+      await this.store.release(campaign.id, campaign.status).catch(() => {});
+      throw err;
+    }
+    const left = already.size ? recipients.filter((r) => !already.has(r.phone)) : recipients;
+
+    const work = this.deliver(conn, { ...campaign, recipients: left }, plan, skipped, already.size)
       .catch((err) => console.error(`[whatsapp] campaign ${campaign.id} crashed:`, err))
       .finally(() => this.running.delete(campaign.id));
     this.running.set(campaign.id, work);
-    return { ok: true as const, status: "SENDING" as const, total: recipients.length, skipped };
+    void trackWork(work);
+    return { ok: true as const, status: "SENDING" as const, total: left.length, skipped };
   }
 
   // جدولة: نفس فحوصات الإرسال دلوقتي (عشان التاجر يعرف المشكلة قبل الميعاد مش بعده)
@@ -86,6 +103,8 @@ export class CampaignSender {
   // كل دقيقة (jobs/campaign-scheduler.ts): الحملات اللي جه ميعادها تبدأ. لو فشلت (القالب اترفض،
   // الربط اتشال، كل الناس ألغت الاشتراك) ← FAILED والسبب يبان للتاجر
   async runDue(now = new Date()) {
+    // حملات علّقت في نص الإرسال (أي شركة) - قبل كده كانت بتفضل SENDING لحد ما التاجر يفتح الصفحة
+    await this.expireStale(null).catch((err) => console.warn(`[whatsapp] stale campaigns check failed: ${(err as Error)?.message}`));
     const due = await this.store.dueScheduled(now, this.limits.dueBatch);
     let started = 0;
     let failed = 0;
@@ -133,8 +152,8 @@ export class CampaignSender {
   }
 
   // قبل عرض الحملات: اللي علّقت (السيرفر اتعاد تشغيله وهي بتتبعت) ← FAILED
-  expireStale(tenantId: string) {
-    return this.store.expireStale(tenantId, new Date(Date.now() - this.limits.staleAfterMs), [...this.running.keys()]);
+  expireStale(tenantId: string | null) {
+    return this.store.expireStale(tenantId, new Date(Date.now() - this.limits.staleAfterMs), [...this.running.keys()], INTERRUPTED_NOTE);
   }
 
   // للاختبارات: نستنى كل الحملات اللي بتتبعت تخلص
@@ -178,10 +197,11 @@ export class CampaignSender {
     return { kind: "TEXT", tpl, vars, mediaIds };
   }
 
-  private async deliver(conn: MetaConnection, campaign: CampaignForSend, plan: Plan, skipped: number) {
-    let sent = 0;
+  private async deliver(conn: MetaConnection, campaign: CampaignForSend, plan: Plan, skipped: number, alreadySent = 0) {
+    let sent = alreadySent;
     let failed = 0;
     let done = 0;
+    let stopped = false;
     // تحديثات العدّاد ورا بعض (عشان رقم قديم مايكتبش فوق رقم أحدث)
     let saving: Promise<void> = Promise.resolve();
     const saveProgress = () => {
@@ -190,11 +210,16 @@ export class CampaignSender {
 
     try {
       await runPool(campaign.recipients, this.limits.concurrency, async (r) => {
+        // السيرفر بيتقفل (نشر نسخة جديدة): نقف بين الرسايل والباقي يتكمّل بعدين
+        if (stopped || isShuttingDown()) {
+          stopped = true;
+          return;
+        }
         let ok = false;
         try {
           ok = await this.sendOne(conn, campaign.tenantId, campaign.id, r, plan);
         } catch (err) {
-          console.error(`[whatsapp] campaign ${campaign.id} → ${r.phone}:`, err);
+          console.error(`[whatsapp] campaign ${campaign.id} → …${r.phone.slice(-4)}:`, (err as Error)?.message);
         }
         if (ok) sent++;
         else failed++;
@@ -202,14 +227,17 @@ export class CampaignSender {
       });
     } finally {
       await saving;
-      await this.store.finish(campaign.id, sent === 0 && failed > 0 ? "FAILED" : "SENT", sent, failed, skipped);
+      const status = stopped || (sent === 0 && failed > 0) ? "FAILED" : "SENT";
+      await this.store.finish(campaign.id, status, sent, failed, skipped, stopped ? INTERRUPTED_NOTE : null);
     }
   }
 
   private async sendOne(conn: MetaConnection, tenantId: string, campaignId: string, r: Recipient, plan: Plan): Promise<boolean> {
     if (plan.kind === "VOICE") {
       // واتساب مايسمحش بصوت حر إلا للي كلّم الحساب في آخر 24 ساعة - متوقع إن بعضهم يفشل
-      return (await this.gateway.sendAudio(conn, r.phone, plan.mediaId)).ok;
+      const voice = await this.gateway.sendAudio(conn, r.phone, plan.mediaId);
+      await this.record({ tenantId, campaignId }, r, "🎤 Voice note", voice);
+      return voice.ok;
     }
     const { tpl, vars, mediaIds } = plan;
     const params = vars === 1 ? [String(r.name || "").trim() || "there"] : [];
@@ -217,17 +245,22 @@ export class CampaignSender {
       ? await this.gateway.sendTemplate(conn, r.phone, tpl.name, tpl.language, buildSendComponents(tpl, mediaIds, params))
       : await this.gateway.sendHelloWorld(conn, r.phone);
     // الرسالة بتظهر في Team Inbox كمان (عشان ردود العملاء تبان جنبها)
-    await this.store.recordOutgoing({
-      tenantId,
+    await this.record({ tenantId, campaignId }, r, tpl ? renderTemplatePreview(tpl, params) : "hello_world (Meta test template)", result);
+    return result.ok;
+  }
+
+  // السجل ده هو اللي بيقول مين وصلته الحملة (لو اتقطعت وكمّلناها)
+  private record(c: { tenantId: string; campaignId: string }, r: Recipient, body: string, result: SendResult) {
+    return this.store.recordOutgoing({
+      tenantId: c.tenantId,
       contactPhone: r.phone,
       contactName: r.name || null,
-      body: tpl ? renderTemplatePreview(tpl, params) : "hello_world (Meta test template)",
+      body,
       waMessageId: result.ok ? result.messageId ?? null : null,
       ok: result.ok,
       error: result.ok ? null : result.error ?? null,
-      campaignId,
+      campaignId: c.campaignId,
     });
-    return result.ok;
   }
 }
 

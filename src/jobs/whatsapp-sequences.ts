@@ -1,5 +1,5 @@
 import { container } from "../core/container";
-import { isShuttingDown } from "../utils/shutdown";
+import { isShuttingDown, trackWork } from "../utils/shutdown";
 
 // كل دقيقة: سلاسل رسايل واتساب (اللي خدوا التاج يدخلوا + الرسايل اللي جه ميعادها). DISABLE_WHATSAPP_SEQUENCES=1 يوقفه
 let timer: NodeJS.Timeout | null = null;
@@ -11,8 +11,7 @@ export function startWhatsappSequenceScheduler(intervalMs = 60 * 1000) {
     if (isShuttingDown()) return;
     if (busy) return;
     busy = true;
-    container.sequenceService
-      .runDue()
+    trackWork(container.sequenceService.runDue())
       .then((r) => {
         if (r.enrolled || r.sent || r.stopped || r.failed) console.log(`[whatsapp] sequences: ${r.enrolled} joined, ${r.sent} sent, ${r.stopped} stopped, ${r.failed} failed`);
       })

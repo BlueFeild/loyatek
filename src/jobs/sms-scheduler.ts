@@ -1,5 +1,5 @@
 import { smsService } from "../modules/sms/sms.module";
-import { isShuttingDown } from "../utils/shutdown";
+import { isShuttingDown, trackWork } from "../utils/shutdown";
 
 // كل دقيقة: حملات الـ SMS المجدولة اللي جه ميعادها بتبدأ (+ الحملات اللي وقفت في النص بترجع رصيدها).
 // DISABLE_SMS_SCHEDULER=1 يوقفه، SMS_SCHEDULER_INTERVAL_MS يغيّر المدة
@@ -12,8 +12,7 @@ export function startSmsScheduler(intervalMs = 60 * 1000) {
     if (isShuttingDown()) return;
     if (busy) return;
     busy = true;
-    smsService
-      .runDue()
+    trackWork(smsService.runDue())
       .then((r) => {
         if (r.started || r.failed) console.log(`[sms] scheduled campaigns: ${r.started} started, ${r.failed} failed`);
       })

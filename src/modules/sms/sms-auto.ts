@@ -43,6 +43,8 @@ export interface AutoSmsInput {
   ref?: string | null;
 }
 
+type AutoMessage = { id: string; tenantId: string; to: string; body: string; segments: number; provider: string; event: AutoEvent; ref: string | null };
+
 export interface AutoSettingsStore {
   get(tenantId: string): Promise<{ lang: AutoLang; rules: AutoRules }>;
   save(tenantId: string, data: { lang: AutoLang; rules: AutoRules }): Promise<void>;
@@ -50,6 +52,8 @@ export interface AutoSettingsStore {
   alreadySent(tenantId: string, event: AutoEvent, ref: string): Promise<boolean>;
   createMessage(m: { id: string; tenantId: string; to: string; body: string; segments: number; provider: string; event: AutoEvent; ref: string | null }): Promise<void>;
   finishMessage(id: string, data: { status: "SENT" | "FAILED"; providerId?: string | null; error?: string | null }): Promise<void>;
+  // زي createMessage بس false لو نفس الحدث اتبعت خلاص (ذرّي). اختياري في الاختبارات
+  reserveMessage?(m: AutoMessage & { ref: string }): Promise<boolean>;
 }
 
 export class PrismaAutoSettingsStore implements AutoSettingsStore {
@@ -75,6 +79,18 @@ export class PrismaAutoSettingsStore implements AutoSettingsStore {
   async alreadySent(tenantId: string, event: AutoEvent, ref: string) {
     const n = await prisma.smsMessage.count({ where: { tenantId, autoEvent: event, autoRef: ref, status: { in: ["QUEUED", "SENT", "DELIVERED"] } } });
     return n > 0;
+  }
+  // الفحص + الحجز في خطوة واحدة تحت قفل: حدثين في نفس اللحظة = رسالة واحدة (PRD-R-16)
+  async reserveMessage(m: AutoMessage & { ref: string }) {
+    return prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`sms-auto:${m.tenantId}:${m.event}:${m.ref}`}))`;
+      const n = await tx.smsMessage.count({ where: { tenantId: m.tenantId, autoEvent: m.event, autoRef: m.ref, status: { in: ["QUEUED", "SENT", "DELIVERED"] } } });
+      if (n > 0) return false;
+      await tx.smsMessage.create({
+        data: { id: m.id, tenantId: m.tenantId, to: m.to, body: m.body, segments: m.segments, status: "QUEUED", provider: m.provider, autoEvent: m.event, autoRef: m.ref },
+      });
+      return true;
+    });
   }
   async createMessage(m: { id: string; tenantId: string; to: string; body: string; segments: number; provider: string; event: AutoEvent; ref: string | null }) {
     await prisma.smsMessage.create({
@@ -135,7 +151,13 @@ export class SmsAutoService {
     const segments = (await this.unitCounter(tenantId))(to, Math.max(1, countSegments(body).segments));
     const id = randomUUID();
     if (!(await this.ledger.spend(tenantId, segments, { reason: "SEND", refId: id, note: `Automatic: ${event}` }))) return "no_balance";
-    await this.settingsStore.createMessage({ id, tenantId, to, body, segments, provider: provider.name, event, ref });
+    const message = { id, tenantId, to, body, segments, provider: provider.name, event, ref };
+    if (ref && this.settingsStore.reserveMessage) {
+      if (!(await this.settingsStore.reserveMessage({ ...message, ref }))) {
+        await this.ledger.adjust(tenantId, segments, { reason: "REFUND", refId: id, note: "Automatic SMS already sent" });
+        return "duplicate";
+      }
+    } else await this.settingsStore.createMessage(message);
     const sender = (await this.ledger.account(tenantId)).senderName;
     const res = await provider.send({ to, body, sender }).catch((err) => ({ ok: false, error: String((err as Error)?.message ?? err) }) as const);
     if (res.ok) {

@@ -1,5 +1,5 @@
 import { container } from "../core/container";
-import { isShuttingDown } from "../utils/shutdown";
+import { isShuttingDown, trackWork } from "../utils/shutdown";
 
 // تذكير قبل العروض (خدمة التذاكر) كل 5 دقايق - DISABLE_SEAT_REMINDERS=1 يقفله.
 // كل طلب بياخد تذكير واحد بس (reminderSentAt بيتحجز الأول قبل الإرسال)
@@ -12,8 +12,7 @@ export function startSeatReminderScheduler(intervalMs = 5 * 60 * 1000) {
     if (isShuttingDown()) return;
     if (busy) return;
     busy = true;
-    container.seats
-      .runReminders()
+    trackWork(container.seats.runReminders())
       .then((sent) => {
         if (sent) console.log(`[tickets] reminders sent: ${sent}`);
       })

@@ -23,7 +23,7 @@ export interface WhatsappAnalytics {
 const AI = new Set(["ai"]);
 const BOT = new Set(["bot", "bot-fallback"]);
 const TEAM = new Set(["text", "app"]);
-const CAMPAIGN = new Set(["campaign"]);
+const CAMPAIGN = new Set(["campaign", "campaign_past"]);
 
 const pct = (n: number, d: number) => (d > 0 ? Math.round((n / d) * 1000) / 10 : 0);
 

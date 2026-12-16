@@ -216,7 +216,8 @@ export class PrismaSmsStore implements SmsStore {
   }
 
   async sentPhonesForCampaign(campaignId: string) {
-    const rows = await prisma.smsMessage.findMany({ where: { campaignId, status: { in: ["SENT", "DELIVERED"] } }, select: { to: true } });
+    // QUEUED بعد ما الإرسال وقف = مش معروف وصلت ولا لأ (السيرفر وقع وهي عند المزوّد): مابتتبعتش تاني (PRD-R-16)
+    const rows = await prisma.smsMessage.findMany({ where: { campaignId, status: { in: ["QUEUED", "SENT", "DELIVERED"] } }, select: { to: true } });
     return new Set(rows.map((r) => r.to));
   }
 
