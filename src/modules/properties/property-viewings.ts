@@ -84,6 +84,8 @@ export const publicViewingSchema = z
     time: hhmm,
     message: z.string().trim().max(1000).nullable().optional(),
     website: z.string().max(200).optional(),
+    // توكن تأكيد رقم الواتساب (لو التاجر طالبه على صفحة العقارات)
+    waLoginToken: z.string().max(2000).optional(),
   })
   .strict();
 

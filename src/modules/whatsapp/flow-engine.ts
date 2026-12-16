@@ -36,7 +36,7 @@ export const flowInputSchema = z.object({
   startNodeId: nodeId,
   nodes: z.array(flowNodeSchema).min(1).max(FLOW_LIMITS.maxNodes),
   // شغال فين: واتساب و/أو رسايل انستجرام و/أو ماسنجر
-  channels: z.array(z.enum(FLOW_CHANNELS)).min(1, "Choose where the flow runs").default(["whatsapp"]),
+  channels: z.array(z.enum(FLOW_CHANNELS)).min(1, "Choose where the flow runs").max(10).default(["whatsapp"]),
 });
 export type FlowInput = z.infer<typeof flowInputSchema>;
 

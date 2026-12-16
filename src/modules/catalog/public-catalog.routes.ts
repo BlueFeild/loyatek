@@ -16,6 +16,7 @@ import { clientIp } from "../../utils/visitor-country";
 const menuOrderLimiter = new SlidingWindowLimiter(envNumber("MENU_ORDERS_PER_10MIN", 20), 10 * 60_000);
 import { publicMenuItem } from "./menu-pricing";
 import { payerView } from "../../utils/payer-view";
+import { publicMenuSettings } from "../../utils/public-settings";
 import { promoCodes } from "../promo/promo.wiring";
 import { assertWaLogin, needsWaLogin } from "../wa-login/wa-login-pages";
 
@@ -41,8 +42,8 @@ publicCatalogRouter.get("/:slug/settings", async (req, res) => {
   const settings = await getOrCreateCatalogSettings(tenant.id);
   // طرق الدفع اللي العميل يختار منها (من غير اللينكات نفسها)
   const paymentMethods = await getPublicPaymentMethods(tenant.id);
-  // إيميل التاجر ورقم واتساب المطبخ وقوالب الرسايل ماتطلعش للعامة
-  const { merchantEmail: _e, kitchenWhatsapp: _k, waMerchantTemplate: _m, waCustomerTemplate: _c, posLink: _p, openingHours, ordersPausedUntil: _pu, timezone: _tz, ...publicSettings } = settings;
+  // الحقول المكتوبة في القايمة بس بتطلع للعامة (أي عمود جديد في الجدول مايتسربش لوحده)
+  const publicSettings = publicMenuSettings(settings);
   // بياخد طلبات دلوقتي؟ (مقفول / إيقاف مؤقت + إمتى يفتح)
   const openState = await catalogOpenState(settings);
   // الأسعار متخزنة بالدولار - المنيو بيعرضها بعملة الشركة بالسعر ده
@@ -50,7 +51,7 @@ publicCatalogRouter.get("/:slug/settings", async (req, res) => {
   const currency = isCurrencyCode(tenant.displayCurrency) ? tenant.displayCurrency : "USD";
   // فيه أكواد خصم شغالة؟ → شاشة الطلب تعرض خانة "عندك كود خصم؟"
   const promoCodesOn = await promoCodes.hasLive(tenant.id, "menu");
-  res.json({ ...publicSettings, cateringVisible: false, openingHours, openState, brandNameFromTenant: tenant.name, paymentMethods, currency, rate: rateFor(currency, rates), promoCodes: promoCodesOn, whatsappLogin: { required: await needsWaLogin(tenant, "menu") } });
+  res.json({ ...publicSettings, cateringVisible: false, openState, brandNameFromTenant: tenant.name, paymentMethods, currency, rate: rateFor(currency, rates), promoCodes: promoCodesOn, whatsappLogin: { required: await needsWaLogin(tenant, "menu") } });
 });
 
 publicCatalogRouter.get("/:slug/categories", async (req, res) => {
@@ -76,8 +77,8 @@ const createOrderSchema = z.object({
   // فاضي = مااختارش ترابيزة (بنرفض بس لو Dine-in ومافيش ترابيزة، برسالة واضحة)
   tableLabel: z.string().trim().max(40).optional().transform((v) => v || undefined),
   readyTime: z.number().int().optional(),
-  customerName: z.string().min(1),
-  customerPhone: z.string().min(1),
+  customerName: z.string().trim().min(1).max(100),
+  customerPhone: z.string().trim().min(1).max(30),
   // حد معقول للطلب الواحد (قبل كده الكمية كانت مفتوحة) - تدقيق COM-07
   items: z.array(z.object({ menuItemId: z.string().uuid(), quantity: z.number().int().positive().max(99), options: pickedOptionsSchema.optional(), people: z.number().int().positive().max(10000).optional() })).min(1).max(60),
   // ميعاد المناسبة (لو فيه باكدج كاترينج) بتوقيت المحل

@@ -3,10 +3,14 @@ import { prisma } from "../../config/db";
 import { isModuleLive } from "../../utils/platform-config";
 import { linkVisible, recordClick, recordView, shouldCountView, tenantIdForPage } from "./linktree-extras";
 import { clientIp } from "../../utils/visitor-country";
+import { SlidingWindowLimiter } from "../../utils/rate-limit";
 
 // راوتر عام بالكامل - أي حد يقدر يفتح صفحة الينكتري من غير حساب،
 // بالظبط زي منطق الكتالوج والحجز العامين
 export const publicLinktreeRouter = Router();
+
+// كام ضغطة من نفس الجهاز على نفس الرابط بتتحسب كل 10 دقايق
+const clickLimiter = new SlidingWindowLimiter(5, 10 * 60_000);
 
 // الاسم القصير (handle) أو اسم الشركة (اللينك القديم يفضل شغال)
 async function findTenantBySlug(slug: string) {
@@ -56,7 +60,8 @@ publicLinktreeRouter.post("/:slug/click/:linkId", async (req, res) => {
   const link = await prisma.linktreeLink.findFirst({ where: { id: req.params.linkId, tenantId: tenant.id } });
   if (!link || !linkVisible(link)) return res.status(404).json({ error: "Link not found" });
 
-  await recordClick(tenant.id, link.id);
+  // نفس الجهاز يضغط نفس الرابط كتير = بنرد عادي بس الرقم مابيتنفخش (SEC-R-17)
+  if (!clickLimiter.hit(`${link.id}:${clientIp(req)}`)) await recordClick(tenant.id, link.id);
   res.json({ ok: true });
 });
 
@@ -80,7 +85,7 @@ publicLinktreeRouter.get("/:slug/files/:linkId", async (req, res) => {
   });
   if (!link || !link.file || !linkVisible(link)) return res.status(404).json({ error: "File not found" });
 
-  await recordClick(tenant.id, link.id);
+  if (!clickLimiter.hit(`${link.id}:${clientIp(req)}`)) await recordClick(tenant.id, link.id);
   res.setHeader("Content-Type", link.file.mimeType);
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("Content-Disposition", `attachment; filename="${(link.fileName ?? "file").replace(/[^\w.\- ]/g, "_")}"`);

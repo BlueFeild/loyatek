@@ -14,17 +14,20 @@ import { calendarDateKey, parseCalendarDate, todayKeyInTimezone } from "../../ut
 import { getRates, isCurrencyCode, rateFor } from "../../utils/money";
 import { discountedServicePrices, publicServicePricing } from "./service-pricing";
 import { zodMessage } from "../../utils/validation";
-import { isOfferedStart } from "./slot-times";
+import { bookingDurationMin, isOfferedStart } from "./slot-times";
 import { customerCancelBooking, customerRescheduleBooking, viewManagedBooking } from "./booking-manage.service";
 import { readBookingManageToken } from "./booking-manage-link";
 import { AppError } from "../../core/errors";
 import { SlidingWindowLimiter, envNumber } from "../../utils/rate-limit";
 import { clientIp } from "../../utils/visitor-country";
 import { payerView } from "../../utils/payer-view";
+import { publicBookingSettings } from "../../utils/public-settings";
 import { promoCodes } from "../promo/promo.wiring";
 
 // حد للحجوزات العامة لكل جهاز (تدقيق COM-02): قبل كده أي حد كان يقدر يحجز كل المواعيد بسكريبت
 const bookingLimiter = new SlidingWindowLimiter(envNumber("PUBLIC_BOOKINGS_PER_10MIN", 10), 10 * 60_000);
+// كل المحاولات (حتى الغلط) قبل فحص البيانات - حد أوسع عشان العميل اللي بيصلّح الفورم مايتقفلش (OPS-R-01)
+const bookingTryLimiter = new SlidingWindowLimiter(envNumber("PUBLIC_BOOKING_TRIES_PER_10MIN", 60), 10 * 60_000);
 
 // راوتر عام بالكامل - العميل بيحجز موعد من غير حساب ولا تسجيل دخول،
 // بالظبط زي منطق الكتالوج العام، والعزل بين الشركات بيتم عن طريق الـ slug
@@ -46,8 +49,8 @@ publicBookingRouter.get("/:slug/settings", async (req, res) => {
   const settings = await getOrCreateSettings(tenant.id);
   // طرق الدفع اللي العميل يختار منها (من غير اللينكات نفسها)
   const paymentMethods = await getPublicPaymentMethods(tenant.id);
-  // بيانات التاجر الخاصة (رقمه وإيميله ورسالة إشعاره) ماتطلعش للعامة
-  const { merchantWhatsapp: _w, merchantEmail: _e, waMerchantTemplate: _t, serviceDiscounts: _d, ...publicSettings } = settings;
+  // الحقول المكتوبة في القايمة بس بتطلع للعامة (أي عمود جديد في الجدول مايتسربش لوحده)
+  const publicSettings = publicBookingSettings(settings);
   // مبلغ الحجز متخزن بالدولار - الصفحة بتعرضه بعملة الشركة بالسعر ده
   const rates = await getRates();
   const currency = isCurrencyCode(tenant.displayCurrency) ? tenant.displayCurrency : "USD";
@@ -100,12 +103,12 @@ function servicesFromQuery(raw: unknown): string[] | undefined {
 
 const createBookingSchema = z.object({
   resourceId: z.string().uuid(),
-  customerName: z.string().min(2),
-  customerPhone: z.string().min(4),
-  date: z.string(),
+  customerName: z.string().trim().min(2).max(100),
+  customerPhone: z.string().trim().min(4).max(30),
+  date: z.string().max(40),
   hour: z.number().int().min(0).max(23),
   minute: z.number().int().min(0).max(59).optional(),
-  note: z.string().optional(),
+  note: z.string().max(1000).optional(),
   paymentMethodId: z.string().max(64).optional(),
   // إيميل العميل (اختياري) - فاضي أو إيميل صحيح
   customerEmail: z.union([z.literal(""), z.string().trim().email().max(200)]).optional(),
@@ -119,6 +122,7 @@ const createBookingSchema = z.object({
 });
 
 publicBookingRouter.post("/:slug/bookings", async (req, res) => {
+  if (bookingTryLimiter.hit(clientIp(req))) return res.status(429).json({ error: "Too many bookings from this device — please wait a few minutes.", code: "RATE_LIMITED" });
   const tenant = await findTenantBySlug(req.params.slug);
   if (!tenant) return res.status(404).json({ error: "Booking page not found" });
 
@@ -145,8 +149,8 @@ publicBookingRouter.post("/:slug/bookings", async (req, res) => {
   if (day && calendarDateKey(day) < todayKeyInTimezone(bookingSettings.timezone)) {
     return res.status(400).json({ error: "This day has already passed — please pick another day." });
   }
-  // الساعة لازم تكون من ساعات الشغل (قبل كده ينفع تحجز 3 الفجر من صفحة الحجز العامة)
-  if (day && !isOfferedStart(bookingSettings, calendarDateKey(day), parsed.data.hour, parsed.data.minute ?? 0)) {
+  // الزيارة كلها (بمدة الخدمات) لازم تكون جوه ساعات الشغل (قبل كده ينفع تحجز 3 الفجر من صفحة الحجز العامة)
+  if (day && !isOfferedStart(bookingSettings, calendarDateKey(day), parsed.data.hour, parsed.data.minute ?? 0, bookingDurationMin(bookingSettings, parsed.data.services))) {
     return res.status(400).json({ error: "This time isn't available — please pick one of the times shown." });
   }
 
@@ -205,7 +209,7 @@ publicBookingRouter.get("/:slug/bookings/:id/payment-status", async (req, res) =
 // كان بيشوف اسمه وإيميله وملاحظاته وروابط الدفع. محدش في الواجهة بيستخدمه → اتقفل (تدقيق أمني 2026-11-23)
 // --- العميل بيغيّر / بيلغي حجزه من اللينك (booking-manage.service.ts) ---
 const manageLimiter = new SlidingWindowLimiter(envNumber("PUBLIC_BOOKING_CHANGES_PER_10MIN", 30), 10 * 60_000);
-const manageMoveSchema = z.object({ date: z.string(), hour: z.number().int().min(0).max(23), minute: z.number().int().min(0).max(59).default(0) });
+const manageMoveSchema = z.object({ date: z.string().max(40), hour: z.number().int().min(0).max(23), minute: z.number().int().min(0).max(59).default(0) });
 
 function manageError(res: import("express").Response, err: unknown) {
   if (err instanceof AppError) return res.status(err.status).json({ error: err.message, code: err.code });
@@ -236,9 +240,9 @@ publicBookingRouter.post("/:slug/manage/:token/cancel", async (req, res) => {
 publicBookingRouter.post("/:slug/manage/:token/reschedule", async (req, res) => {
   const tenant = await findTenantBySlug(req.params.slug);
   if (!tenant) return res.status(404).json({ error: "Booking page not found" });
+  if (manageLimiter.hit(clientIp(req))) return res.status(429).json({ error: "Too many changes from this device — please wait a few minutes.", code: "RATE_LIMITED" });
   const parsed = manageMoveSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: zodMessage(parsed.error) });
-  if (manageLimiter.hit(clientIp(req))) return res.status(429).json({ error: "Too many changes from this device — please wait a few minutes.", code: "RATE_LIMITED" });
   try {
     res.json(await customerRescheduleBooking(tenant.id, req.params.token, parsed.data));
   } catch (err) {

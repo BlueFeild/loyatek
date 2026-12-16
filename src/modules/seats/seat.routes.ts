@@ -123,15 +123,8 @@ async function business(tenantId: string) {
 }
 
 // كام حجز مؤقت لكل IP في 10 دقايق (يمنع حد يقفل القاعة كلها بسكربت)
-const holdHits = new Map<string, number[]>();
-function tooManyHolds(ip: string) {
-  const now = Date.now();
-  const list = (holdHits.get(ip) ?? []).filter((t) => now - t < 10 * 60_000);
-  list.push(now);
-  holdHits.set(ip, list);
-  if (holdHits.size > 5000) holdHits.clear();
-  return list.length > 30;
-}
+const holdLimiter = new SlidingWindowLimiter(30, 10 * 60_000);
+const tooManyHolds = (ip: string) => holdLimiter.hit(ip);
 
 publicSeatsRouter.get("/tickets/:code", async (req, res) => {
   const t = await svc().ticket(req.params.code);

@@ -5,6 +5,7 @@ import { requireAuth, requireRole } from "../../middleware/auth";
 import { requireModule } from "../../middleware/module-access";
 import { AppError } from "../../core/errors";
 import { PropertiesService, type ImageBytes } from "./properties.service";
+import { SlidingWindowLimiter } from "../../utils/rate-limit";
 import { clientIp } from "../../utils/visitor-country";
 import {
   createListingSchema,
@@ -129,15 +130,8 @@ propertiesRouter.post("/viewings/:id/whatsapp", staff, async (req, res) => {
 // ================= الصفحة العامة =================
 // استفسارات لكل IP في 10 دقايق (يمنع سبام بسكربت)
 const INQUIRY_LIMIT = Number(process.env.PROPERTY_INQUIRY_LIMIT) || 10;
-const inquiryHits = new Map<string, number[]>();
-function tooManyInquiries(ip: string) {
-  const now = Date.now();
-  const list = (inquiryHits.get(ip) ?? []).filter((t) => now - t < 10 * 60_000);
-  list.push(now);
-  inquiryHits.set(ip, list);
-  if (inquiryHits.size > 5000) inquiryHits.clear();
-  return list.length > INQUIRY_LIMIT;
-}
+const inquiryLimiter = new SlidingWindowLimiter(INQUIRY_LIMIT, 10 * 60_000);
+const tooManyInquiries = (ip: string) => inquiryLimiter.hit(ip);
 
 publicPropertiesRouter.get("/:slug", async (req, res) => {
   const page = await service.publicPage(req.params.slug);
@@ -163,8 +157,10 @@ publicPropertiesRouter.get("/:slug/listings/:id/viewing-slots", async (req, res)
 });
 publicPropertiesRouter.post("/:slug/listings/:id/viewings", async (req, res) => {
   if (tooManyInquiries(clientIp(req))) return res.status(429).json({ error: "Too many messages — please wait a few minutes.", code: "RATE_LIMITED" });
-  const input = parse(publicViewingSchema, req.body);
+  const { waLoginToken, ...input } = parse(publicViewingSchema, req.body);
   if (input.website && input.website.trim()) return res.status(201).json({ ok: true });
+  // نفس شرط الاستفسار: التاجر طالب تأكيد رقم الواتساب (تدقيق SEC-R-06)
+  await assertWaLoginBySlug(req.params.slug, "properties", waLoginToken, input.phone);
   res.status(201).json(await service.requestViewing(req.params.slug, id(req), input));
 });
 publicPropertiesRouter.get("/:slug/photos/:photoId", async (req, res) => {

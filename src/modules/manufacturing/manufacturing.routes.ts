@@ -26,7 +26,7 @@ manufacturingRouter.get("/boms", async (req, res) => {
 
 const createBomSchema = z.object({
   productName: z.string().min(1),
-  components: z.array(z.object({ itemId: z.string().uuid(), quantityUsed: z.number().int().positive() })).min(1),
+  components: z.array(z.object({ itemId: z.string().uuid(), quantityUsed: z.number().int().positive() })).min(1).max(500),
 });
 
 manufacturingRouter.post("/boms", requireRole("OWNER", "ADMIN", "MANAGER"), async (req, res) => {

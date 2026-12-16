@@ -90,7 +90,12 @@ export async function updateSettings(tenantId: string, data: UpdateSettingsInput
 // services = الخدمات اللي العميل اختارها (مدتها بتحدد الميعاد فاضي ولا لأ)، excludeBookingId = لما بنغيّر ميعاد
 // حجز موجود (ميعاده القديم مايعتبرش مشغول عليه هو)
 export async function getAvailableSlots(tenantId: string, resourceId: string, date: string | Date, opts: { services?: string[]; durationMin?: number; excludeBookingId?: string } = {}) {
-  const settings = await getOrCreateSettings(tenantId);
+  // من غير اللوجو والغلاف وباقي صور الصفحة (OPS-R-13)
+  const settings =
+    (await prisma.bookingSettings.findUnique({
+      where: { tenantId },
+      select: { openHour: true, closeHour: true, disabledHours: true, weeklyHours: true, holidays: true, slotDurationMin: true, services: true, serviceDetails: true, timezone: true },
+    })) ?? (await getOrCreateSettings(tenantId));
   const dayStart = requireCalendarDate(date);
   const taken = await takenRanges(tenantId, resourceId, dayStart, opts.excludeBookingId);
   const key = calendarDateKey(dayStart);
@@ -148,6 +153,8 @@ function requireCalendarDate(value: string | Date) {
   return day;
 }
 
+const metaUnreachable = (r: { ok: boolean; error?: string } | null | undefined) => Boolean(r && !r.ok && r.error?.startsWith("Could not reach Meta"));
+
 // خطوات "تأكيد" الحجز الحقيقية - واتساب + إشعار داخلي. بتتنفّذ فورًا
 // لو الدفع مش مفعّل، أو بس بعد ما الدفع يتأكد فعليًا لو مفعّل - عشان
 // التاجر ميتاكدش من حجز حد لسه ما دفعش
@@ -201,17 +208,18 @@ async function runBookingConfirmationSideEffects(
       const phone = digits(booking.customerPhone);
       // 1) القالب المعتمد (بيوصل لأي رقم). 2) لو لسه مش معتمد: رسالة التاجر
       // كنص حر (بتوصل بس جوه نافذة الـ24 ساعة). 3) آخر حل: hello_world
+      // ميتا مابتردش: مانجرّبش الباقي (العميل واقف مستني، والرسالة ممكن تكون وصلت فعلًا) - PRD-R-11
       let result = await sendBookingTemplate(tenantId, "BOOKING_CONFIRMATION", lang, phone, templateValues, booking.customerName);
-      if (!result?.ok) result = await sendText(phone, withExtras(renderMessageTemplate(bookingSettings.waTemplate, allVars), bookingSettings.waTemplate), booking.customerName);
-      if (!result.ok) result = await sendWhatsappTestMessage(waSettings.metaAccessToken!, waSettings.metaPhoneNumberId!, phone);
-      whatsappConfirmationSent = result.ok;
+      if (!result?.ok && !metaUnreachable(result)) result = await sendText(phone, withExtras(renderMessageTemplate(bookingSettings.waTemplate, allVars), bookingSettings.waTemplate), booking.customerName);
+      if (result && !result.ok && !metaUnreachable(result)) result = await sendWhatsappTestMessage(waSettings.metaAccessToken!, waSettings.metaPhoneNumberId!, phone);
+      whatsappConfirmationSent = Boolean(result?.ok);
     }
     // إشعار واتساب للتاجر نفسه (رقمه هو) بكل حجز جديد: القالب المعتمد
     // BOOKING_MERCHANT_ALERT لو موجود، وإلا نص حر (جوه نافذة الـ24 ساعة بس)
     if (waReady && digits(bookingSettings.merchantWhatsapp)) {
       const to = digits(bookingSettings.merchantWhatsapp);
       let result = await sendBookingTemplate(tenantId, "BOOKING_MERCHANT_ALERT", lang, to, templateValues);
-      if (!result?.ok && bookingSettings.waMerchantTemplate.trim()) result = await sendText(to, renderMessageTemplate(bookingSettings.waMerchantTemplate, allVars));
+      if (!result?.ok && !metaUnreachable(result) && bookingSettings.waMerchantTemplate.trim()) result = await sendText(to, renderMessageTemplate(bookingSettings.waMerchantTemplate, allVars));
       if (result && !result.ok) console.warn(`[booking] merchant WhatsApp notification not delivered for tenant ${tenantId}: ${result.error}`);
     }
   } catch {
@@ -247,7 +255,7 @@ async function runBookingConfirmationSideEffects(
     title: "New booking confirmed",
     body: `${booking.customerName} booked ${resourceName} on ${formatCalendarDate(booking.date)} at ${vars.time}`,
     link: "/booking",
-  });
+  }).catch((err) => console.warn(`[booking] notification not saved: ${(err as Error)?.message}`)); // الحجز اتحفظ خلاص
 
   return whatsappConfirmationSent;
 }

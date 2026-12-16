@@ -80,6 +80,11 @@ import { AI_COSTS } from "./modules/ai/ai-pricing";
 import { adminSmsPricingRouter, publicSmsRatesRouter } from "./modules/sms/sms-pricing.routes";
 import { visitorCountry } from "./utils/visitor-country";
 import { hideInternalErrors, securityHeaders } from "./middleware/security-headers";
+import { jsonBody } from "./middleware/json-body";
+import "./utils/zod-guard";
+import { devOrigins } from "./utils/dev-origins";
+import { databaseReady } from "./utils/readiness";
+import { randomUUID } from "crypto";
 
 export const app = express();
 
@@ -90,7 +95,7 @@ app.use(hideInternalErrors);
 // CORS مقيّد لدومينات معروفة بس - مش أي موقع في العالم. لو محتاجة
 // تضيفي دومين جديد (زي دومين مخصّص لعميل)، ضيفيه في متغير البيئة
 // ALLOWED_ORIGINS (مفصول بفاصلة) بدل ما تفتحيه للجميع
-const defaultOrigins = ["http://localhost:5173", "http://localhost:4173"];
+const defaultOrigins = devOrigins();
 const envOrigins = (process.env.ALLOWED_ORIGINS ?? "").split(",").map((o) => o.trim()).filter(Boolean);
 const allowedOrigins = [...defaultOrigins, ...envOrigins];
 
@@ -111,21 +116,17 @@ const strictCors = cors({
   credentials: true,
 });
 app.use((req, res, next) => (req.path.startsWith("/api/public/website/") || /^\/api\/public\/translations\/[^/]+\/website$/.test(req.path) ? openCors(req, res, next) : strictCors(req, res, next)));
-// حد أعلى مرفوع عشان يستوعب الصور المرفوعة كـ base64 (لوجو، صور أصناف، غلاف فئات...)
-// نسخة خام من الطلب - لازمة للتأكد من توقيع Meta على webhook الواتساب
-const keepRawBody = (req: unknown, _res: unknown, buf: Buffer) => {
-  (req as { rawBody?: Buffer }).rawBody = buf;
-};
-const jsonParser = express.json({ limit: "10mb", verify: keepRawBody });
-// رفع ملفات Link-in-Bio لحد 20MB - بالـ base64 بيكبروا حوالي الثلث، فالحد ده
-// للمسار ده بس. وقوالب واتساب برضه (فيديو الرأس لحد 16MB)
-const bigJsonParser = express.json({ limit: "30mb" });
-const BIG_JSON_PATHS = new Set(["/api/linktree/links/file", "/api/whatsapp/templates"]);
-app.use((req, res, next) =>
-  req.method === "POST" && BIG_JSON_PATHS.has(req.path) ? bigJsonParser(req, res, next) : jsonParser(req, res, next)
-);
+// حد الحجم حسب المسار: الصفحات العامة والدخول 100KB، الداشبورد 10MB (صور base64) - التفاصيل في json-body.ts
+app.use(jsonBody);
 
+// السيرفر نفسه شغال؟ خفيف ومابيسألش قاعدة البيانات عن قصد: لو القاعدة وقعت ثواني Railway مايعيدش تشغيل السيرفر
 app.get("/health", (_req, res) => res.json({ status: "ok" }));
+// جاهز يخدم فعلًا (قاعدة البيانات بترد خلال ثانيتين)؟ للمراقبة - مش لإعادة التشغيل (OPS-R-11)
+app.get("/health/ready", async (_req, res) => {
+  const database = await databaseReady();
+  res.set("Cache-Control", "no-store");
+  res.status(database ? 200 : 503).json({ status: database ? "ok" : "unavailable", database, version: process.env.RAILWAY_GIT_COMMIT_SHA?.slice(0, 7) ?? null });
+});
 
 // كل موديول جديد (Accounting, HR, CRM, Procurement...) هيتضاف هنا
 // بنفس النمط: router منفصل + requireAuth + requireRole حسب الحاجة
@@ -285,6 +286,8 @@ app.use((err: any, req: express.Request, res: express.Response, _next: express.N
   // أخطاء Prisma المعروفة = غلطة في البيانات اللي اتبعتت، مش عطل في السيرفر (تدقيق ERP-14)
   const known = prismaErrorResponse(err);
   if (known) return res.status(known.status).json(known.body);
-  console.error(`[error] ${req.method} ${req.originalUrl}:`, err?.stack ?? err);
-  res.status(500).json({ error: "Internal server error" });
+  // رقم قصير بيظهر للمستخدم وفي اللوج (عشان نلاقي العطل بسرعة). من غير الـ query: ممكن يكون فيه توكنات
+  const errorId = randomUUID().slice(0, 8);
+  console.error(`[error] ${errorId} ${req.method} ${req.originalUrl.split("?")[0]}:`, err?.stack ?? err);
+  res.status(500).json({ error: "Internal server error", errorId });
 });

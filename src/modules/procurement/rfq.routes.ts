@@ -30,7 +30,8 @@ const createRfqSchema = z.object({
         rating: z.number().min(0).max(5),
       })
     )
-    .min(1),
+    .min(1)
+    .max(500),
 });
 
 // إنشاء طلب عروض أسعار جديد مع عروض المورّدين المرتبطة بيه دفعة واحدة

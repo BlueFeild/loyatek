@@ -88,11 +88,14 @@ export function slotTimes(settings: SlotSettings, dateKey: string, taken: TakenR
 }
 
 // هل البداية دي واحدة من المواعيد اللي بتظهر (للحماية: الصفحة العامة مابتقبلش 3:17 الفجر)
-export function isOfferedStart(settings: SlotSettings, dateKey: string, hour: number, minute: number) {
+// durationMin = مدة الزيارة: لازم تخلص قبل القفل وماتعديش على الاستراحة (PRD-R-03)
+export function isOfferedStart(settings: SlotSettings, dateKey: string, hour: number, minute: number, durationMin = 0) {
   const range = dayRange(settings, dateKey);
   if (!range) return false;
   const s = hour * 60 + minute;
   if (s < range.open * 60 || s >= range.close * 60 || settings.disabledHours.includes(hour)) return false;
+  const mine = { start: s, end: s + durationMin };
+  if (mine.end > range.close * 60 || settings.disabledHours.some((h) => overlaps(mine, { start: h * 60, end: h * 60 + 60 }))) return false;
   return (s - range.open * 60) % slotStepMin(settings) === 0;
 }
 
