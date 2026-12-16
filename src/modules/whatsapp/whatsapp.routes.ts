@@ -3,7 +3,7 @@ import { markConversationRead, unreadByPhone, unreadSummary } from "./inbox-aler
 import { customerCard } from "./customer-card";
 import crypto from "crypto";
 import { z } from "zod";
-import * as XLSX from "xlsx";
+import { readSheet, SHEET_LIMITS } from "./safe-sheet";
 import { prisma } from "../../config/db";
 import { requireAuth, requireRole } from "../../middleware/auth";
 import { requireModule } from "../../middleware/module-access";
@@ -710,8 +710,14 @@ whatsappRouter.get("/campaigns", async (req, res) => {
   const byId = new Map(counts.map((c) => [c.id, c]));
   // جمهور بالتاجز: العدد = المشتركين اللي عليهم التاجز دلوقتي
   const tagCounts = new Map<string, number>();
+  // نفس التاجز في كذا حملة = عدّة واحدة (OPS-R-15)
+  const byAudience = new Map<string, number>();
   for (const c of campaigns) {
-    if (c.audienceTags.length > 0) tagCounts.set(c.id, (await container.contactBookService.audienceCount(tenantId, c.audienceTags, c.audienceMatch === "all" ? "all" : "any")).count);
+    if (c.audienceTags.length === 0) continue;
+    const match = c.audienceMatch === "all" ? "all" : "any";
+    const key = JSON.stringify([match, [...c.audienceTags].sort()]);
+    if (!byAudience.has(key)) byAudience.set(key, (await container.contactBookService.audienceCount(tenantId, c.audienceTags, match)).count);
+    tagCounts.set(c.id, byAudience.get(key)!);
   }
   res.json(
     campaigns.map((c) => ({
@@ -782,7 +788,7 @@ whatsappRouter.post("/campaigns/voice", requireRole("OWNER", "ADMIN", "MANAGER")
 // اسمه Name/اسم (بأي حروف كبيرة/صغيرة)، ولو ملقاش أعمدة بالاسم ده
 // بياخد أول عمودين في الشيت. الأرقام دي هي اللي هتتبعتلها الحملة فعليًا
 const uploadRecipientsSchema = z.object({
-  fileBase64: z.string().min(1),
+  fileBase64: z.string().min(1).max(SHEET_LIMITS.maxBase64, "The file is too big — up to 5 MB."),
 });
 
 whatsappRouter.post("/campaigns/:id/recipients/upload", requireRole("OWNER", "ADMIN", "MANAGER"), async (req, res) => {
@@ -793,15 +799,9 @@ whatsappRouter.post("/campaigns/:id/recipients/upload", requireRole("OWNER", "AD
   if (!campaign) return res.status(404).json({ error: "Campaign not found" });
   if (campaign.status === "SENDING") return res.status(409).json({ error: "This campaign is being sent right now — wait until it finishes." });
 
-  let rows: any[];
-  try {
-    const buffer = Buffer.from(parsed.data.fileBase64, "base64");
-    const workbook = XLSX.read(buffer, { type: "buffer" });
-    const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
-    rows = XLSX.utils.sheet_to_json(firstSheet, { defval: "" });
-  } catch {
-    return res.status(400).json({ error: "Couldn't read this file — please upload a valid Excel (.xlsx) file" });
-  }
+  const file = await readSheet(parsed.data.fileBase64);
+  if (!file) return res.status(400).json({ error: "Couldn't read this file — please upload a valid Excel (.xlsx) file" });
+  const rows: any[] = file.rows;
 
   if (rows.length === 0) return res.status(400).json({ error: "The file has no rows" });
 

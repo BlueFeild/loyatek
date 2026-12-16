@@ -34,7 +34,7 @@ export class CampaignAudienceService {
     let parsed: ParsedAudience;
     if (input.mode === "numbers") parsed = parseTypedNumbers(input.text ?? "");
     else if (input.mode === "file") {
-      const r = parseAudienceFile(input.fileBase64 ?? "");
+      const r = await parseAudienceFile(input.fileBase64 ?? "");
       if (!r) throw new ValidationError("Couldn't read this file — please upload an Excel (.xlsx) or CSV file.");
       parsed = r;
     } else {

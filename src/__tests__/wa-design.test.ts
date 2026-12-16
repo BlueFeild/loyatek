@@ -82,12 +82,12 @@ describe("campaign audience", () => {
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rows), "S");
     return Buffer.from(XLSX.write(wb, { type: "buffer", bookType: type })).toString("base64");
   };
-  it("reads Excel and CSV with headers in both languages, and files without headers", () => {
-    const en = parseAudienceFile(file([["Name", "Phone"], ["Sara", 97455551234], ["Dup", "+97455551234"], ["Bad", "12"]]))!;
+  it("reads Excel and CSV with headers in both languages, and files without headers", async () => {
+    const en = (await parseAudienceFile(file([["Name", "Phone"], ["Sara", 97455551234], ["Dup", "+97455551234"], ["Bad", "12"]])))!;
     expect(en.people).toEqual([{ phone: "97455551234", name: "Sara" }]);
     expect(en).toMatchObject({ found: 3, duplicates: 1, invalid: 1 });
-    expect(parseAudienceFile(file([["الاسم", "رقم الجوال"], ["عمر", "97455550001"]]))!.people).toEqual([{ phone: "97455550001", name: "عمر" }]);
-    expect(parseAudienceFile(file([["97455550001", "Omar"], ["97455550002", "Mona"]], "csv"))!.people).toEqual([
+    expect((await parseAudienceFile(file([["الاسم", "رقم الجوال"], ["عمر", "97455550001"]])))!.people).toEqual([{ phone: "97455550001", name: "عمر" }]);
+    expect((await parseAudienceFile(file([["97455550001", "Omar"], ["97455550002", "Mona"]], "csv")))!.people).toEqual([
       { phone: "97455550001", name: "Omar" },
       { phone: "97455550002", name: "Mona" },
     ]);
