@@ -112,3 +112,23 @@ export function unlimitedModules(tenant: { isPlatformOwner?: boolean; subscribed
   const exp = (tenant.moduleExpirations as Record<string, string> | null) ?? {};
   return modules.filter((m) => tenant.subscribedModules.includes(m) && !exp[m]);
 }
+
+// 2026-12-19 (قرار هبة): خدمات "إضافة" لا تُشترى إلا مع خدمتها الأساسية.
+// الكاترينج والبوفيه = إضافة على المنيو (catalog). الشرط وقت الشراء فقط:
+// الشركات اللي معاها كاترينج من غير منيو النهارده بتفضل شغالة لحد ما اشتراكها يخلص (التجديد بيطلب المنيو).
+export const ADDON_OF: Partial<Record<ModuleId, ModuleId>> = { catering: "catalog" };
+
+export function addonProblem(tenant: TenantLike, modules: string[], now: Date = new Date()): { error: string; code: string; module: string; requires: string } | null {
+  if (tenant.isPlatformOwner) return null;
+  for (const m of modules) {
+    const base = ADDON_OF[m as ModuleId];
+    if (!base || modules.includes(base) || isModuleActive(tenant, base, now)) continue;
+    return {
+      error: m === "catering" ? "Catering is an add-on of Digital Menu & Orders. Add the menu too." : `${MODULE_NAMES[m as ModuleId] ?? m} is an add-on of ${MODULE_NAMES[base] ?? base}. Add it too.`,
+      code: "ADDON_NEEDS_BASE",
+      module: m,
+      requires: base,
+    };
+  }
+  return null;
+}

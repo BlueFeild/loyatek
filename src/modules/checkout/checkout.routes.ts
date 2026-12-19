@@ -10,7 +10,7 @@ import { fixSmsHome } from "../sms/sms-pricing.service";
 import { getAiCreditPackPricing, getRegionalPricing, getSmsPackPricing, isModuleLive, pricingForCycle } from "../../utils/platform-config";
 import { findPack, SMS_CUSTOM_PACK } from "../sms/sms-packs";
 import { visitorCountry } from "../../utils/visitor-country";
-import { ALL_MODULES, MODULE_NAMES, normalizeModules, unlimitedModules } from "../../utils/modules";
+import { ALL_MODULES, MODULE_NAMES, addonProblem, normalizeModules, unlimitedModules } from "../../utils/modules";
 
 // المبلغ بخانات العملة (KWD/BHD/OMR/JOD = 3) + نفس المبلغ بالدولار للتقارير
 function orderMoney(amount: number, pricing: { currency: string; usdRate: number }) {
@@ -72,6 +72,8 @@ checkoutRouter.post("/quote", async (req, res) => {
   if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten() });
   const tenant = await prisma.tenant.findUnique({ where: { id: req.auth!.tenantId } });
   if (!tenant) return res.status(404).json({ error: "Tenant not found" });
+  const addon = addonProblem(tenant, parsed.data.selectedModules);
+  if (addon) return res.status(400).json(addon);
   const unlimited = alreadyUnlimited(tenant, parsed.data.selectedModules);
   if (unlimited) return res.status(409).json(unlimited);
   const pricing = await getRegionalPricing(visitorCountry(req, parsed.data.country).country);
@@ -94,6 +96,8 @@ checkoutRouter.post("/orders", requireRole("OWNER", "ADMIN"), limitOrders, async
   const pricing = await getRegionalPricing(visitorCountry(req, country).country);
   const tenant = await prisma.tenant.findUnique({ where: { id: req.auth!.tenantId } });
   if (!tenant) return res.status(404).json({ error: "Tenant not found" });
+  const addon = addonProblem(tenant, selectedModules);
+  if (addon) return res.status(400).json(addon);
   const unlimited = alreadyUnlimited(tenant, selectedModules);
   if (unlimited) return res.status(409).json(unlimited);
   const quote = quoteFor(tenant, selectedModules, billingCycle, pricing);
@@ -134,6 +138,9 @@ checkoutRouter.post("/extra-company-orders", requireRole("OWNER"), limitOrders, 
   const { provider } = checkoutProvider();
   if (provider === "SKIPCASH" && !validCheckoutPhone(phone)) return res.status(400).json(PHONE_REQUIRED);
   const selectedModules = Array.from(new Set(parsed.data.selectedModules));
+  // شركة جديدة مفيهاش خدمات: الإضافة (الكاترينج) لازم معاها خدمتها الأساسية في نفس الطلب
+  const addon = addonProblem({ subscribedModules: [], moduleExpirations: {} } as never, selectedModules);
+  if (addon) return res.status(400).json(addon);
   // الدولة من السيرفر (الـ IP)، مش اللي الصفحة بعتتها
   const pricing = await getRegionalPricing(visitorCountry(req, country).country);
   const money = await moneyForProvider(orderMoney(extraCompanyAmount(selectedModules, billingCycle, pricingForCycle(pricing, billingCycle)), pricing), provider);
