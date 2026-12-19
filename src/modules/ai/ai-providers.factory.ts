@@ -12,6 +12,8 @@ import type { VoiceGenerator } from "./voice-types";
 import { FakeVoiceGenerator, GeminiVoiceGenerator } from "./voice-generators";
 import { AnthropicIdeaGenerator, FakeIdeaGenerator, GeminiIdeaGenerator } from "./idea-generators";
 import { AnthropicAgentResponder, FakeAgentResponder, GeminiAgentResponder } from "./agent-responders";
+import { OpenAiAccountAuditor, OpenAiAgentResponder, OpenAiCopyGenerator, OpenAiIdeaGenerator, OpenAiImageGenerator } from "./openai-providers";
+import { FallbackAccountAuditor, FallbackAgentResponder, FallbackCopyGenerator, FallbackIdeaGenerator, FallbackImageGenerator } from "./ai-fallback";
 
 export interface AiProviders {
   copy: CopyGenerator | null;
@@ -26,7 +28,7 @@ export interface AiProviders {
 }
 
 // اختيار المزوّدين من Railway Variables:
-// AI_PROVIDER = anthropic | gemini | fake (fake للتجارب المحلية بس) - للكتابة والتحليل.
+// AI_PROVIDER = anthropic | gemini | openai | fake (fake للتجارب المحلية بس) - للكتابة والتحليل.
 // من غيره: Claude لو ANTHROPIC_API_KEY موجود، وإلا Gemini لو GEMINI_API_KEY موجود.
 // الصور والفيديو: Gemini بس (Claude مابيعملش صور/فيديو)
 export function makeAiProviders(env: NodeJS.ProcessEnv = process.env): AiProviders {
@@ -36,16 +38,38 @@ export function makeAiProviders(env: NodeJS.ProcessEnv = process.env): AiProvide
   }
   const hasClaude = Boolean(env.ANTHROPIC_API_KEY?.trim());
   const hasGemini = Boolean(env.GEMINI_API_KEY?.trim());
-  const textProvider = provider === "anthropic" ? (hasClaude ? "anthropic" : null) : provider === "gemini" ? (hasGemini ? "gemini" : null) : hasClaude ? "anthropic" : hasGemini ? "gemini" : null;
+  const hasOpenAi = Boolean(env.OPENAI_API_KEY?.trim());
+  const textProvider =
+    provider === "anthropic" ? (hasClaude ? "anthropic" : null)
+    : provider === "gemini" ? (hasGemini ? "gemini" : null)
+    : provider === "openai" ? (hasOpenAi ? "openai" : null)
+    : hasClaude ? "anthropic" : hasGemini ? "gemini" : hasOpenAi ? "openai" : null;
+
+  // مزوّد احتياطي: OpenAI لو مفتاحه موجود والأساسي مش OpenAI، وإلا Gemini لو الأساسي OpenAI
+  const backup = textProvider && textProvider !== "openai" && hasOpenAi ? "openai" : textProvider === "openai" && hasGemini ? "gemini" : null;
+
+  type Kit = { copy: CopyGenerator; auditor: AccountAuditor; agent: AgentResponder; ideas: IdeaGenerator };
+  const kit = (p: string | null): Kit | null =>
+    p === "anthropic" ? { copy: new AnthropicCopyGenerator(), auditor: new AnthropicAccountAuditor(), agent: new AnthropicAgentResponder(), ideas: new AnthropicIdeaGenerator() }
+    : p === "gemini" ? { copy: new GeminiCopyGenerator(), auditor: new GeminiAccountAuditor(), agent: new GeminiAgentResponder(), ideas: new GeminiIdeaGenerator() }
+    : p === "openai" ? { copy: new OpenAiCopyGenerator(), auditor: new OpenAiAccountAuditor(), agent: new OpenAiAgentResponder(), ideas: new OpenAiIdeaGenerator() }
+    : null;
+  const main = kit(textProvider);
+  const spare = kit(backup);
+
+  // الصور: Gemini أولًا ولو وقع OpenAI (gpt-image)؛ لو مفيش غير OpenAI يبقى هو. الفيديو والصوت: Gemini بس
+  const openaiFirst = provider === "openai" || !hasGemini;
+  const imageMain: ImageGenerator | null = openaiFirst ? (hasOpenAi ? new OpenAiImageGenerator() : null) : new GeminiImageGenerator();
+  const imageSpare: ImageGenerator | null = openaiFirst ? (hasOpenAi && hasGemini ? new GeminiImageGenerator() : null) : hasOpenAi ? new OpenAiImageGenerator() : null;
 
   return {
-    copy: textProvider === "anthropic" ? new AnthropicCopyGenerator() : textProvider === "gemini" ? new GeminiCopyGenerator() : null,
-    auditor: textProvider === "anthropic" ? new AnthropicAccountAuditor() : textProvider === "gemini" ? new GeminiAccountAuditor() : null,
-    image: hasGemini ? new GeminiImageGenerator() : null,
+    copy: main ? (spare ? new FallbackCopyGenerator(main.copy, spare.copy) : main.copy) : null,
+    auditor: main ? (spare ? new FallbackAccountAuditor(main.auditor, spare.auditor) : main.auditor) : null,
+    agent: main ? (spare ? new FallbackAgentResponder(main.agent, spare.agent) : main.agent) : null,
+    ideas: main ? (spare ? new FallbackIdeaGenerator(main.ideas, spare.ideas) : main.ideas) : null,
+    image: imageMain ? (imageSpare ? new FallbackImageGenerator(imageMain, imageSpare) : imageMain) : null,
     video: hasGemini ? new GeminiVideoGenerator() : null,
     voice: hasGemini ? new GeminiVoiceGenerator() : null,
-    agent: textProvider === "anthropic" ? new AnthropicAgentResponder() : textProvider === "gemini" ? new GeminiAgentResponder() : null,
-    ideas: textProvider === "anthropic" ? new AnthropicIdeaGenerator() : textProvider === "gemini" ? new GeminiIdeaGenerator() : null,
   };
 }
 
