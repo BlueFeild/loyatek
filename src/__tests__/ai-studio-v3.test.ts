@@ -7,7 +7,7 @@ import { VideoStudioService } from "../modules/ai/video-studio.service";
 import { VoiceStudioService } from "../modules/ai/voice-studio.service";
 import { PromptEnhancerService } from "../modules/ai/prompt-enhancer.service";
 import { FakeVoiceGenerator, GeminiVoiceGenerator } from "../modules/ai/voice-generators";
-import { toPlayableAudio, voiceBriefSchema } from "../modules/ai/voice-types";
+import { buildVoicePrompt, cleanSpokenText, toPlayableAudio, voiceBriefSchema } from "../modules/ai/voice-types";
 import { FakeImageGenerator, FakeVideoGenerator } from "../modules/ai/fake-media-providers";
 import { FakeCopyGenerator } from "../modules/ai/fake-copy-generator";
 import { copyBriefSchema } from "../modules/ai/copy-generator";
@@ -118,5 +118,21 @@ describe("improve my description", () => {
     const t = buildBrandContext({ name: "x", about: "", audience: "Families", keywords: "fresh", tone: "friendly", dialect: "qatari", logoDataUrl: null, colors: [], links: {} }, []);
     expect(t).toContain("Families");
     expect(t).toContain("fresh");
+  });
+});
+
+describe("voice-over reads only the script (2026-12-19)", () => {
+  it("drops a lead-in line and quotes, keeps normal text", () => {
+    expect(cleanSpokenText("Here is your voice-over script: Book your visit today.")).toBe("Book your visit today.");
+    expect(cleanSpokenText("إليك النص: احجز موعدك اليوم")).toBe("احجز موعدك اليوم");
+    expect(cleanSpokenText("“Fresh coffee every morning.”")).toBe("Fresh coffee every morning.");
+    expect(cleanSpokenText("Our offer: two for one")).toBe("Our offer: two for one");
+  });
+  it("prompt tells the model to say nothing but the transcript; English voices exist", () => {
+    const p = buildVoicePrompt(voiceBriefSchema.parse({ text: "Here's the script: Hello Doha", voice: "british_male" }));
+    expect(p).toContain("Say ONLY the transcript");
+    expect(p).toContain("<<<\nHello Doha\n>>>");
+    expect(p).toContain("British English");
+    for (const v of ["english_male", "british_female", "british_male", "english_female"]) expect(voiceBriefSchema.safeParse({ text: "Hello there", voice: v }).success).toBe(true);
   });
 });

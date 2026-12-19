@@ -5,7 +5,8 @@ import { prisma } from "../../config/db";
 import { getOrCreateWalletSettings } from "./wallet.service";
 import { isModuleLive } from "../../utils/platform-config";
 import { loadGoogleWalletConfig } from "./google-wallet.service";
-import { createGooglePassLink, publicBaseUrl } from "./wallet-pass.service";
+import { createGooglePassLink, heroInputFor, publicBaseUrl } from "./wallet-pass.service";
+import { heroVersion, renderHeroPng } from "./hero-image";
 import { solidColorPng } from "./png";
 import { zodMessage } from "../../utils/validation";
 import { readWalletCardToken, walletCardToken, walletCardView } from "./wallet-card";
@@ -70,6 +71,27 @@ publicWalletRouter.get("/:slug/card/:token", async (req, res) => {
   }
   res.set("Cache-Control", "no-store");
   res.json({ ...card, googleWalletUrl, appleWallet: appleWallet().enabled() });
+});
+
+// صورة الـ hero العريضة لبطاقة Google Wallet (الأختام بألوان البطاقة) - Google بيجيبها من هنا.
+// نفس حماية "كارتي" (توكن HMAC)، والـ ETag بيتغيّر مع الرصيد
+publicWalletRouter.get("/:slug/card/:token/hero.png", async (req, res) => {
+  const tenant = await findTenantBySlug(req.params.slug);
+  if (!tenant) return res.status(404).end();
+  const id = readWalletCardToken(req.params.token);
+  const customer = id ? await prisma.walletCustomer.findFirst({ where: { id, tenantId: tenant.id } }) : null;
+  if (!customer) return res.status(404).end();
+  const [settings, rewards] = await Promise.all([
+    getOrCreateWalletSettings(tenant.id),
+    prisma.walletReward.count({ where: { tenantId: tenant.id, customerId: customer.id, status: "AVAILABLE" } }),
+  ]);
+  const input = heroInputFor(settings, customer, rewards);
+  const etag = `"${heroVersion(input)}"`;
+  res.setHeader("ETag", etag);
+  res.setHeader("Cache-Control", "public, max-age=300");
+  if (req.headers["if-none-match"] === etag) return res.status(304).end();
+  res.setHeader("Content-Type", "image/png");
+  res.send(renderHeroPng(input));
 });
 
 // "Add to Apple Wallet": ملف .pkpass موقّع للعميل صاحب اللينك (نفس حماية صفحة "كارتي")

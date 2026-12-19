@@ -108,6 +108,8 @@ export type PassExtras = {
   tierBenefits: string | null;
   next: { name: string; remaining: number } | null;
   code: string | null; // رمز العضوية تحت الـ QR
+  memberSince?: string | null; // تاريخ الانضمام YYYY-MM-DD
+  heroUrl?: string | null; // صورة عريضة بالأختام (بتتغير مع الرصيد عن طريق ?v=)
 };
 
 export function buildLoyaltyObjectState(args: {
@@ -126,9 +128,14 @@ export function buildLoyaltyObjectState(args: {
   const modules: { id: string; header: string; body: string }[] = [];
   if (x?.tierName) modules.push({ id: "tier", header: ar ? "المستوى" : "Level", body: x.tierBenefits ? `${x.tierName}: ${x.tierBenefits}` : x.tierName });
   if (x?.next) modules.push({ id: "nextTier", header: ar ? "المستوى التالي" : "Next level", body: ar ? `${x.next.name}، باقي ${x.next.remaining}` : `${x.next.name}, ${x.next.remaining} to go` });
+  if (x?.memberSince) modules.push({ id: "since", header: ar ? "عضو منذ" : "Member since", body: x.memberSince });
   const state: Record<string, unknown> = {
     state: "ACTIVE",
     loyaltyPoints: { label: x?.unit ?? "Stamps", balance: { string: x?.balanceText ?? `${args.balance} / ${args.stampCount}` } },
+    ...(x?.tierName ? { secondaryLoyaltyPoints: { label: ar ? "المستوى" : "Level", balance: { string: x.tierName } } } : {}),
+    ...(x?.heroUrl
+      ? { heroImage: { sourceUri: { uri: x.heroUrl }, contentDescription: { defaultValue: { language: ar ? "ar" : "en-US", value: x.balanceText } } } }
+      : {}),
     textModulesData: [
       ...(ar
         ? args.availableRewards > 0
@@ -175,7 +182,7 @@ export function buildLoyaltyObjectState(args: {
 export function buildLoyaltyObject(args: {
   issuerId: string;
   tenantId: string;
-  customer: { id: string; name: string; phone: string; memberCode: string; balance: number };
+  customer: { id: string; name: string; phone: string; memberCode: string; balance: number; displayCode?: string | null };
   stampCount: number;
   rewardText: string;
   availableRewards: number;
@@ -185,7 +192,8 @@ export function buildLoyaltyObject(args: {
   return {
     id: objectIdFor(args, args.customer.id),
     classId: classIdFor(args, args.tenantId),
-    accountId: args.customer.phone,
+    // رمز العضوية المقروء (VIP-10001) زي بطاقات شركات الطيران، ولو مش موجود الموبايل
+    accountId: args.customer.displayCode || args.customer.phone,
     accountName: args.customer.name,
     // الـ QR اللي الموظف بيعمله scan - هو memberCode بالظبط
     barcode: { type: "QR_CODE", value: args.customer.memberCode, ...(args.extras?.code ? { alternateText: args.extras.code } : {}) },

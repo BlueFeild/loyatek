@@ -6,6 +6,7 @@ import { countSegments } from "./sms-text";
 export const AUTO_EVENTS = [
   "booking_confirmed",
   "booking_reminder",
+  "booking_cancelled",
   "order_ready",
   "store_shipped",
   "ticket_confirmed",
@@ -30,6 +31,7 @@ export const AUTO_TEXT_MAX = 480;
 export const AUTO_PLACEHOLDERS: Record<AutoEvent, string[]> = {
   booking_confirmed: ["name", "business", "date", "time", "link"],
   booking_reminder: ["name", "business", "date", "time"],
+  booking_cancelled: ["name", "business", "date", "time", "link"],
   order_ready: ["name", "business", "number"],
   store_shipped: ["name", "business", "number", "link"],
   ticket_confirmed: ["name", "event", "date", "time", "seats", "link"],
@@ -46,6 +48,10 @@ export const AUTO_DEFAULT_TEXTS: Record<AutoEvent, Record<AutoLang, string>> = {
   booking_reminder: {
     en: "Reminder: {name}, your appointment at {business} is {date} at {time}. See you!",
     ar: "تذكير {name}: موعدك في {business} يوم {date} الساعة {time}",
+  },
+  booking_cancelled: {
+    en: "{name}, your appointment at {business} on {date} {time} was cancelled. Book again: {link}",
+    ar: "{name}، تم إلغاء موعدك في {business} يوم {date} {time}. للحجز من جديد: {link}",
   },
   order_ready: {
     en: "{name}, your order {number} at {business} is ready!",

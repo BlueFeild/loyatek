@@ -6,6 +6,7 @@ import {
   GoogleRequester,
   buildLoyaltyClass,
   buildLoyaltyObject,
+  buildLoyaltyObjectState,
   buildSaveToWalletUrl,
   ensureLoyaltyClass,
   loadGoogleWalletConfig,
@@ -13,6 +14,7 @@ import {
   upsertLoyaltyObject,
 } from "../modules/wallet/google-wallet.service";
 import { solidColorPng } from "../modules/wallet/png";
+import { renderHeroPng, heroVersion, HERO_W, HERO_H } from "../modules/wallet/hero-image";
 
 describe("computeStamp", () => {
   it("adds one stamp without a reward before the target", () => {
@@ -164,5 +166,40 @@ describe("default logo", () => {
     expect(png.subarray(0, 8)).toEqual(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
     expect(png.readUInt32BE(16)).toBe(64);
     expect(png.readUInt32BE(20)).toBe(64);
+  });
+});
+
+describe("Google Wallet card like the big brands", () => {
+  const base = {
+    issuerId: "123",
+    tenantId: "t1",
+    customer: { id: "c1", name: "Mona", phone: "+201000000000", memberCode: "m".repeat(32), balance: 3, displayCode: "VIP-10001" },
+    stampCount: 5,
+    rewardText: "Free coffee",
+    availableRewards: 0,
+  };
+  const extras = { lang: "en" as const, engine: "stamp", unit: "Stamps", balanceText: "3 / 5", tierName: "Gold", tierBenefits: null, next: null, code: "VIP-10001", memberSince: "2026-12-01", heroUrl: "https://api.x/api/public/wallet/cafe/card/tok/hero.png?v=abc" };
+  it("uses the readable member code as the account id, with the phone as fallback", () => {
+    expect((buildLoyaltyObject(base) as any).accountId).toBe("VIP-10001");
+    expect((buildLoyaltyObject({ ...base, customer: { ...base.customer, displayCode: null } }) as any).accountId).toBe("+201000000000");
+  });
+  it("adds the hero image, the level row and member since", () => {
+    const obj: any = buildLoyaltyObject({ ...base, extras });
+    expect(obj.heroImage.sourceUri.uri).toBe(extras.heroUrl);
+    expect(obj.secondaryLoyaltyPoints).toEqual({ label: "Level", balance: { string: "Gold" } });
+    expect(obj.textModulesData.find((m: any) => m.id === "since").body).toBe("2026-12-01");
+  });
+  it("sends the hero in every balance patch", () => {
+    const st: any = buildLoyaltyObjectState({ balance: 4, stampCount: 5, rewardText: "x", availableRewards: 0, extras: { ...extras, heroUrl: "https://a/h.png?v=2" } });
+    expect(st.heroImage.sourceUri.uri).toBe("https://a/h.png?v=2");
+  });
+  it("draws a real PNG of the right size and changes when the balance changes", () => {
+    const input = { bg: "#082F49", accent: "#38BDF8", engine: "stamp", balance: 3, stampCount: 9, rewardReady: false, progress: null };
+    const png = renderHeroPng(input);
+    expect(png.subarray(1, 4).toString("ascii")).toBe("PNG");
+    expect(png.readUInt32BE(16)).toBe(HERO_W);
+    expect(png.readUInt32BE(20)).toBe(HERO_H);
+    expect(heroVersion(input)).not.toBe(heroVersion({ ...input, balance: 4 }));
+    expect(renderHeroPng({ ...input, engine: "points", progress: 0.4 }).length).toBeGreaterThan(100);
   });
 });

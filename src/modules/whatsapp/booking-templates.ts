@@ -10,7 +10,7 @@ import {
 
 // قوالب الحجز الجاهزة اللي بتتبعت لـ Meta تتعتمد (UTILITY). بعد الاعتماد
 // الرسايل دي بتوصل لأي رقم - من غير شرط إن العميل كلّم البيزنس آخر 24 ساعة
-export const BOOKING_TEMPLATE_PURPOSES = ["BOOKING_CONFIRMATION", "BOOKING_MERCHANT_ALERT", "BOOKING_REMINDER"] as const;
+export const BOOKING_TEMPLATE_PURPOSES = ["BOOKING_CONFIRMATION", "BOOKING_MERCHANT_ALERT", "BOOKING_REMINDER", "BOOKING_CANCELLED"] as const;
 export type BookingTemplatePurpose = (typeof BOOKING_TEMPLATE_PURPOSES)[number];
 export const ORDER_TEMPLATE_PURPOSES = ["ORDER_RECEIVED", "ORDER_READY"] as const;
 export type OrderTemplatePurpose = (typeof ORDER_TEMPLATE_PURPOSES)[number];
@@ -133,6 +133,30 @@ Need to change it? Simply reply to this message. See you soon!`,
 لو حابب تغيّره، رد على هذه الرسالة. في انتظارك!`,
     },
     example: ["Fatima", "Glow Salon", "Haircut & Styling", "17/10/2026", "16:00", "Sara"],
+  },
+  // لما التاجر يلغي الحجز من لوحة التحكم (2026-12-19) - مع لينك صفحة الحجز عشان يحجز تاني
+  BOOKING_CANCELLED: {
+    name: "bf_booking_cancelled",
+    params: ["customer_name", "business", "date", "time", "book_link"],
+    body: {
+      en: `Booking cancelled ❌
+
+Hi {{1}},
+We're sorry, your appointment at {{2}} on {{3}} at {{4}} has been cancelled.
+
+To book a new time, please visit: {{5}}
+
+We apologise for any inconvenience.`,
+      ar: `تم إلغاء الحجز ❌
+
+مرحبًا {{1}}،
+نعتذر، فقد تم إلغاء موعدك في {{2}} يوم {{3}} الساعة {{4}}.
+
+لحجز موعد جديد، يُرجى زيارة: {{5}}
+
+نعتذر عن أي إزعاج.`,
+    },
+    example: ["Fatima", "Glow Salon", "17/10/2026", "16:00", "https://digital.blue-field.co/book/glow-salon"],
   },
 };
 

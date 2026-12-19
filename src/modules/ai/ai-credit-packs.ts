@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { CreditLedger } from "./ai-subscription";
 
 // باقات نقاط الذكاء الاصطناعي الإضافية (2026-12-04): التاجر بيشتري نقاط زيادة من غير ما يغيّر اشتراكه.
-// السعر بالدولار ومن السيرفر بس (platform_settings.aiCreditPacks، فاضية = الافتراضي ده)
+// 2026-12-19: الافتراضي 150/$15، 400/$35، 1000/$79 (العميل يأكد، والسوبر أدمن يقدر يغيّرها). السعر بالدولار ومن السيرفر بس (platform_settings.aiCreditPacks، فاضية = الافتراضي ده)
 export interface AiCreditPack {
   id: string;
   credits: number;
@@ -10,9 +10,9 @@ export interface AiCreditPack {
 }
 
 export const DEFAULT_AI_CREDIT_PACKS: AiCreditPack[] = [
-  { id: "c100", credits: 100, priceUsd: 9 },
-  { id: "c500", credits: 500, priceUsd: 39 },
-  { id: "c1500", credits: 1500, priceUsd: 99 },
+  { id: "c150", credits: 150, priceUsd: 15 },
+  { id: "c400", credits: 400, priceUsd: 35 },
+  { id: "c1000", credits: 1000, priceUsd: 79 },
 ];
 
 export const aiCreditPacksSchema = z

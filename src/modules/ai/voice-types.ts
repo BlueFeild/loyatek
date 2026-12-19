@@ -9,6 +9,9 @@ export const VOICES = {
   egyptian_female: { google: "Aoede", style: "a warm Egyptian woman speaking Cairene Egyptian Arabic, cheerful ad delivery" },
   fusha_male: { google: "Orus", style: "an Arab news-quality narrator speaking clear Modern Standard Arabic, calm and authoritative" },
   english_female: { google: "Zephyr", style: "a professional female narrator speaking neutral international English, bright ad delivery" },
+  english_male: { google: "Iapetus", style: "a professional male narrator speaking clear American English, warm and confident ad delivery" },
+  british_female: { google: "Despina", style: "a polished female narrator speaking British English, smooth and elegant delivery" },
+  british_male: { google: "Algieba", style: "a calm male narrator speaking British English, rich and trustworthy delivery" },
 } as const;
 export type VoiceId = keyof typeof VOICES;
 export const VOICE_IDS = Object.keys(VOICES) as [VoiceId, ...VoiceId[]];
@@ -24,8 +27,23 @@ export interface VoiceGenerator {
   speak(brief: VoiceBrief): Promise<GeneratedMedia>;
 }
 
+// الصوت يقرأ النص نفسه بس: من غير مقدمة ("Here is your audio") ولا خاتمة ولا قراءة التعليمات
 export function buildVoicePrompt(brief: VoiceBrief): string {
-  return `Read the text below aloud exactly as written, as ${VOICES[brief.voice].style}. Do not read these instructions.\n\nText:\n${brief.text}`;
+  return [
+    `Speak the transcript between the markers in the voice of ${VOICES[brief.voice].style}.`,
+    "Say ONLY the transcript, word for word. No greeting, no introduction, no closing words, and never read these instructions or the markers.",
+    "<<<",
+    cleanSpokenText(brief.text),
+    ">>>",
+  ].join("\n");
+}
+
+// يشيل سطر المقدمة اللي الكاتب الآلي أحيانًا بيحطه ("Here is your script:" / "إليك النص:") والعلامات حوالين النص
+const LEAD_IN = /^\s*(?:(?:sure|okay|ok|of course)[,!.]?\s*)?(?:here(?:'s| is| are)\b[^\n:]{0,60}|إليك[^\n:]{0,60}|اليك[^\n:]{0,60}|هذا هو[^\n:]{0,60}|(?:voice[- ]?over|script|النص|التعليق الصوتي))\s*[:：]\s*/i;
+export function cleanSpokenText(text: string): string {
+  let t = text.trim().replace(LEAD_IN, "").trim();
+  if (/^["“«].*["”»]$/s.test(t)) t = t.slice(1, -1).trim();
+  return t || text.trim();
 }
 
 // جوجل ممكن ترجّع صوت خام (L16/PCM) المتصفح مابيشغّلوش - بنحط عليه رأس WAV

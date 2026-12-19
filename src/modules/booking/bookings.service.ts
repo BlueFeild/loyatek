@@ -24,6 +24,7 @@ import { AUTO_GATEWAYS, askGateway, forEachPage, recheckCancelled } from "../pay
 import { promoCodes } from "../promo/promo.wiring";
 import { bookingDurationMin, bookingRange, nowMinuteInTimezone, overlaps, slotTimes, timeLabel, type TakenRange } from "./slot-times";
 import { bookingManageUrl } from "./booking-manage-link";
+import { notifyBookingCancelledLater } from "./booking-cancel-notify";
 
 // إعدادات الحجز لكل شركة - بتتنشئ تلقائيًا بقيم افتراضية أول مرة
 export async function getOrCreateSettings(tenantId: string) {
@@ -529,12 +530,14 @@ export async function expireUnpaidBookings(now = new Date(), holdMinutes = Numbe
   return { expired, paid };
 }
 
-export async function cancelBooking(tenantId: string, bookingId: string) {
+// notifyCustomer: التاجر لغى من لوحة التحكم → رسالة للعميل (واتساب/إيميل/SMS). العميل اللي لغى بنفسه = من غير رسالة
+export async function cancelBooking(tenantId: string, bookingId: string, opts: { notifyCustomer?: boolean } = {}) {
   const booking = await prisma.booking.findFirst({ where: { id: bookingId, tenantId } });
   if (!booking) throw new Error("Booking not found");
   const cancelled = await prisma.booking.update({ where: { id: bookingId }, data: { status: "CANCELLED" } });
   // استخدام كود الخصم يرجع (مرة واحدة بس حتى لو اتلغى مرتين)
   if (booking.status !== "CANCELLED") await promoCodes.release(tenantId, "booking", bookingId);
+  if (booking.status !== "CANCELLED" && opts.notifyCustomer) notifyBookingCancelledLater(tenantId, bookingId);
   return cancelled;
 }
 

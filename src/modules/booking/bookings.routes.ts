@@ -201,7 +201,8 @@ bookingsRouter.post("/:id/mark-paid", requireRole("OWNER", "ADMIN", "MANAGER", "
 
 bookingsRouter.post("/:id/cancel", requireRole("OWNER", "ADMIN", "MANAGER", "STAFF"), async (req, res) => {
   try {
-    const booking = await cancelBooking(req.auth!.tenantId, req.params.id);
+    // افتراضيًا العميل بيوصله "تم إلغاء حجزك" - التاجر يقدر يبعت {notifyCustomer: false}
+    const booking = await cancelBooking(req.auth!.tenantId, req.params.id, { notifyCustomer: req.body?.notifyCustomer !== false });
     res.json(booking);
   } catch (err: any) {
     res.status(400).json({ error: err.message });

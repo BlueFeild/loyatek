@@ -11,7 +11,7 @@ describe("AI credit packs", () => {
     expect(readAiCreditPacks([{ id: "x", credits: 0, priceUsd: 2 }])).toEqual(DEFAULT_AI_CREDIT_PACKS);
     expect(readAiCreditPacks([{ id: "Big", credits: 100, priceUsd: 3.456 }])).toEqual([{ id: "big", credits: 100, priceUsd: 3.46 }]);
     expect(aiCreditPacksSchema.safeParse([{ id: "a", credits: 1, priceUsd: 1 }, { id: "A", credits: 2, priceUsd: 2 }]).success).toBe(false);
-    expect(findAiCreditPack(DEFAULT_AI_CREDIT_PACKS, "C500")?.credits).toBe(500);
+    expect(findAiCreditPack(DEFAULT_AI_CREDIT_PACKS, "C400")?.credits).toBe(400);
     expect(findAiCreditPack(DEFAULT_AI_CREDIT_PACKS, "nope")).toBeNull();
   });
 

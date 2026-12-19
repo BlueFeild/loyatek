@@ -21,8 +21,36 @@ import {
 
 import { balanceLabel, studioOf, unitLabel } from "./wallet-studio";
 import { memberLevel } from "./wallet-members";
+import { HeroInput, heroVersion } from "./hero-image";
+import { walletCardToken } from "./wallet-card";
 
-function passExtras(settings: any, customer: any): PassExtras {
+// مدخلات صورة الـ hero (نفس الحساب في الرابط وفي الصورة نفسها)
+export function heroInputFor(settings: any, customer: any, availableRewards: number): HeroInput {
+  const studio = studioOf(settings);
+  let progress: number | null = null;
+  if (settings.engine !== "stamp" && studio.tiersOn) {
+    const level = memberLevel(studio, customer);
+    if (level.next) {
+      const span = level.next.min - level.tier.min;
+      progress = span > 0 ? (span - level.next.remaining) / span : 1;
+    }
+  }
+  return {
+    bg: settings.themeColor,
+    accent: studio.accentColor,
+    engine: settings.engine,
+    balance: customer.balance,
+    stampCount: settings.stampCount,
+    rewardReady: availableRewards > 0,
+    progress,
+  };
+}
+
+export function heroUrlFor(baseUrl: string, slug: string, customerId: string, input: HeroInput) {
+  return `${baseUrl}/api/public/wallet/${encodeURIComponent(slug)}/card/${walletCardToken(customerId)}/hero.png?v=${heroVersion(input)}`;
+}
+
+function passExtras(settings: any, customer: any, hero?: { baseUrl: string; slug: string | null; availableRewards: number }): PassExtras {
   const studio = studioOf(settings);
   const lang = settings.waTemplateLang === "ar" ? "ar" : "en";
   const level = studio.tiersOn ? memberLevel(studio, customer) : null;
@@ -35,6 +63,9 @@ function passExtras(settings: any, customer: any): PassExtras {
     tierBenefits: level?.tier.benefits || null,
     next: level?.next ? { name: level.next.name, remaining: level.next.remaining } : null,
     code: studio.showCode ? customer.displayCode ?? null : null,
+    memberSince: customer.createdAt ? new Date(customer.createdAt).toISOString().slice(0, 10) : null,
+    // Google بيحتاج https عام - على localhost مانبعتش صورة
+    heroUrl: hero?.slug && /^https:\/\//.test(hero.baseUrl) ? heroUrlFor(hero.baseUrl, hero.slug, customer.id, heroInputFor(settings, customer, hero.availableRewards)) : null,
   };
 }
 
@@ -63,7 +94,7 @@ export async function createGooglePassLink(args: {
   cfg: GoogleWalletConfig;
   baseUrl: string;
   tenant: { id: string; name: string; slug: string };
-  customer: { id: string; name: string; phone: string; memberCode: string; balance: number; displayCode?: string | null; lifetimePoints?: number; manualTierId?: string | null };
+  customer: { id: string; name: string; phone: string; memberCode: string; balance: number; displayCode?: string | null; lifetimePoints?: number; manualTierId?: string | null; createdAt?: Date };
 }) {
   const { cfg, baseUrl, tenant, customer } = args;
   const settings = await getOrCreateWalletSettings(tenant.id);
@@ -90,7 +121,7 @@ export async function createGooglePassLink(args: {
       stampCount: settings.stampCount,
       rewardText: settings.rewardText,
       availableRewards,
-      extras: passExtras(settings, customer),
+      extras: passExtras(settings, customer, { baseUrl, slug: tenant.slug, availableRewards }),
     })
   );
 
@@ -106,6 +137,7 @@ async function syncPass(customerId: string, message?: PassMessage) {
 
   const settings = await getOrCreateWalletSettings(customer.tenantId);
   const availableRewards = await prisma.walletReward.count({ where: { customerId, status: "AVAILABLE" } });
+  const tenant = await prisma.tenant.findUnique({ where: { id: customer.tenantId }, select: { slug: true } });
 
   await patchLoyaltyObjectState(
     getRequester(cfg),
@@ -115,7 +147,7 @@ async function syncPass(customerId: string, message?: PassMessage) {
       stampCount: settings.stampCount,
       rewardText: settings.rewardText,
       availableRewards,
-      extras: passExtras(settings, customer),
+      extras: passExtras(settings, customer, { baseUrl: publicApiBaseUrl(), slug: tenant?.slug ?? null, availableRewards }),
       message,
     })
   );
