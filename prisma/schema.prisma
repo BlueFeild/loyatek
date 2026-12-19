@@ -1382,6 +1382,8 @@ model MenuItem {
   // "خلص": soldOutUntil فاضي = لحد ما التاجر يرجّعه
   soldOut        Boolean      @default(false)
   soldOutUntil   DateTime?
+  // مخفي: مش ظاهر للزباين ومينفعش يتطلب، بيفضل في لوحة التاجر (غير "خلص")
+  hidden         Boolean      @default(false)
   // باكدج كاترينج (catering.ts) - null = صنف منيو عادي
   catering       Json?
 
@@ -3114,6 +3116,20 @@ model PropertyPhoto {
 
   @@index([listingId])
   @@map("property_photos")
+}
+
+// فيديو مرفوع لكل عقار (واحد بس) - BYTEA مخزّن برّه الصف
+model PropertyVideo {
+  id        String   @id @default(uuid())
+  tenantId  String
+  listingId String   @unique
+  mime      String
+  size      Int
+  data      Bytes
+  createdAt DateTime @default(now())
+
+  @@index([tenantId])
+  @@map("property_videos")
 }
 
 model PropertyInquiry {

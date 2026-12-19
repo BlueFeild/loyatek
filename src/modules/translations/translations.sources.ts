@@ -24,7 +24,7 @@ async function menuItems(tenantId: string, catering: boolean, publicOnly: boolea
   const cats = await prisma.menuCategory.findMany({
     where: { tenantId, isCatering: catering, ...(publicOnly ? { hidden: false } : {}) },
     orderBy: { sortOrder: "asc" },
-    select: { name: true, items: { where: catering ? {} : { catering: { equals: Prisma.DbNull } }, orderBy: { sortOrder: "asc" }, select: { name: true, description: true, options: true, catering: true } } },
+    select: { name: true, items: { where: catering ? {} : { catering: { equals: Prisma.DbNull }, ...(publicOnly ? { hidden: false } : {}) }, orderBy: { sortOrder: "asc" }, select: { name: true, description: true, options: true, catering: true } } },
   });
   return cats.flatMap((c) => [
     ...(catering ? [] : [e(c.name, "Category", c.name)]),

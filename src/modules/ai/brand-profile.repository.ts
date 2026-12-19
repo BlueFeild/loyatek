@@ -70,7 +70,7 @@ export class PrismaBrandProfileStore implements BrandProfileStore {
   async realPrices(tenantId: string): Promise<RealPrice[]> {
     const [tenant, menu, products, booking, rates] = await Promise.all([
       this.db.tenant.findUnique({ where: { id: tenantId }, select: { displayCurrency: true } }),
-      this.db.menuItem.findMany({ where: { tenantId, category: { isDemo: false } }, select: { name: true, price: true }, orderBy: { sortOrder: "asc" }, take: BRAND_LIMITS.prices }),
+      this.db.menuItem.findMany({ where: { tenantId, hidden: false, category: { isDemo: false } }, select: { name: true, price: true }, orderBy: { sortOrder: "asc" }, take: BRAND_LIMITS.prices }),
       this.db.storeProduct.findMany({ where: { tenantId, active: true, status: "PUBLISHED" }, select: { name: true, price: true }, orderBy: { sortOrder: "asc" }, take: BRAND_LIMITS.prices }),
       this.db.bookingSettings.findUnique({ where: { tenantId }, select: { servicePrices: true } }),
       getRates(),

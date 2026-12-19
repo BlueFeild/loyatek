@@ -1,5 +1,7 @@
 import { assertWaLoginBySlug, needsWaLoginBySlug } from "../wa-login/wa-login-pages";
-import { Router, type Request, type Response } from "express";
+import express, { Router, type Request, type Response } from "express";
+import { assetEtag, planAssetResponse } from "../ai/asset-http";
+import { PROPERTY_VIDEO_MAX_BYTES, PropertyVideoService, VIDEO_TOO_BIG_MESSAGE, playableMime } from "./property-video";
 import { z, type ZodTypeAny } from "zod";
 import { requireAuth, requireRole } from "../../middleware/auth";
 import { requireModule } from "../../middleware/module-access";
@@ -54,6 +56,34 @@ function sendImage(req: Request, res: Response, img: ImageBytes | null, cache = 
   res.send(img.bytes);
 }
 
+async function sendVideo(req: Request, res: Response, meta: { id: string; tenantId: string; mime: string; size: number; createdAt: Date } | null, cache: string) {
+  if (!meta) return res.status(404).json({ error: "Video not found" });
+  const etag = assetEtag(meta);
+  res.setHeader("ETag", etag);
+  res.setHeader("Accept-Ranges", "bytes");
+  res.setHeader("Cache-Control", cache);
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
+  const plan = planAssetResponse({ size: meta.size, etag, ifNoneMatch: req.header("if-none-match"), range: req.header("range") });
+  if (plan.status === 304) return res.status(304).end();
+  if (plan.status === 416) {
+    res.setHeader("Content-Range", `bytes */${meta.size}`);
+    return res.status(416).end();
+  }
+  res.setHeader("Content-Type", playableMime(meta.mime));
+  if (plan.status === 206) {
+    const chunk = await videos.slice(meta.tenantId, meta.id, plan.start, plan.end - plan.start + 1);
+    if (!chunk) return res.status(404).json({ error: "Video not found" });
+    res.setHeader("Content-Range", `bytes ${plan.start}-${plan.start + chunk.length - 1}/${meta.size}`);
+    res.setHeader("Content-Length", String(chunk.length));
+    return res.status(206).end(chunk);
+  }
+  const all = await videos.bytes(meta.tenantId, meta.id);
+  if (!all) return res.status(404).json({ error: "Video not found" });
+  res.setHeader("Content-Length", String(all.length));
+  res.status(200).end(all);
+}
+
 // ================= لوحة التاجر =================
 propertiesRouter.use(requireAuth, requireModule("properties"));
 
@@ -99,6 +129,30 @@ propertiesRouter.put("/listings/:id/photos/order", writers, async (req, res) => 
 propertiesRouter.get("/photos/:photoId", async (req, res) => {
   const img = await service.photoBytes(req.auth!.tenantId, id(req, "photoId"), false);
   sendImage(req, res, img, "private, max-age=3600");
+});
+
+// فيديو العقار المرفوع (MP4/WebM/MOV حتى 50 ميجا) - الملف نفسه في جسم الطلب
+const videos = new PropertyVideoService();
+const rawVideo = express.raw({ type: () => true, limit: PROPERTY_VIDEO_MAX_BYTES + 1024 * 1024 });
+propertiesRouter.post("/listings/:id/video", writers, (req, res, next) => {
+  rawVideo(req, res, (err?: unknown) => {
+    const e = err as { type?: string; status?: number } | undefined;
+    if (e && (e.type === "entity.too.large" || e.status === 413)) return res.status(413).json({ error: VIDEO_TOO_BIG_MESSAGE, code: "VIDEO_TOO_BIG" });
+    if (err) return next(err);
+    next();
+  });
+}, async (req, res) => {
+  const mime = typeof req.query.mimeType === "string" ? req.query.mimeType : req.header("content-type")?.split(";")[0];
+  res.status(201).json({ video: await videos.upload(req.auth!.tenantId, id(req), mime, Buffer.isBuffer(req.body) ? req.body : undefined) });
+});
+propertiesRouter.delete("/listings/:id/video", writers, async (req, res) => {
+  await videos.remove(req.auth!.tenantId, id(req));
+  res.json({ ok: true });
+});
+// معاينة للتاجر حتى لو العقار مخفي (الواجهة بتجيبه blob بالتوكن)
+propertiesRouter.get("/listings/:id/video/file", async (req, res) => {
+  const meta = await videos.ownVideo(req.auth!.tenantId, id(req));
+  await sendVideo(req, res, meta, "private, max-age=3600");
 });
 
 propertiesRouter.get("/inquiries", async (req, res) => {
@@ -162,6 +216,10 @@ publicPropertiesRouter.post("/:slug/listings/:id/viewings", async (req, res) => 
   // نفس شرط الاستفسار: التاجر طالب تأكيد رقم الواتساب (تدقيق SEC-R-06)
   await assertWaLoginBySlug(req.params.slug, "properties", waLoginToken, input.phone);
   res.status(201).json(await service.requestViewing(req.params.slug, id(req), input));
+});
+// فيديو العقار: Range/206 للتقديم + ETag
+publicPropertiesRouter.get("/:slug/videos/:videoId", async (req, res) => {
+  await sendVideo(req, res, await videos.publicVideo(req.params.slug, id(req, "videoId")), "public, max-age=86400");
 });
 publicPropertiesRouter.get("/:slug/photos/:photoId", async (req, res) => {
   sendImage(req, res, await service.publicPhoto(req.params.slug, id(req, "photoId")));

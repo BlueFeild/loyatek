@@ -21,7 +21,7 @@ export async function loadRealData(tenantId: string, lang: "en" | "ar"): Promise
   const [booking, menuItems, products, catalog] = await Promise.all([
     prisma.bookingSettings.findUnique({ where: { tenantId }, select: { servicePrices: true, serviceDetails: true, openHour: true, closeHour: true, weeklyHours: true } }),
     prisma.menuItem.findMany({
-      where: { tenantId, category: { isDemo: false } },
+      where: { tenantId, hidden: false, category: { isDemo: false } },
       orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
       take: 12,
       select: { name: true, description: true, price: true },

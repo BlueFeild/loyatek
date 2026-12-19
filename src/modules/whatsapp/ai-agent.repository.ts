@@ -108,7 +108,7 @@ export class PrismaAiAgentRepository implements AiAgentStore {
     if (!tenant) return null;
     const [items, booking, rates] = await Promise.all([
       this.db.menuItem.findMany({
-        where: { tenantId, category: { isDemo: false } },
+        where: { tenantId, hidden: false, category: { isDemo: false } },
         orderBy: [{ category: { sortOrder: "asc" } }, { sortOrder: "asc" }],
         take: AGENT_LIMITS.maxMenuItems,
         select: { name: true, description: true, price: true, discountPct: true, discountEndsAt: true, category: { select: { name: true } } },

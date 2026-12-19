@@ -199,7 +199,7 @@ async function createOrderInner(input: CreateOrderInput) {
     prisma.menuItem.findMany({
       where: { tenantId: input.tenantId, id: { in: input.items.map((i) => i.menuItemId) } },
       // من غير صورة الصنف (OPS-R-13)
-      select: { id: true, name: true, price: true, discountPct: true, discountEndsAt: true, options: true, soldOut: true, soldOutUntil: true, catering: true },
+      select: { id: true, name: true, price: true, discountPct: true, discountEndsAt: true, options: true, soldOut: true, soldOutUntil: true, catering: true, hidden: true },
     }),
     getOrCreateCatalogSettings(input.tenantId),
   ]);
@@ -222,6 +222,7 @@ async function createOrderInner(input: CreateOrderInput) {
     const catering = readCatering(item.catering);
     if (catering && input.cateringAllowed === false) throw new AppError(403, "CATERING_LOCKED", "Catering isn't available on this menu right now.");
     if (!catering && input.cateringOnly) throw new AppError(400, "NOT_CATERING", "Only catering packages can be ordered here.");
+    if (item.hidden && !catering) throw new AppError(409, "ITEM_HIDDEN", `Sorry, ${item.name} isn't available right now. Please remove it from your order.`);
     if (isSoldOut(item, now)) throw new AppError(409, "ITEM_SOLD_OUT", `Sorry, ${item.name} is sold out right now. Please remove it from your order.`);
     let picked: { chosen: { group: string; choice: string; price: number }[]; extraUsd: number };
     try {

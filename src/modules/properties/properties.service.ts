@@ -10,6 +10,7 @@ import { createNotification } from "../notifications/notifications.service";
 import { isValidEmail, sendEmail } from "../../utils/email";
 import { isModuleLive } from "../../utils/platform-config";
 import { PropertiesRepository } from "./properties.repository";
+import { PropertyVideoService, playableMime, propertyVideoUrl } from "./property-video";
 import {
   MAX_LISTINGS,
   MAX_PHOTOS,
@@ -33,7 +34,10 @@ export interface ImageBytes {
 const notFound = () => new NotFoundError("This property wasn't found");
 
 export class PropertiesService {
-  constructor(private readonly repo = new PropertiesRepository()) {}
+  constructor(
+    private readonly repo = new PropertiesRepository(),
+    private readonly videos = new PropertyVideoService()
+  ) {}
 
   // ---------- لوحة التاجر ----------
   async getSettings(tenantId: string) {
@@ -53,7 +57,8 @@ export class PropertiesService {
   async getListing(tenantId: string, id: string) {
     const row = await this.repo.findDetail(tenantId, id);
     if (!row) throw notFound();
-    return this.detailView(row);
+    const video = await this.videos.info(tenantId, id);
+    return { ...this.detailView(row), uploadedVideo: video ? { ...video, url: `/api/properties/listings/${id}/video/file` } : null };
   }
 
   async createListing(tenantId: string, input: ListingInput & { title: string }) {
@@ -75,6 +80,7 @@ export class PropertiesService {
 
   async deleteListing(tenantId: string, id: string) {
     if (!(await this.repo.remove(tenantId, id))) throw notFound();
+    await this.videos.removeForListing(tenantId, id);
   }
 
   async duplicateListing(tenantId: string, id: string) {
@@ -276,11 +282,15 @@ export class PropertiesService {
     const [settings, companyMoney] = await Promise.all([this.repo.settings(tenant.id), getTenantMoney(tenant.id)]);
     const money = propertyMoney(settings, companyMoney);
     if (opts.countView !== false) await this.repo.incrementViews(tenant.id, id);
+    const video = await this.videos.info(tenant.id, id);
     return {
       page: this.publicSettings(slug, tenant.name, settings),
       currency: money.currency,
       rate: rateFor(money.currency, money.rates),
-      listing: this.detailView(row, { hidePrice: !settings.showPrices }),
+      listing: {
+        ...this.detailView(row, { hidePrice: !settings.showPrices }),
+        uploadedVideo: video ? { id: video.id, mime: playableMime(video.mime), url: propertyVideoUrl(slug, video.id) } : null,
+      },
     };
   }
 

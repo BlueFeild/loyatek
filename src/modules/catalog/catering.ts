@@ -3,6 +3,11 @@
 // وعدد الأشخاص + ميعاد المناسبة (قبلها بساعات التحضير على الأقل) بيتحققوا هنا.
 import { z } from "zod";
 import { zonedDateTimeToUtc } from "../../utils/timezone";
+import { imageDataUrlSchema } from "../../utils/image-data-url";
+
+// ألبوم صور الباكدج: الصورة الرئيسية (photoDataUrl) + 7 صور إضافية بالكتير = 8 صور
+export const CATERING_MAX_EXTRA_PHOTOS = 7;
+export const CATERING_PHOTO_MAX_CHARS = 1_000_000;
 
 export const CATERING_SERVICE_TYPES = ["open_buffet", "coffee_break", "plated", "boxed", "live_station", "custom"] as const;
 export const CATERING_INCLUDES = ["staff", "heaters", "tables"] as const;
@@ -33,6 +38,11 @@ export const cateringSchema = z
           return true;
         });
       }),
+    photos: z
+      .array(z.string().min(1, "Empty photo").pipe(imageDataUrlSchema(CATERING_PHOTO_MAX_CHARS)))
+      .max(CATERING_MAX_EXTRA_PHOTOS, "Up to 8 photos per package")
+      .optional()
+      .default([]),
   })
   .refine((c) => c.maxPeople == null || c.maxPeople >= c.minPeople, { message: "Maximum people must be at least the minimum" })
   .refine((c) => c.serviceType !== "custom" || c.customType.length > 0, { message: "Write your own service type" });

@@ -209,6 +209,8 @@ const updateItemSchema = z.object({
   options: optionGroupsSchema.nullable().optional(),
   // "خلص": off = متاح، today = لحد بكرة الصبح، on = لحد ما أرجّعه
   soldOut: z.enum(["off", "today", "on"]).optional(),
+  // مخفي عن الزباين (الصنف بيفضل في اللوحة)
+  hidden: z.boolean().optional(),
   // تحويل بين صنف عادي وباكدج كاترينج (null = صنف عادي)
   catering: cateringSchema.nullable().optional(),
 });

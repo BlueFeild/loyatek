@@ -63,7 +63,7 @@ publicCatalogRouter.get("/:slug/categories", async (req, res) => {
   const categories = (
     await prisma.menuCategory.findMany({
       where: { tenantId: tenant.id, hidden: false, isCatering: false },
-      include: { items: { where: { catering: { equals: Prisma.DbNull } }, orderBy: { sortOrder: "asc" } } },
+      include: { items: { where: { catering: { equals: Prisma.DbNull }, hidden: false }, orderBy: { sortOrder: "asc" } } },
       orderBy: { sortOrder: "asc" },
     })
   ).filter((c) => c.items.length > 0 || !c.isCatering);

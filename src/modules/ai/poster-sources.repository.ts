@@ -17,7 +17,7 @@ export class PrismaPosterSourceReader implements PosterSourceReader {
       this.db.websiteSettings.findUnique({ where: { tenantId }, select: { logoDataUrl: true } }),
       this.db.walletSettings.findUnique({ where: { tenantId }, select: { logoDataUrl: true } }),
       this.db.menuItem.findMany({
-        where: { tenantId, category: { isDemo: false } },
+        where: { tenantId, hidden: false, category: { isDemo: false } },
         select: { id: true, name: true, price: true, discountPct: true, discountEndsAt: true },
         orderBy: { name: "asc" },
         take: MAX_ITEMS,

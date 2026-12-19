@@ -13,6 +13,16 @@ describe("catering packages", () => {
     expect(readCatering({ junk: 1 })).toBeNull();
   });
 
+  it("keeps an album of up to 7 extra photos (8 with the main photo)", () => {
+    const img = "data:image/jpeg;base64,AAAA";
+    expect(readCatering(base)!.photos).toEqual([]);
+    expect(cateringSchema.safeParse({ ...base, photos: Array(7).fill(img) }).success).toBe(true);
+    expect(cateringSchema.safeParse({ ...base, photos: Array(8).fill(img) }).success).toBe(false);
+    expect(cateringSchema.safeParse({ ...base, photos: [""] }).success).toBe(false);
+    expect(cateringSchema.safeParse({ ...base, photos: ["data:image/svg+xml;base64,AAAA"] }).success).toBe(false);
+    expect(cateringSchema.safeParse({ ...base, photos: ["data:image/jpeg;base64," + "A".repeat(1_000_001)] }).success).toBe(false);
+  });
+
   it("prices per person and per package", () => {
     const c = readCatering(base)!;
     expect(cateringLinePrice(c, 10, 2, 30)).toBe(360);
