@@ -16,6 +16,11 @@ export function startStorePaymentExpiryScheduler(intervalMs = 5 * 60 * 1000) {
         if (r.expired || r.paid) console.log(`[store-payments] ${r.expired} unpaid orders cancelled, ${r.paid} found paid`);
       })
       .catch((err) => console.warn(`[store-payments] expiry run failed: ${(err as Error)?.message}`))
+      .then(() => storeService.cleanupUploads())
+      .then((r) => {
+        if (r?.count) console.log(`[store-uploads] ${r.count} unused customer photos deleted`);
+      })
+      .catch((err) => console.warn(`[store-uploads] cleanup failed: ${(err as Error)?.message}`))
       .finally(() => {
         busy = false;
       });

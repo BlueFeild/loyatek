@@ -1,4 +1,5 @@
 import { AppError } from "../../core/errors";
+import { answersKey, resolveAnswers, type PersonalAnswer, type PersonalAnswerInput, type PersonalField } from "./store-personalization";
 import {
   effectivePrice,
   isSoldOut,
@@ -91,6 +92,7 @@ export interface ProductForPricing extends SaleFields {
   categoryIds: string[];
   coverPhotoId: string | null;
   purchaseNote: string | null;
+  personalization?: PersonalField[];
   attrs: ResolvedAttr[];
   variations: VariationRow[];
 }
@@ -101,6 +103,7 @@ export interface CartLineInput {
   qty: number;
   // قديم (سلة متخزنة قبل التحديث): {Size: "M"} بالأسامي
   options?: Record<string, unknown> | null;
+  personalization?: PersonalAnswerInput[] | null;
 }
 
 export interface PricedLine {
@@ -118,6 +121,8 @@ export interface PricedLine {
   // المخزون بيتخصم منين (عشان الإلغاء يرجّعه لنفس المكان)
   stockFrom: "variation" | "product" | null;
   purchaseNote: string | null;
+  // تخصيص العميل (نص / صور) - مابيغيرش السعر
+  personalization?: PersonalAnswer[];
 }
 
 export function soldOutMessage(name: string, left: number) {
@@ -167,7 +172,9 @@ export function priceLines(lines: CartLineInput[], products: ProductForPricing[]
     const sale = v ? variationSale(p, v) : p;
     const e = effectivePrice(sale, now);
     const src = stockSource(p, v);
-    const existing = priced.find((x) => x.productId === p.id && x.variationId === (v?.id ?? null));
+    const answers = resolveAnswers(p.name, p.personalization ?? [], line.personalization);
+    const key = answersKey(answers);
+    const existing = priced.find((x) => x.productId === p.id && x.variationId === (v?.id ?? null) && answersKey(x.personalization ?? []) === key);
     if (existing) {
       existing.qty += line.qty;
       // نفس المنتج مكرر في السلة: المجموع برضه لازم يفضل في الحد
@@ -186,6 +193,7 @@ export function priceLines(lines: CartLineInput[], products: ProductForPricing[]
         categoryIds: p.categoryIds,
         stockFrom: src.from,
         purchaseNote: p.purchaseNote,
+        ...(answers.length ? { personalization: answers } : {}),
       });
     if (src.from === "variation") {
       const cur = variationNeed.get(v!.id);

@@ -212,4 +212,24 @@ export class StoreRepository {
   createOrder(tx: Tx, data: Prisma.StoreOrderUncheckedCreateInput) {
     return tx.storeOrder.create({ data });
   }
+
+  // ---------- صور التخصيص (صور الطفل...) ----------
+  createUpload(data: { tenantId: string; mime: string; size: number; bytes: Buffer }) {
+    return this.db.storeOrderUpload.create({ data, select: { id: true } });
+  }
+  countRecentUploads(tenantId: string, since: Date) {
+    return this.db.storeOrderUpload.count({ where: { tenantId, orderId: null, createdAt: { gte: since } } });
+  }
+  // بتاعة الشركة دي ولسه مش في طلب (بنقفل الصفوف لحد آخر الـ transaction)
+  async attachUploads(tx: Tx, tenantId: string, orderId: string, ids: string[]) {
+    if (ids.length === 0) return 0;
+    const r = await tx.storeOrderUpload.updateMany({ where: { id: { in: ids }, tenantId, orderId: null }, data: { orderId } });
+    return r.count;
+  }
+  upload(tenantId: string, orderId: string, id: string) {
+    return this.db.storeOrderUpload.findFirst({ where: { id, tenantId, orderId } });
+  }
+  deleteStaleUploads(before: Date) {
+    return this.db.storeOrderUpload.deleteMany({ where: { orderId: null, createdAt: { lt: before } } });
+  }
 }

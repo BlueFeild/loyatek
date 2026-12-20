@@ -204,6 +204,15 @@ storeRouter.post("/orders/:id/whatsapp", staff, async (req, res) => {
   const kind = req.body?.kind === "shipped" ? "shipped" : req.body?.kind === "delivered" ? "delivered" : "received";
   res.json(await svc.resendWhatsapp(tid(req), uuidParam(req.params.id, "Order not found"), kind));
 });
+// صورة تخصيص من الطلب (صور الطفل...) - للتاجر بس، ومن طلب بتاع شركته
+storeRouter.get("/orders/:id/uploads/:uploadId", async (req, res) => {
+  const u = await svc.orderUpload(tid(req), uuidParam(req.params.id, "Order not found"), uuidParam(req.params.uploadId, "Photo not found"));
+  res.setHeader("Cache-Control", "private, max-age=3600");
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  const ext = u.mime === "image/png" ? "png" : u.mime === "image/webp" ? "webp" : "jpg";
+  if (req.query.download === "1") res.setHeader("Content-Disposition", `attachment; filename="photo-${req.params.uploadId.slice(0, 8)}.${ext}"`);
+  res.type(u.mime).send(u.bytes);
+});
 storeRouter.post("/orders/:id/paid", staff, async (req, res) => res.json(await svc.markPaid(tid(req), uuidParam(req.params.id, "Order not found"))));
 
 // ================= المتجر العام (من غير تسجيل دخول) =================
@@ -297,6 +306,13 @@ publicStoreRouter.post("/:slug/orders", async (req, res) => {
   await assertWaLoginBySlug(req.params.slug, "store", input.waLoginToken, input.customerPhone);
   const frontendBase = process.env.FRONTEND_BASE_URL || "http://localhost:5173";
   res.status(201).json(await svc.placeOrder(req.params.slug, input, frontendBase));
+});
+// صور التخصيص: العميل بيرفعها قبل الطلب (bytes خام، مش base64)، والسلة بتحتفظ بالـ id بس
+const uploadLimiter = new SlidingWindowLimiter(envNumber("STORE_UPLOADS_PER_10MIN", 40), 10 * 60_000);
+publicStoreRouter.post("/:slug/uploads", express.raw({ type: ["image/jpeg", "image/png", "image/webp"], limit: "5mb" }), async (req, res) => {
+  if (uploadLimiter.hit(clientIp(req))) return res.status(429).json({ error: "Too many photos from this device — please wait a few minutes.", code: "RATE_LIMITED" });
+  if (!Buffer.isBuffer(req.body)) return res.status(400).json({ error: "Please upload a JPEG, PNG or WebP photo.", code: "BAD_UPLOAD_TYPE" });
+  res.status(201).json(await svc.uploadPhoto(req.params.slug, req.body));
 });
 publicStoreRouter.get("/:slug/orders/:id", async (req, res) => {
   if (!UUID.test(req.params.id)) return res.status(404).json({ error: "Order not found" });

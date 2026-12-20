@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { answersSchema, personalizationSchema } from "./store-personalization";
 import { imageDataUrl } from "../booking/page-design";
 import { MAX_LINES, MAX_QTY, type DeliveryArea } from "./store-pricing.logic";
 import { COUPON_KINDS } from "./store-pricing.logic";
@@ -175,6 +176,8 @@ const productBase = z.object({
   relatedIds: ids(12).optional(),
   upsellIds: ids(12).optional(),
   purchaseNote: optText(1000),
+  // حقول تخصيص يملاها العميل (نص / صور) - store-personalization.ts
+  personalization: personalizationSchema.optional(),
   sizeGuideId: z.string().uuid().nullable().optional(),
   status: z.enum(PRODUCT_STATUSES).optional(),
   // قديم: active true/false = منشور/مسودة
@@ -286,6 +289,7 @@ const cartItems = z
       variationId: z.string().uuid().optional().nullable(),
       qty: z.number().int().min(1).max(MAX_QTY),
       options: z.record(z.string().max(40), z.string().max(60)).optional().nullable(),
+      personalization: answersSchema.optional().nullable(),
     })
   )
   .min(1, "Your cart is empty")

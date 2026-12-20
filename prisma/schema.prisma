@@ -3277,6 +3277,8 @@ model StoreProduct {
   relatedIds       String[]                @default([])
   upsellIds        String[]                @default([])
   purchaseNote     String?                 @db.Text
+  // حقول تخصيص يملاها العميل (نص / صور) [{id, type, label, ...}] - store-personalization.ts
+  personalization  Json?
   // دليل المقاسات (StoreSizeGuide) - اختياري
   sizeGuideId      String?
   // PUBLISHED (ظاهر) | HIDDEN (بالرابط بس) | DRAFT (مسودة)؛ active = ينفع يتطلب (مش مسودة)
@@ -3518,6 +3520,21 @@ model StoreOrder {
   @@index([tenantId, createdAt])
   @@index([paymentStatus, createdAt])
   @@map("store_orders")
+}
+
+// صور التخصيص اللي العميل رفعها (صور الطفل...) - orderId null = لسه مااتربطتش بطلب (بتتمسح بعد 48 ساعة)
+model StoreOrderUpload {
+  id        String   @id @default(uuid())
+  tenantId  String
+  orderId   String?
+  mime      String
+  size      Int
+  bytes     Bytes
+  createdAt DateTime @default(now())
+
+  @@index([tenantId, orderId])
+  @@index([orderId, createdAt])
+  @@map("store_order_uploads")
 }
 
 // حساب التاجر عند شركة شحن (Aramex / FedEx / DHL) - المفاتيح متشفّرة ومابترجعش للمتصفح أبدًا

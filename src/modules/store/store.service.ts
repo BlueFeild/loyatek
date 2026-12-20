@@ -1,4 +1,5 @@
 import { createHash } from "crypto";
+import { answersText, readPersonalization, sniffImage, UPLOAD_MAX_BYTES, UPLOAD_TTL_MS, uploadIdsOf, type PersonalAnswer } from "./store-personalization";
 import { notifyCustomer, onOrderPlaced, onOrderStatus } from "./store-notify";
 import { Prisma } from "@prisma/client";
 import type { z } from "zod";
@@ -198,6 +199,7 @@ export class StoreService {
       relatedIds: p.relatedIds,
       upsellIds: p.upsellIds,
       purchaseNote: p.purchaseNote,
+      personalization: readPersonalization(p.personalization),
       sizeGuideId: p.sizeGuideId,
       status: p.status,
       active: p.active,
@@ -284,6 +286,7 @@ export class StoreService {
     }
     if (input.tagIds !== undefined) data.tagIds = input.tagIds;
     if (input.attributes !== undefined) data.attributes = input.attributes.length ? (input.attributes as unknown as Prisma.InputJsonValue) : Prisma.DbNull;
+    if (input.personalization !== undefined) data.personalization = input.personalization.length ? (input.personalization as unknown as Prisma.InputJsonValue) : Prisma.DbNull;
     const status = input.status ?? (input.active === undefined ? undefined : input.active ? "PUBLISHED" : "DRAFT");
     if (status) {
       data.status = status;
@@ -378,6 +381,7 @@ export class StoreService {
       relatedIds: p.relatedIds,
       upsellIds: p.upsellIds,
       purchaseNote: p.purchaseNote,
+      personalization: p.personalization ?? Prisma.DbNull,
       sizeGuideId: p.sizeGuideId,
       // النسخة بتبدأ مسودة لحد ما التاجر يعدّلها
       status: "DRAFT",
@@ -983,6 +987,8 @@ export class StoreService {
         ...(p.lengthCm != null || p.widthCm != null || p.heightCm != null ? [{ name: "Dimensions", nameAr: "الأبعاد", value: `${[p.lengthCm, p.widthCm, p.heightCm].map((x) => (x == null ? "—" : Number(x))).join(" × ")} cm` }] : []),
       ],
       sizeGuide: (await this.sizeGuides?.view(tenant.id, p.sizeGuideId)) ?? null,
+      // حقول التخصيص (نص / صور) - العميل بيملاها قبل ما يضيف للسلة
+      personalization: readPersonalization(p.personalization),
       variations,
       photos: p.photos.map((ph) => photoUrl(slug, ph.id)),
       photoIds: p.photos.map((ph) => ph.id),
@@ -1045,7 +1051,7 @@ export class StoreService {
         categoryIds: p.categoryIds,
         coverPhotoId: p.photos[0]?.id ?? null,
         purchaseNote: p.purchaseNote,
-      sizeGuideId: p.sizeGuideId,
+        personalization: readPersonalization(p.personalization),
         attrs: resolveAttrs(readAttrs(p.attributes), globals),
         variations: p.variations.map(variationRow),
       }));
@@ -1277,6 +1283,10 @@ export class StoreService {
             paymentMethodLabel: method?.label ?? null,
             note: input.note?.trim() || null,
           });
+          // صور التخصيص: لازم تكون بتاعة المتجر ده ولسه مش في طلب تاني
+          const uploads = [...new Set(uploadIdsOf(quote.lines))];
+          if ((await this.repo.attachUploads(tx, tenant.id, created.id, uploads)) !== uploads.length)
+            throw new AppError(400, "BAD_UPLOAD", "One of your photos expired or was already used. Please upload it again.");
           if (quote.coupon) await this.catalogRepo.recordCouponUse(tx, { tenantId: tenant.id, couponId: quote.coupon.id, orderId: created.id, phoneKey: phoneKey(input.customerPhone) });
           return created;
         });
@@ -1311,11 +1321,37 @@ export class StoreService {
     return { ...view, paymentError };
   }
 
+  // ---------- صور التخصيص ----------
+  // العميل بيرفع الصورة قبل الطلب (السلة بتحتفظ بالـ id بس)
+  async uploadPhoto(slug: string, bytes: Buffer) {
+    const tenant = await this.liveTenant(slug);
+    if (!bytes.length) throw new AppError(400, "EMPTY_UPLOAD", "Please choose a photo.");
+    if (bytes.length > UPLOAD_MAX_BYTES) throw new AppError(413, "UPLOAD_TOO_BIG", "The photo is too big (up to 5 MB).");
+    const mime = sniffImage(bytes);
+    if (!mime) throw new AppError(400, "BAD_UPLOAD_TYPE", "Please upload a JPEG, PNG or WebP photo.");
+    // حد لكل متجر (غير حد الـ IP في الراوتر) عشان مايتملاش تخزين
+    const recent = await this.repo.countRecentUploads(tenant.id, new Date(Date.now() - 3600_000));
+    if (recent >= (Number(process.env.STORE_UPLOADS_PER_SHOP_HOUR) || 600)) throw new AppError(429, "RATE_LIMITED", "Too many photos right now — please try again later.");
+    const { id } = await this.repo.createUpload({ tenantId: tenant.id, mime, size: bytes.length, bytes });
+    return { id };
+  }
+
+  // التاجر بيفتح / بينزّل صورة من طلب (لازم الطلب بتاع شركته)
+  async orderUpload(tenantId: string, orderId: string, uploadId: string) {
+    const u = await this.repo.upload(tenantId, orderId, uploadId);
+    if (!u) throw new NotFoundError("Photo not found");
+    return { mime: u.mime, bytes: Buffer.from(u.bytes) };
+  }
+
+  cleanupUploads(now = new Date()) {
+    return this.repo.deleteStaleUploads(new Date(now.getTime() - UPLOAD_TTL_MS));
+  }
+
   private async notifyMerchant(tenantId: string, order: OrderRow) {
     const money = await getTenantMoney(tenantId);
     const total = formatUsdAs(Number(order.total), money.currency, money.rates);
-    const lines = (order.items as unknown as { name: string; qty: number; sku?: string | null; options: Record<string, string> }[])
-      .map((l) => `${l.qty}× ${l.name}${Object.keys(l.options ?? {}).length ? ` (${Object.values(l.options).join(" / ")})` : ""}${l.sku ? ` [${l.sku}]` : ""}`)
+    const lines = (order.items as unknown as { name: string; qty: number; sku?: string | null; options: Record<string, string>; personalization?: PersonalAnswer[] }[])
+      .map((l) => `${l.qty}× ${l.name}${Object.keys(l.options ?? {}).length ? ` (${Object.values(l.options).join(" / ")})` : ""}${l.sku ? ` [${l.sku}]` : ""}${l.personalization?.length ? `\n   ${answersText(l.personalization)}` : ""}`)
       .join("\n");
     const how = order.fulfillment === "PICKUP" ? "Pickup" : `Delivery${order.area ? ` — ${order.area}` : ""}`;
     await createNotification({
@@ -1373,7 +1409,7 @@ export class StoreService {
         paymentUrl: o.paymentStatus === "UNPAID" && o.status !== "CANCELLED" ? o.myFatoorahPaymentUrl : null,
       };
     }
-    const items = o.items as unknown as { productId: string; variationId?: string | null; name: string; sku?: string | null; options: Record<string, string>; price: number; regularPrice?: number; qty: number; photoId: string | null; purchaseNote?: string | null }[];
+    const items = o.items as unknown as { productId: string; variationId?: string | null; name: string; sku?: string | null; options: Record<string, string>; price: number; regularPrice?: number; qty: number; photoId: string | null; purchaseNote?: string | null; personalization?: PersonalAnswer[] }[];
     return {
       id: o.id,
       number: o.number,
@@ -1390,7 +1426,12 @@ export class StoreService {
       shipment: shipment
         ? { carrierName: shipment.carrierName, trackingNumber: shipment.trackingNumber, trackingUrl: shipment.trackingUrl, status: shipment.trackingStatus, events: shipment.events.slice(0, 20).map((e) => ({ at: e.at, description: e.description, location: e.location ?? null })), deliveredAt: shipment.deliveredAt }
         : null,
-      items: items.map(({ purchaseNote: _p, ...l }) => ({ ...l, photoUrl: l.photoId ? photoUrl(slug, l.photoId) : null })),
+      items: items.map(({ purchaseNote: _p, personalization, ...l }) => ({
+        ...l,
+        photoUrl: l.photoId ? photoUrl(slug, l.photoId) : null,
+        // العميل بيشوف النص وعدد الصور بس (مش أرقام الصور)
+        personalization: (personalization ?? []).map((a) => ("value" in a ? { label: a.label, value: a.value } : { label: a.label, photos: a.uploadIds.length })),
+      })),
       // ملاحظات بعد الشراء (زي WooCommerce "purchase note") - بتظهر للعميل بعد الطلب بس
       purchaseNotes: [...new Map(items.filter((l) => l.purchaseNote).map((l) => [l.productId, { name: l.name, note: l.purchaseNote! }])).values()],
       subtotal: Number(o.subtotal),
