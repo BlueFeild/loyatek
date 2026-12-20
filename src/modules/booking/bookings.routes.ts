@@ -202,21 +202,32 @@ bookingsRouter.post("/:id/mark-paid", requireRole("OWNER", "ADMIN", "MANAGER", "
 bookingsRouter.post("/:id/cancel", requireRole("OWNER", "ADMIN", "MANAGER", "STAFF"), async (req, res) => {
   try {
     // افتراضيًا العميل بيوصله "تم إلغاء حجزك" - التاجر يقدر يبعت {notifyCustomer: false}
-    const booking = await cancelBooking(req.auth!.tenantId, req.params.id, { notifyCustomer: req.body?.notifyCustomer !== false });
+    const reason = typeof req.body?.reason === "string" ? req.body.reason.trim().slice(0, 300) : null;
+    const booking = await cancelBooking(req.auth!.tenantId, req.params.id, { notifyCustomer: req.body?.notifyCustomer !== false, reason });
     res.json(booking);
   } catch (err: any) {
     res.status(400).json({ error: err.message });
   }
 });
 
-const rescheduleSchema = z.object({ date: z.string(), hour: z.number().int().min(0).max(23), minute: z.number().int().min(0).max(59).optional() });
+const rescheduleSchema = z.object({
+  date: z.string(),
+  hour: z.number().int().min(0).max(23),
+  minute: z.number().int().min(0).max(59).optional(),
+  // افتراضيًا العميل بيوصله "تم تغيير موعد حجزك" + رسالة اختيارية من التاجر
+  notifyCustomer: z.boolean().optional(),
+  reason: z.string().max(300).optional(),
+});
 
 bookingsRouter.post("/:id/reschedule", requireRole("OWNER", "ADMIN", "MANAGER", "STAFF"), async (req, res) => {
   const parsed = rescheduleSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten() });
 
   try {
-    const booking = await rescheduleBooking(req.auth!.tenantId, req.params.id, parsed.data.date, parsed.data.hour, parsed.data.minute ?? 0);
+    const booking = await rescheduleBooking(req.auth!.tenantId, req.params.id, parsed.data.date, parsed.data.hour, parsed.data.minute ?? 0, {
+      notifyCustomer: parsed.data.notifyCustomer !== false,
+      reason: parsed.data.reason?.trim() || null,
+    });
     res.json(booking);
   } catch (err: any) {
     res.status(400).json({ error: err.message });

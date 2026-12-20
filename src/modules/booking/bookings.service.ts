@@ -24,7 +24,7 @@ import { AUTO_GATEWAYS, askGateway, forEachPage, recheckCancelled } from "../pay
 import { promoCodes } from "../promo/promo.wiring";
 import { bookingDurationMin, bookingRange, nowMinuteInTimezone, overlaps, slotTimes, timeLabel, type TakenRange } from "./slot-times";
 import { bookingManageUrl } from "./booking-manage-link";
-import { notifyBookingCancelledLater } from "./booking-cancel-notify";
+import { notifyBookingCancelledLater, notifyBookingMovedLater } from "./booking-cancel-notify";
 
 // إعدادات الحجز لكل شركة - بتتنشئ تلقائيًا بقيم افتراضية أول مرة
 export async function getOrCreateSettings(tenantId: string) {
@@ -531,17 +531,17 @@ export async function expireUnpaidBookings(now = new Date(), holdMinutes = Numbe
 }
 
 // notifyCustomer: التاجر لغى من لوحة التحكم → رسالة للعميل (واتساب/إيميل/SMS). العميل اللي لغى بنفسه = من غير رسالة
-export async function cancelBooking(tenantId: string, bookingId: string, opts: { notifyCustomer?: boolean } = {}) {
+export async function cancelBooking(tenantId: string, bookingId: string, opts: { notifyCustomer?: boolean; reason?: string | null } = {}) {
   const booking = await prisma.booking.findFirst({ where: { id: bookingId, tenantId } });
   if (!booking) throw new Error("Booking not found");
   const cancelled = await prisma.booking.update({ where: { id: bookingId }, data: { status: "CANCELLED" } });
   // استخدام كود الخصم يرجع (مرة واحدة بس حتى لو اتلغى مرتين)
   if (booking.status !== "CANCELLED") await promoCodes.release(tenantId, "booking", bookingId);
-  if (booking.status !== "CANCELLED" && opts.notifyCustomer) notifyBookingCancelledLater(tenantId, bookingId);
+  if (booking.status !== "CANCELLED" && opts.notifyCustomer) notifyBookingCancelledLater(tenantId, bookingId, opts.reason);
   return cancelled;
 }
 
-export async function rescheduleBooking(tenantId: string, bookingId: string, newDate: string | Date, newHour: number, newMinute = 0) {
+export async function rescheduleBooking(tenantId: string, bookingId: string, newDate: string | Date, newHour: number, newMinute = 0, opts: { notifyCustomer?: boolean; reason?: string | null } = {}) {
   const booking = await prisma.booking.findFirst({ where: { id: bookingId, tenantId } });
   if (!booking) throw new Error("Booking not found");
 
@@ -550,7 +550,7 @@ export async function rescheduleBooking(tenantId: string, bookingId: string, new
   const mine = { start: newHour * 60 + newMinute, end: newHour * 60 + newMinute + length };
 
   try {
-    return await prisma.$transaction(async (tx) => {
+    const moved = await prisma.$transaction(async (tx) => {
       await assertFree(tx, tenantId, booking.resourceId, dayStart, mine, booking.id);
       return tx.booking.update({
         where: { id: bookingId },
@@ -558,6 +558,9 @@ export async function rescheduleBooking(tenantId: string, bookingId: string, new
         include: { resource: true },
       });
     });
+    const changed = booking.date.getTime() !== dayStart.getTime() || booking.hour !== newHour || (booking.minute ?? 0) !== newMinute;
+    if (opts.notifyCustomer && changed && booking.status !== "CANCELLED") notifyBookingMovedLater(tenantId, bookingId, { date: booking.date, hour: booking.hour, minute: booking.minute }, opts.reason);
+    return moved;
   } catch (err: any) {
     if (err.code === "P2002" || err.code === SLOT_TAKEN) {
       throw new Error("This slot is already taken — please pick another time");
