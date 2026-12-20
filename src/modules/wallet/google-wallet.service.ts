@@ -77,12 +77,15 @@ export function buildLoyaltyClass(args: {
   tenantName: string;
   themeColor: string | null | undefined;
   logoUrl: string;
+  lang?: "en" | "ar";
 }) {
   const name = args.tenantName.slice(0, 60);
+  // الاسم الكبير على الكارت: مايتكررش اسم المحل مرتين
+  const program = args.lang === "ar" ? "بطاقة الولاء" : "Loyalty card";
   return {
     id: classIdFor(args, args.tenantId),
     issuerName: name,
-    programName: name,
+    programName: program,
     programLogo: {
       sourceUri: { uri: args.logoUrl },
       contentDescription: { defaultValue: { language: "en-US", value: `${name} logo` } },
@@ -127,7 +130,7 @@ export function buildLoyaltyObjectState(args: {
   const giftCount = args.availableRewards > 1 ? ` (x${args.availableRewards})` : "";
   const modules: { id: string; header: string; body: string }[] = [];
   if (x?.tierName) modules.push({ id: "tier", header: ar ? "المستوى" : "Level", body: x.tierBenefits ? `${x.tierName}: ${x.tierBenefits}` : x.tierName });
-  if (x?.next) modules.push({ id: "nextTier", header: ar ? "المستوى التالي" : "Next level", body: ar ? `${x.next.name}، باقي ${x.next.remaining}` : `${x.next.name}, ${x.next.remaining} to go` });
+  if (x?.next) modules.push({ id: "nextTier", header: ar ? "المستوى التالي" : "Next level", body: ar ? `${x.next.name}\nباقي ${x.next.remaining} ${x.unit}` : `${x.next.name}\n${x.next.remaining} ${x.unit.toLowerCase()} to go` });
   if (x?.memberSince) modules.push({ id: "since", header: ar ? "عضو منذ" : "Member since", body: x.memberSince });
   const state: Record<string, unknown> = {
     state: "ACTIVE",

@@ -109,6 +109,7 @@ export async function createGooglePassLink(args: {
       tenantName: studioOf(settings).storeName || tenant.name,
       themeColor: settings.themeColor,
       logoUrl: `${baseUrl}/api/public/wallet/${tenant.slug}/logo.png`,
+      lang: settings.waTemplateLang === "ar" ? "ar" : "en",
     })
   );
 
