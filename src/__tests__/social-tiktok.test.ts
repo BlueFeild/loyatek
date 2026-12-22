@@ -47,7 +47,9 @@ describe("TikTokGateway (request shapes, fake fetch)", () => {
   it("code → tokens (form body) → user info → account with refresh token", async () => {
     handler = (c) => {
       if (c.url.endsWith("/v2/oauth/token/")) return { json: { access_token: "act.1", expires_in: 86400, refresh_token: "rft.1", refresh_expires_in: 31536000, open_id: "open_1", scope: "video.publish" } };
-      if (c.url.includes("/v2/user/info/")) return { json: { data: { user: { open_id: "open_1", display_name: "Karak Cafe", username: "karak.qa", avatar_url: "https://p.tt/a.jpg" } }, error: { code: "ok" } } };
+      // زي تيك توك الحقيقي: username من غير user.info.profile = خطأ صلاحية
+      if (c.url.includes("/v2/user/info/")) return c.url.includes("username") ? { status: 401, json: { error: { code: "scope_not_authorized", message: "The user did not authorize the scope required for completing this request." } } } : { json: { data: { user: { open_id: "open_1", display_name: "Karak Cafe", avatar_url: "https://p.tt/a.jpg" } }, error: { code: "ok" } } };
+      if (c.url.includes("/creator_info/query/")) return { json: { data: { creator_username: "karak.qa", creator_nickname: "Karak Cafe" }, error: { code: "ok" } } };
       return { status: 404 };
     };
     const a = await new TikTokGateway().exchangeCode("code123", "https://api.test/cb");
@@ -55,6 +57,16 @@ describe("TikTokGateway (request shapes, fake fetch)", () => {
     expect(calls[1].headers.Authorization).toBe("Bearer act.1");
     expect(a).toMatchObject({ platform: "TIKTOK", externalId: "open_1", name: "Karak Cafe", username: "karak.qa", accessToken: "act.1", refreshToken: "rft.1" });
     expect(a.tokenExpiresAt!.getTime()).toBeGreaterThan(Date.now() + 86000_000);
+  });
+
+  it("still connects (without a username) when posting permission was not granted", async () => {
+    handler = (c) => {
+      if (c.url.endsWith("/v2/oauth/token/")) return { json: { access_token: "act.1", expires_in: 86400, refresh_token: "rft.1", open_id: "open_1" } };
+      if (c.url.includes("/v2/user/info/")) return { json: { data: { user: { open_id: "open_1", display_name: "Karak Cafe" } }, error: { code: "ok" } } };
+      return { status: 401, json: { error: { code: "scope_not_authorized", message: "no" } } };
+    };
+    const a = await new TikTokGateway().exchangeCode("code123", "https://api.test/cb");
+    expect(a).toMatchObject({ externalId: "open_1", name: "Karak Cafe", username: null });
   });
 
   it("video: FILE_UPLOAD init → PUT with Content-Range → status until complete → permalink", async () => {

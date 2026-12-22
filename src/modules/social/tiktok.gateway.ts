@@ -117,13 +117,15 @@ export class TikTokGateway implements TikTokConnector, SocialPublisher {
   async exchangeCode(code: string, redirectUri: string): Promise<DiscoveredAccount> {
     const { key, secret } = this.keys();
     const t = await this.token({ client_key: key, client_secret: secret, code, grant_type: "authorization_code", redirect_uri: redirectUri });
-    const info = await this.api("/v2/user/info/?fields=open_id,avatar_url,display_name,username", t.accessToken);
+    // username محتاج صلاحية user.info.profile اللي مش عندنا، فبنجيبه من creator_info (صلاحية النشر) ولو فشل بنكمل من غيره
+    const info = await this.api("/v2/user/info/?fields=open_id,avatar_url,display_name", t.accessToken);
     const u = info.user ?? {};
+    const username = await this.creatorInfo(t.accessToken).then((c) => c.username || null, () => null);
     return {
       platform: "TIKTOK",
       externalId: String(u.open_id || t.openId),
-      name: String(u.display_name || u.username || "TikTok"),
-      username: u.username ?? null,
+      name: String(u.display_name || username || "TikTok"),
+      username,
       pictureUrl: u.avatar_url ?? null,
       parentId: null,
       accessToken: t.accessToken,
