@@ -61,7 +61,7 @@ export class TikTokGateway implements TikTokConnector, SocialPublisher {
 
   authorizeUrl(state: string, redirectUri: string) {
     const base = process.env.TIKTOK_AUTH_URL || "https://www.tiktok.com/v2/auth/authorize/";
-    const q = new URLSearchParams({ client_key: this.keys().key, scope: SCOPES, response_type: "code", redirect_uri: redirectUri, state });
+    const q = new URLSearchParams({ client_key: this.keys().key, scope: SCOPES, response_type: "code", redirect_uri: redirectUri, state, disable_auto_auth: "1" }); // صفحة الموافقة تظهر كل مرة: التاجر يشوف أي حساب والصلاحيات
     return `${base}?${q.toString()}`;
   }
 

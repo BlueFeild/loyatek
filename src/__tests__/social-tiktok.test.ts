@@ -41,7 +41,7 @@ describe("TikTokGateway (request shapes, fake fetch)", () => {
   it("authorize URL carries client key, scopes, redirect and state", () => {
     const u = new URL(new TikTokGateway().authorizeUrl("st4te", "https://api.test/cb"));
     expect(u.origin + u.pathname).toBe("https://www.tiktok.com/v2/auth/authorize/");
-    expect(Object.fromEntries(u.searchParams)).toEqual({ client_key: "ck_test", scope: "user.info.basic,video.publish,video.upload", response_type: "code", redirect_uri: "https://api.test/cb", state: "st4te" });
+    expect(Object.fromEntries(u.searchParams)).toEqual({ client_key: "ck_test", scope: "user.info.basic,video.publish,video.upload", response_type: "code", redirect_uri: "https://api.test/cb", state: "st4te", disable_auto_auth: "1" });
   });
 
   it("code → tokens (form body) → user info → account with refresh token", async () => {
