@@ -7,6 +7,7 @@ import { TicketsAdminService } from "../modules/seats/tickets-admin.service";
 import { TicketManageService } from "../modules/seats/ticket-manage";
 import { CreditRepository } from "../modules/credits/credit.repository";
 import { CreditService } from "../modules/credits/credit.service";
+import { CreditUsageService, PrismaUsageStore } from "../modules/credits/credit-usage";
 import { TrialCreditsService } from "../modules/credits/trial-credits";
 import { AiGenerationRepository } from "../modules/ai/ai-generation.repository";
 import { AiAssetRepository } from "../modules/ai/ai-asset.repository";
@@ -169,6 +170,7 @@ const storeAgent = new StoreAgentService(new StoreRepository(prisma), new StoreC
 
 export const container = {
   creditService,
+  creditUsage: new CreditUsageService(new PrismaUsageStore(prisma)),
   // لإضافة نقاط جوه transaction تانية (تفعيل اشتراك)
   creditLedger: creditRepository,
   trialCreditsService: new TrialCreditsService(creditService, async () => (await getPlatformConfig()).defaultTrialCredits),
