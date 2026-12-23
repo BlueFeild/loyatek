@@ -20,10 +20,10 @@ function baseUrl(): string {
   return (process.env.OPENAI_BASE_URL?.trim() || "https://api.openai.com").replace(/\/+$/, "");
 }
 export function openaiTextModel(): string {
-  return process.env.OPENAI_MODEL?.trim() || "gpt-5-mini";
+  return process.env.OPENAI_MODEL?.trim() || "gpt-6.1-terra";
 }
 export function openaiImageModel(): string {
-  return process.env.OPENAI_IMAGE_MODEL?.trim() || "gpt-image-1";
+  return process.env.OPENAI_IMAGE_MODEL?.trim() || "gpt-image-2.6-flare";
 }
 
 // خطأ من OpenAI ← رسالة مفهومة للتاجر (من غير ما نكشف المفتاح أو تفاصيل داخلية)
@@ -134,6 +134,9 @@ export class OpenAiAccountAuditor implements AccountAuditor {
   }
 }
 
+// جودة ثابتة: من غيرها OpenAI بيختار لوحده وممكن الصورة تتكلف أضعاف
+const IMAGE_QUALITY = "medium";
+
 // مقاسات gpt-image: مربع / طولي / عرضي
 const IMAGE_SIZES: Record<string, string> = { "1:1": "1024x1024", "4:5": "1024x1536", "9:16": "1024x1536", "16:9": "1536x1024" };
 
@@ -150,13 +153,14 @@ export class OpenAiImageGenerator implements ImageGenerator {
       form.set("model", this.model);
       form.set("prompt", prompt);
       form.set("size", size);
+      form.set("quality", IMAGE_QUALITY);
       const ext = photo.mimeType === "image/png" ? "png" : photo.mimeType === "image/webp" ? "webp" : "jpg";
       form.set("image", new Blob([Buffer.from(photo.base64, "base64")], { type: photo.mimeType }), `photo.${ext}`);
       data = await call("/v1/images/edits", { method: "POST", body: form }, IMAGE_TIMEOUT_MS, "image");
     } else {
       data = await call(
         "/v1/images/generations",
-        { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ model: this.model, prompt, size, n: 1 }) },
+        { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ model: this.model, prompt, size, quality: IMAGE_QUALITY, n: 1 }) },
         IMAGE_TIMEOUT_MS,
         "image"
       );
