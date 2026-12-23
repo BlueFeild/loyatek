@@ -18,6 +18,7 @@ import { IdeasService } from "../modules/ai/ideas.service";
 import { makeAiProviders } from "../modules/ai/ai-providers.factory";
 import { CopywriterService } from "../modules/ai/copywriter.service";
 import { VoiceStudioService } from "../modules/ai/voice-studio.service";
+import { SubtitleService } from "../modules/ai/subtitle.service";
 import { PromptEnhancerService } from "../modules/ai/prompt-enhancer.service";
 import { ImageStudioService } from "../modules/ai/image-studio.service";
 import { VideoStudioService } from "../modules/ai/video-studio.service";
@@ -179,6 +180,7 @@ export const container = {
   ideasService: new IdeasService(providers.ideas, creditService, generations, profiles),
   brandProfileService,
   voiceStudioService: new VoiceStudioService(providers.voice, creditService, generations, assets),
+  subtitleService: new SubtitleService(providers.subtitles, creditService, generations),
   promptEnhancerService: new PromptEnhancerService(providers.copy, generations, profiles),
   imageStudioService: new ImageStudioService(providers.image, creditService, generations, assets, profiles),
   videoStudioService: new VideoStudioService(providers.video, creditService, generations, assets, profiles),

@@ -5,6 +5,7 @@ export const AI_COSTS = {
   video: 20, // فيديو 10 ثواني
   videoShort: 10, // فيديو 5 ثواني
   voice: 2, // تعليق صوتي
+  subtitles: 5, // ترجمة على فيديو جاهز (لحد دقيقتين)
   agent: 1, // رد واحد من موظف واتساب الذكي
   ideas: 1, // 7 أفكار للأسبوع (المجموعة كلها)
 } as const;
@@ -29,7 +30,8 @@ export const AI_LIMITS = {
 } as const;
 
 // سعر الفيديو حسب مدته
-export const videoCost = (seconds: 5 | 10) => (seconds === 5 ? AI_COSTS.videoShort : AI_COSTS.video);
+// التعديل على فيديو مرفوع طوله من طول الفيديو نفسه (لحد 10 ثواني) = سعر العشر ثواني
+export const videoCost = (seconds: 5 | 10, editing = false) => editing ? AI_COSTS.video : (seconds === 5 ? AI_COSTS.videoShort : AI_COSTS.video);
 
 export type VideoLimits = { timeoutMs: number; staleAfterMs: number; maxRunning: number };
 

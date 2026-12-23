@@ -11,11 +11,12 @@ import { assetEtag, planAssetResponse } from "./asset-http";
 import { brandProfileInputSchema } from "./brand-profile";
 import { ideasRequestSchema } from "./ideas-types";
 import { voiceBriefSchema } from "./voice-types";
+import { SUBTITLE_LIMITS } from "./subtitle-types";
 import { enhanceSchema } from "./prompt-enhancer.service";
 import { aiLibraryRouter } from "./ai-library.routes";
 import { ownMediaRouter } from "./own-media.routes";
 
-const { copywriterService, imageStudioService, videoStudioService, accountAuditService, aiAssets, ideasService, brandProfileService, voiceStudioService, promptEnhancerService } = container;
+const { copywriterService, imageStudioService, videoStudioService, accountAuditService, aiAssets, ideasService, brandProfileService, voiceStudioService, subtitleService, promptEnhancerService } = container;
 
 // استوديو الذكاء الاصطناعي - الـ controller بيستقبل ويتأكد من البيانات بس، والمنطق في الخدمات
 export const aiRouter = Router();
@@ -33,6 +34,7 @@ aiRouter.get("/tools", (_req, res) => {
     image: { available: imageStudioService.isAvailable, cost: AI_COSTS.image },
     video: { available: videoStudioService.isAvailable, cost: AI_COSTS.video, costShort: AI_COSTS.videoShort, pollMs: AI_LIMITS.videoPollMs },
     voice: { available: voiceStudioService.isAvailable, cost: AI_COSTS.voice },
+    subtitles: { available: subtitleService.isAvailable, cost: AI_COSTS.subtitles },
     enhance: { available: promptEnhancerService.isAvailable, cost: 0 },
   });
 });
@@ -111,6 +113,12 @@ aiRouter.post("/voices", canSpend, async (req, res) => {
   const parsed = voiceBriefSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: zodMessage(parsed.error) });
   res.json(await voiceStudioService.create(req.auth!.tenantId, req.auth!.userId, parsed.data));
+});
+
+// ---------- ترجمة على فيديو جاهز (بيوصلنا الصوت بس) ----------
+aiRouter.post("/subtitles", canSpend, express.raw({ type: "application/octet-stream", limit: SUBTITLE_LIMITS.maxAudioBytes }), async (req, res) => {
+  if (!Buffer.isBuffer(req.body)) return res.status(400).json({ error: "Send the file as application/octet-stream." });
+  res.json(await subtitleService.create(req.auth!.tenantId, req.auth!.userId, req.body));
 });
 
 // ---------- صانع الفيديو (بيشتغل في الخلفية) ----------

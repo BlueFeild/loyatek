@@ -9,6 +9,8 @@ import type { AccountAuditor, ImageGenerator, VideoGenerator } from "./media-typ
 import type { AgentResponder } from "./agent-types";
 import type { IdeaGenerator } from "./ideas-types";
 import type { VoiceGenerator } from "./voice-types";
+import type { SubtitleGenerator } from "./subtitle-types";
+import { FakeSubtitleGenerator, GeminiSubtitleGenerator } from "./subtitle-generators";
 import { FakeVoiceGenerator, GeminiVoiceGenerator } from "./voice-generators";
 import { AnthropicIdeaGenerator, FakeIdeaGenerator, GeminiIdeaGenerator } from "./idea-generators";
 import { AnthropicAgentResponder, FakeAgentResponder, GeminiAgentResponder } from "./agent-responders";
@@ -20,6 +22,7 @@ export interface AiProviders {
   image: ImageGenerator | null;
   video: VideoGenerator | null;
   voice: VoiceGenerator | null;
+  subtitles: SubtitleGenerator | null;
   auditor: AccountAuditor | null;
   // موظف واتساب الذكي (نفس مزوّد الكتابة)
   agent: AgentResponder | null;
@@ -34,7 +37,7 @@ export interface AiProviders {
 export function makeAiProviders(env: NodeJS.ProcessEnv = process.env): AiProviders {
   const provider = (env.AI_PROVIDER ?? "").trim().toLowerCase();
   if (provider === "fake") {
-    return { copy: new FakeCopyGenerator(), image: new FakeImageGenerator(), video: new FakeVideoGenerator(), voice: new FakeVoiceGenerator(), auditor: new FakeAccountAuditor(), agent: new FakeAgentResponder(), ideas: new FakeIdeaGenerator() };
+    return { copy: new FakeCopyGenerator(), image: new FakeImageGenerator(), video: new FakeVideoGenerator(), voice: new FakeVoiceGenerator(), subtitles: new FakeSubtitleGenerator(), auditor: new FakeAccountAuditor(), agent: new FakeAgentResponder(), ideas: new FakeIdeaGenerator() };
   }
   const hasClaude = Boolean(env.ANTHROPIC_API_KEY?.trim());
   const hasGemini = Boolean(env.GEMINI_API_KEY?.trim());
@@ -70,6 +73,7 @@ export function makeAiProviders(env: NodeJS.ProcessEnv = process.env): AiProvide
     image: imageMain ? (imageSpare ? new FallbackImageGenerator(imageMain, imageSpare) : imageMain) : null,
     video: hasGemini ? new GeminiVideoGenerator() : null,
     voice: hasGemini ? new GeminiVoiceGenerator() : null,
+    subtitles: hasGemini ? new GeminiSubtitleGenerator() : null,
   };
 }
 

@@ -66,6 +66,20 @@ ${business.brand}` : "",
     .join("\n");
 }
 
+// فيديو مرفوع: يا تعديل عليه بالظبط زي ما طلب، يا مرجع للأسلوب بس
+export function buildVideoFromVideoPrompt(prompt: string, business: BusinessContext, use: "edit" | "reference", motion: VideoBrief["motion"] = "cinematic"): string {
+  if (use === "edit")
+    return [
+      "Edit the attached video exactly as asked below. Keep everything that isn't mentioned the same: people, product, framing and timing.",
+      prompt,
+      "Don't add text, logos or spoken words unless asked. Keep it respectful of Gulf culture.",
+    ].join("\n");
+  return [
+    "Use the attached video only as a reference for its style, camera movement, pace and mood. Make a new video, don't copy it.",
+    buildVideoPrompt(prompt, business, false, motion),
+  ].join("\n");
+}
+
 export const AUDIT_SYSTEM = `You are a senior social media strategist for businesses in Qatar and the Gulf.
 You write an honest account audit for the merchant in clear, simple words, entirely in the report language you are given.
 Use only the numbers and screenshots you are given; never invent follower counts, statistics or results. If something is unknown, say what to check.

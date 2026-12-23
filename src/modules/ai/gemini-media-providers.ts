@@ -17,12 +17,12 @@ import {
   type VideoRequest,
   type VideoGenerator,
 } from "./media-types";
-import { AUDIT_SYSTEM, buildAuditPrompt, buildImagePrompt, buildVideoPrompt } from "./media.prompts";
+import { AUDIT_SYSTEM, buildAuditPrompt, buildImagePrompt, buildVideoFromVideoPrompt, buildVideoPrompt } from "./media.prompts";
 
 // مزوّدات Google Gemini (Interactions API) - المفتاح GEMINI_API_KEY في Railway Variables بس.
 // أسماء الموديلات قابلة للتغيير من Railway لو جوجل غيّرتها (حصل مع Veo في أكتوبر 2026)
 
-type Part = { type: "text"; text: string } | { type: "image"; data: string; mime_type: string };
+type Part = { type: "text"; text: string } | { type: "video"; data: string; mime_type: string } | { type: "image"; data: string; mime_type: string };
 
 // مكتبة جوجل بتعيد المحاولة لوحدها بعد "limit reached" وبتقع في خطأ داخلي ("unusable") بدل
 // الرسالة الواضحة - فبنقفل إعادة المحاولة ونرجّع للتاجر رسالة مفهومة (يجرب تاني بنفسه)
@@ -65,20 +65,23 @@ export class GeminiVideoGenerator implements VideoGenerator {
   readonly model: string;
   constructor(
     private readonly client: GoogleGenAI = defaultGeminiClient(),
-    model = process.env.GEMINI_VIDEO_MODEL?.trim() || "gemini-omni-1.1-flash"
+    model = process.env.GEMINI_VIDEO_MODEL?.trim() || "gemini-omni-1.2-flash"
   ) {
     this.model = model;
   }
 
   async generate(brief: VideoRequest, business: BusinessContext): Promise<GeneratedMedia> {
-    const text = buildVideoPrompt(brief.prompt, business, Boolean(brief.image), brief.motion);
-    const input: Part[] = brief.image ? [imagePart(brief.image), { type: "text", text }] : [{ type: "text", text }];
+    const source = brief.video;
+    const text = source ? buildVideoFromVideoPrompt(brief.prompt, business, source.use, brief.motion) : buildVideoPrompt(brief.prompt, business, Boolean(brief.image), brief.motion);
+    const input: Part[] = source ? [{ type: "video", data: source.base64, mime_type: source.mimeType }, { type: "text", text }] : brief.image ? [imagePart(brief.image), { type: "text", text }] : [{ type: "text", text }];
     let out: { data?: string; mime_type?: string } | undefined;
     try {
       const interaction = await this.client.interactions.create({
         model: this.model,
         input,
-        response_format: { type: "video", aspect_ratio: brief.aspectRatio, resolution: "720p", duration: `${brief.durationSec}s` },
+        // التعديل بياخد مقاس وطول الفيديو الأصلي
+        response_format: source?.use === "edit" ? { type: "video", resolution: "720p" } : { type: "video", aspect_ratio: brief.aspectRatio, resolution: "720p", duration: `${brief.durationSec}s` },
+        ...(source ? { generation_config: { video_config: { task: source.use === "edit" ? ("edit" as const) : ("reference_to_video" as const) } } } : {}),
         store: false,
       }, NO_RETRY);
       out = interaction.output_video;

@@ -7,6 +7,7 @@ import type { BusinessProfileReader } from "./business-profile.repository";
 import { AI_LIMITS, videoCost, type VideoLimits } from "./ai-pricing";
 import type { InputImage, VideoBrief, VideoGenerator, VideoRequest } from "./media-types";
 import type { BusinessContext } from "./copy-generator";
+import { sniffMatches } from "./own-media";
 
 const TIMED_OUT = "The video took too long — your credits were returned. Please try again.";
 
@@ -51,22 +52,24 @@ export class VideoStudioService {
     if ((await this.generations.countPending(tenantId, "video")) >= this.limits.maxRunning) {
       throw new AppError(429, "TOO_MANY_VIDEOS", "Please wait — you already have videos being made.");
     }
+    const video = brief.sourceVideo;
+    if (video && !sniffMatches(video.mimeType, Buffer.from(video.base64.slice(0, 64), "base64"))) throw new ValidationError("Couldn't read this video");
     const image = await this.resolveSourceImage(tenantId, brief);
 
-    const cost = videoCost(brief.durationSec);
+    const cost = videoCost(brief.durationSec, video?.use === "edit");
     const id = randomUUID();
     const charge: SpendRequest = { tenantId, cost, reason: "AI_VIDEO", userId, refId: id };
     // الحجز الأول: من غير رصيد مفيش عملية خالص
     const balance = await this.credits.spend(charge);
-    const { sourceImage, ...rest } = brief;
+    const { sourceImage, sourceVideo: _video, ...rest } = brief;
     try {
       await this.generations.create({
         id,
         tenantId,
         userId,
         tool: "video",
-        kind: image ? "image_to_video" : "text_to_video",
-        input: { ...rest, withUploadedPhoto: Boolean(sourceImage) },
+        kind: video ? `video_${video.use}` : image ? "image_to_video" : "text_to_video",
+        input: { ...rest, withUploadedPhoto: Boolean(sourceImage), withUploadedVideo: Boolean(video) },
         output: {},
         creditsUsed: cost,
         model: generator.model,
@@ -77,7 +80,7 @@ export class VideoStudioService {
       throw err;
     }
 
-    const work = this.run(id, charge, generator, { prompt: brief.prompt, aspectRatio: brief.aspectRatio, durationSec: brief.durationSec, motion: brief.motion, image }, business).finally(() => this.running.delete(id));
+    const work = this.run(id, charge, generator, { prompt: brief.prompt, aspectRatio: brief.aspectRatio, durationSec: brief.durationSec, motion: brief.motion, image, video }, business).finally(() => this.running.delete(id));
     this.running.set(id, work);
     return { id, status: "PENDING" as const, creditsUsed: cost, balance };
   }

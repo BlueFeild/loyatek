@@ -4,11 +4,11 @@ import { todayKeyInTimezone } from "../../utils/calendarDate";
 
 // استهلاك نقاط الذكاء الاصطناعي (2026-12-23): بيتحسب من سجل الحركات الموجود - مفيش جدول جديد
 export const DEFAULT_USAGE_TIMEZONE = "Asia/Qatar";
-export const USAGE_TOOLS = ["image", "video", "copy", "ideas", "voice", "audit", "agent", "other"] as const;
+export const USAGE_TOOLS = ["image", "video", "copy", "ideas", "voice", "subtitles", "audit", "agent", "other"] as const;
 export type UsageTool = (typeof USAGE_TOOLS)[number];
 
 const TOOL_OF: Record<string, UsageTool> = {
-  AI_IMAGE: "image", AI_VIDEO: "video", AI_COPY: "copy", AI_IDEAS: "ideas", AI_VOICE: "voice", AI_AUDIT: "audit", AI_AGENT: "agent", AI_AGENT_TEST: "agent",
+  AI_IMAGE: "image", AI_VIDEO: "video", AI_COPY: "copy", AI_IDEAS: "ideas", AI_VOICE: "voice", AI_SUBTITLES: "subtitles", AI_AUDIT: "audit", AI_AGENT: "agent", AI_AGENT_TEST: "agent",
 };
 
 // صف مجمّع من السجل: نفس الشركة/الشخص/السبب/المبلغ + عدد مرات التكرار

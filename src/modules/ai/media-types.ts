@@ -51,6 +51,14 @@ export const VIDEO_RATIOS = ["9:16", "16:9"] as const;
 
 export const VIDEO_MOTIONS = ["cinematic", "dynamic", "slow", "orbit"] as const;
 
+// 6 ميجا كحد أقصى (قبل base64) - 10 ثواني 720p بتطلع حوالي 5
+export const inputVideoSchema = z.object({
+  base64: z.string().min(100).max(8_400_000, "The video is too big").regex(/^[A-Za-z0-9+/]+={0,2}$/, "Couldn't read this video"),
+  mimeType: z.enum(["video/mp4", "video/webm"]),
+  use: z.enum(["edit", "reference"]),
+});
+export type InputVideo = z.infer<typeof inputVideoSchema>;
+
 export const videoBriefSchema = z.object({
   prompt: z.string().trim().min(3, "Describe the video you want").max(1000),
   aspectRatio: z.enum(VIDEO_RATIOS).default("9:16"),
@@ -59,11 +67,13 @@ export const videoBriefSchema = z.object({
   // تحريك صورة: صورة من الجهاز أو صورة عملها استوديو الصور قبل كده
   sourceImage: inputImageSchema.optional(),
   sourceAssetId: z.string().uuid().optional(),
-});
+  // فيديو من الجهاز (المتصفح بيصغّره ويقصّه): edit = عدّل عليه، reference = اعمل جديد بنفس الأسلوب
+  sourceVideo: inputVideoSchema.optional(),
+}).refine((v) => !(v.sourceVideo && (v.sourceImage || v.sourceAssetId)), "Choose a photo or a video, not both");
 export type VideoBrief = z.infer<typeof videoBriefSchema>;
 
 // اللي المزوّد بياخده (الصورة اتحمّلت خلاص)
-export type VideoRequest = Pick<VideoBrief, "prompt" | "aspectRatio" | "durationSec" | "motion"> & { image?: InputImage };
+export type VideoRequest = Pick<VideoBrief, "prompt" | "aspectRatio" | "durationSec" | "motion"> & { image?: InputImage; video?: InputVideo };
 
 export interface VideoGenerator {
   readonly model: string;
