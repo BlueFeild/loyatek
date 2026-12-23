@@ -240,6 +240,16 @@ describe("prompts", () => {
     expect(p).toContain("Engagement rate (calculated): 3%");
     expect(p).toContain("Average views: unknown");
   });
+  it("audit prompt asks for the whole report in the chosen language (old clients = English)", () => {
+    const of = (language?: string) => {
+      const i = auditInputSchema.parse({ platform: "instagram", handle: "@a", ...(language ? { language } : {}) });
+      return buildAuditPrompt(i, computeAuditMetrics(i), biz);
+    };
+    expect(of("ar")).toContain("Report language: Arabic");
+    expect(of("en")).toContain("Report language: English");
+    expect(of()).toContain("Report language: English");
+    expect(() => of("fr")).toThrow();
+  });
 });
 
 // عميل Gemini وهمي (Interactions API)

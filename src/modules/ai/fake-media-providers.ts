@@ -47,7 +47,7 @@ export class FakeAccountAuditor extends FailOnce implements AccountAuditor {
     this.maybeFail();
     return {
       healthScore: 62,
-      summary: `${business.name} on ${input.platform} (${input.handle}) — engagement ${metrics.engagementRate ?? "unknown"}%.`,
+      summary: input.language === "ar" ? `تقرير تجريبي لحساب ${input.handle}: التفاعل ${metrics.engagementRate ?? "غير معروف"}%.` : `${business.name} on ${input.platform} (${input.handle}) — engagement ${metrics.engagementRate ?? "unknown"}%.`,
       engagementVerdict: "Average for the niche.",
       strengths: ["Clear branding"],
       weaknesses: ["Irregular posting"],

@@ -67,7 +67,7 @@ ${business.brand}` : "",
 }
 
 export const AUDIT_SYSTEM = `You are a senior social media strategist for businesses in Qatar and the Gulf.
-You write an honest account audit for the merchant in clear, simple English.
+You write an honest account audit for the merchant in clear, simple words, entirely in the report language you are given.
 Use only the numbers and screenshots you are given; never invent follower counts, statistics or results. If something is unknown, say what to check.
 healthScore is 0-100 (50 = average for the niche in the Gulf).
 The ad plan budget is in Qatari riyals (QAR) per day and must be realistic for a small business (usually 30-300 QAR/day).
@@ -85,6 +85,9 @@ export function buildAuditPrompt(input: AuditInput, metrics: AuditMetrics, busin
     `Engagement rate (calculated): ${metrics.engagementRate === null ? "unknown" : `${metrics.engagementRate}%`}. View rate: ${metrics.viewRate === null ? "unknown" : `${metrics.viewRate}%`}.`,
     input.screenshots.length ? `${input.screenshots.length} screenshot(s) of the account/insights are attached — read them carefully.` : "No screenshots were provided.",
     "Give 3-5 items in each SWOT list, 3-5 quick wins and 4-6 content plan items.",
+    input.language === "ar"
+      ? "Report language: Arabic. Write EVERY text value in simple Modern Standard Arabic (العربية الفصحى المبسطة), including contentPlan pillars, the posting schedule and the ad plan. Only account names, brand names and platform names may stay in Latin letters. Use Latin digits (0-9)."
+      : "Report language: English. Write EVERY text value in English.",
   ]
     .filter(Boolean)
     .join("\n");

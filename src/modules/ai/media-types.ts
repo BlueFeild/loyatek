@@ -80,6 +80,8 @@ export const auditInputSchema = z.object({
   handle: z.string().trim().min(1, "Write the account name").max(80),
   niche: z.string().trim().max(120).optional(),
   goal: z.string().trim().max(300).optional(),
+  // لغة التقرير كله (النص والعناوين) - واجهة قديمة مابتبعتهاش = إنجليزي زي الأول
+  language: z.enum(["ar", "en"]).default("en"),
   followers: count,
   following: count,
   postsPerWeek: z.number().min(0).max(200).optional(),
