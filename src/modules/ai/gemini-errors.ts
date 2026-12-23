@@ -18,6 +18,10 @@ export function translateGeminiError(err: unknown, what: string): Error {
     console.error(`[ai] Gemini ${what}: needs a paid plan — ${message}`);
     return new ServiceUnavailableError(`AI ${what} needs billing enabled on the Google AI account — please contact support.`);
   }
+  if (status === 400 && /your region/i.test(message)) {
+    console.error(`[ai] Gemini ${what} not allowed from this server's region: ${message}`);
+    return new AppError(422, "AI_REGION", "Google doesn't allow this from our server's region (you were not charged).");
+  }
   if (status === 400 && /safety|blocked|policy/i.test(message)) {
     return new AppError(422, "AI_REFUSED", `The AI couldn't make this ${what} — please change the description.`);
   }

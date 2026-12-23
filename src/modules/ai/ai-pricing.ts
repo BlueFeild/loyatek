@@ -30,6 +30,10 @@ export const AI_LIMITS = {
 } as const;
 
 // سعر الفيديو حسب مدته
+// جوجل بتمنع رفع فيديو لصناعة فيديو من سيرفرات أوروبا (متجرّب 2026-12-23، سيرفرنا EU West).
+// لو السيرفر اتنقل بره أوروبا: AI_VIDEO_INPUT=1 في Railway والشاشة تفتحها لوحدها
+export const videoInputEnabled = (env: NodeJS.ProcessEnv = process.env) => env.AI_VIDEO_INPUT === "1";
+
 // التعديل على فيديو مرفوع طوله من طول الفيديو نفسه (لحد 10 ثواني) = سعر العشر ثواني
 export const videoCost = (seconds: 5 | 10, editing = false) => editing ? AI_COSTS.video : (seconds === 5 ? AI_COSTS.videoShort : AI_COSTS.video);
 

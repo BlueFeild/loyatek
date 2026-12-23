@@ -113,3 +113,10 @@ describe("video from the merchant's own video", () => {
     expect(seen[2].generation_config).toBeUndefined();
   });
 });
+
+describe("Google's region block", () => {
+  it("says it plainly instead of 'change the description'", async () => {
+    const g = new GeminiVideoGenerator({ interactions: { create: async () => { throw Object.assign(new Error("400 Input blocked: Using uploaded video or audio for video generation isn't available in your region."), { status: 400 }); } } } as unknown as GoogleGenAI);
+    await expect(g.generate({ prompt: "abc", aspectRatio: "9:16", durationSec: 5, motion: "slow", video: { base64: MP4, mimeType: "video/mp4", use: "edit" } }, { name: "x", industry: "RETAIL" })).rejects.toThrow("server's region");
+  });
+});

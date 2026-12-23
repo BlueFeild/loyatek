@@ -5,7 +5,7 @@ import { container } from "../../core/container";
 import { NotFoundError } from "../../core/errors";
 import { zodMessage } from "../../utils/validation";
 import { copyBriefSchema } from "./copy-generator";
-import { AI_COSTS, AI_LIMITS } from "./ai-pricing";
+import { AI_COSTS, AI_LIMITS, videoInputEnabled } from "./ai-pricing";
 import { auditInputSchema, imageBriefSchema, videoBriefSchema } from "./media-types";
 import { assetEtag, planAssetResponse } from "./asset-http";
 import { brandProfileInputSchema } from "./brand-profile";
@@ -32,7 +32,7 @@ aiRouter.get("/tools", (_req, res) => {
     ideas: { available: ideasService.isAvailable, cost: AI_COSTS.ideas },
     copy: { available: copywriterService.isAvailable, cost: AI_COSTS.copy },
     image: { available: imageStudioService.isAvailable, cost: AI_COSTS.image },
-    video: { available: videoStudioService.isAvailable, cost: AI_COSTS.video, costShort: AI_COSTS.videoShort, pollMs: AI_LIMITS.videoPollMs },
+    video: { available: videoStudioService.isAvailable, cost: AI_COSTS.video, costShort: AI_COSTS.videoShort, videoInput: videoInputEnabled(), pollMs: AI_LIMITS.videoPollMs },
     voice: { available: voiceStudioService.isAvailable, cost: AI_COSTS.voice },
     subtitles: { available: subtitleService.isAvailable, cost: AI_COSTS.subtitles },
     enhance: { available: promptEnhancerService.isAvailable, cost: 0 },
@@ -133,6 +133,7 @@ aiRouter.get("/videos/:id", async (req, res) => {
 aiRouter.post("/videos", canSpend, async (req, res) => {
   const parsed = videoBriefSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: zodMessage(parsed.error) });
+  if (parsed.data.sourceVideo && !videoInputEnabled()) return res.status(422).json({ error: "Google doesn't allow making a video from an uploaded video in our server's region." });
   res.status(202).json(await videoStudioService.start(req.auth!.tenantId, req.auth!.userId, parsed.data));
 });
 
