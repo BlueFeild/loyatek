@@ -197,6 +197,11 @@ function isTokenError(e: GraphError | undefined): boolean {
   return Boolean(e && (e.code === 190 || e.code === 102 || e.error_subcode === 463 || e.error_subcode === 460));
 }
 
+// Meta بترد "الرقم/الحساب مش موجود أو مفيش صلاحية" = الصلاحية اتشالت من عند Meta (مش إن Meta مش بترد) → لازم يتربط تاني
+export function isAccessLost(e: GraphError | undefined): boolean {
+  return Boolean(e && ((e.code === 100 && e.error_subcode === 33) || /cannot be loaded due to missing permissions/i.test(e.message ?? "")));
+}
+
 const TIMEOUT_MS = 15_000;
 
 export class MetaAccountHealthGateway implements AccountHealthGateway {
@@ -216,7 +221,7 @@ export class MetaAccountHealthGateway implements AccountHealthGateway {
     const all = await this.get(token, `/${encodeURIComponent(nodeId)}?fields=${fields.join(",")}`);
     if (all.ok) return { data: all.data, failedFields: [] };
     if (all.network) return { data: {}, failedFields: [...fields], error: `Couldn't reach Meta: ${all.network}` };
-    if (isTokenError(all.error)) return { data: {}, failedFields: [...fields], tokenProblem: all.error?.message ?? "The connection to Meta expired" };
+    if (isTokenError(all.error) || isAccessLost(all.error)) return { data: {}, failedFields: [...fields], tokenProblem: all.error?.message ?? "The connection to Meta expired" };
     const parts = await Promise.all(fields.map(async (f) => ({ f, r: await this.get(token, `/${encodeURIComponent(nodeId)}?fields=${f}`) })));
     const data: RawFields = {};
     const failed: string[] = [];
