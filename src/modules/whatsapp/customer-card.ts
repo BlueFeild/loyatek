@@ -16,7 +16,7 @@ export async function customerCard(tenantId: string, rawPhone: string, now: Date
   const phone = rawPhone.replace(/[^\d]/g, "");
   if (phone.length < 6) return null;
   const today = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
-  const [tenant, contact, bookings, nextBooking, menu, store, tickets, wallet, walletSettings] = await Promise.all([
+  const [tenant, contact, bookings, nextBooking, menu, store, tickets, wallet, walletSettings, lastMessage] = await Promise.all([
     prisma.tenant.findUnique({ where: { id: tenantId } }),
     prisma.whatsappContact.findFirst({ where: { tenantId, ...phoneWhere(phone, "phone") }, select: { name: true, tags: true, notes: true, optedOut: true } }),
     prisma.booking.findMany({ where: { tenantId, ...phoneWhere(phone, "customerPhone"), status: { not: "CANCELLED" } }, select: { date: true, hour: true, minute: true, amount: true, customerName: true }, orderBy: { date: "desc" }, take: 50 }),
@@ -26,6 +26,7 @@ export async function customerCard(tenantId: string, rawPhone: string, now: Date
     prisma.seatOrder.count({ where: { tenantId, ...phoneWhere(phone, "customerPhone"), status: "CONFIRMED" } }),
     prisma.walletCustomer.findFirst({ where: { tenantId, ...phoneWhere(phone, "phone") }, select: { name: true, balance: true } }),
     prisma.walletSettings.findUnique({ where: { tenantId }, select: { engine: true, stampCount: true, rewardText: true } }),
+    prisma.whatsappMessage.findFirst({ where: { tenantId, ...phoneWhere(phone, "contactPhone") }, orderBy: { createdAt: "desc" }, select: { contactPhone: true } }),
   ]);
   if (!tenant) return null;
 
@@ -57,7 +58,9 @@ export async function customerCard(tenantId: string, rawPhone: string, now: Date
     storeOrders: { count: store._count, totalUsd: Number(store._sum.total ?? 0), last: store._max.createdAt?.toISOString() ?? null },
     tickets,
     loyalty: wallet ? { balance: wallet.balance, engine: walletSettings?.engine ?? "stamp", goal: walletSettings?.stampCount ?? null, reward: walletSettings?.rewardText ?? null } : null,
-    spentUsd: Math.round(spentUsd * 100) / 100,
+    spentUsd: Math.round(spentUsd * 1e6) / 1e6,
+    // رقم المحادثة في صندوق الواتساب (لو فيه محادثة) عشان نفتحها من صفحة الحجز/الطلب
+    chatPhone: lastMessage?.contactPhone ?? null,
     links,
   };
 }
