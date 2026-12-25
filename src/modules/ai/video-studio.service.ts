@@ -42,6 +42,10 @@ export class VideoStudioService {
     return this.generator !== null;
   }
 
+  get model(): string | null {
+    return this.generator?.model ?? null;
+  }
+
   async start(tenantId: string, userId: string | null, brief: VideoBrief) {
     const generator = this.generator;
     if (!generator) throw new ServiceUnavailableError("AI videos aren't set up yet — please contact support.");
@@ -61,15 +65,15 @@ export class VideoStudioService {
     const charge: SpendRequest = { tenantId, cost, reason: "AI_VIDEO", userId, refId: id };
     // الحجز الأول: من غير رصيد مفيش عملية خالص
     const balance = await this.credits.spend(charge);
-    const { sourceImage, sourceVideo: _video, ...rest } = brief;
+    const { sourceImage, sourceVideo: _video, lastImage, ingredients, ...rest } = brief;
     try {
       await this.generations.create({
         id,
         tenantId,
         userId,
         tool: "video",
-        kind: video ? `video_${video.use}` : image ? "image_to_video" : "text_to_video",
-        input: { ...rest, withUploadedPhoto: Boolean(sourceImage), withUploadedVideo: Boolean(video) },
+        kind: video ? `video_${video.use}` : ingredients?.length ? "ingredients_to_video" : lastImage ? "first_last_to_video" : image ? "image_to_video" : "text_to_video",
+        input: { ...rest, withUploadedPhoto: Boolean(sourceImage), withUploadedVideo: Boolean(video), ingredients: ingredients?.length ?? 0 },
         output: {},
         creditsUsed: cost,
         model: generator.model,
@@ -80,7 +84,7 @@ export class VideoStudioService {
       throw err;
     }
 
-    const work = this.run(id, charge, generator, { prompt: brief.prompt, aspectRatio: brief.aspectRatio, durationSec: brief.durationSec, motion: brief.motion, image, video }, business).finally(() => this.running.delete(id));
+    const work = this.run(id, charge, generator, { prompt: brief.prompt, aspectRatio: brief.aspectRatio, durationSec: brief.durationSec, motion: brief.motion, image, lastImage, ingredients, video }, business).finally(() => this.running.delete(id));
     this.running.set(id, work);
     return { id, status: "PENDING" as const, creditsUsed: cost, balance };
   }

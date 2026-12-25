@@ -122,13 +122,12 @@ describe("VideoStudioService (background job)", () => {
     expect(gen.calls[0].brief.image).toMatchObject({ mimeType: "image/png" });
     await expect(svc.start("a", null, videoBriefSchema.parse({ prompt: "Make it move", sourceAssetId: other.id }))).rejects.toMatchObject({ status: 400 });
   });
-  it("max 2 running per company; not enough credits → no job at all", async () => {
+  it("max 4 running per company; not enough credits → no job at all", async () => {
     const { credits, assets, gens, profiles } = setup(100);
     const gen = new FakeVideoGenerator();
     gen.delayMs = 200;
     const svc = new VideoStudioService(gen, credits, gens, assets, profiles);
-    await svc.start("a", null, brief);
-    await svc.start("a", null, brief);
+    for (let i = 0; i < 4; i++) await svc.start("a", null, brief);
     await expect(svc.start("a", null, brief)).rejects.toMatchObject({ status: 429 });
     await svc.whenIdle();
     const poor = setup(5);
@@ -231,7 +230,7 @@ describe("prompts", () => {
     const p = buildImagePrompt(imageBriefSchema.parse({ prompt: "perfume bottle", scene: "majlis", productImage: { base64: "iVBORw0KGgoAAAANSUhEUg==", mimeType: "image/png" } }), biz);
     expect(p).toContain("Doha Cafe");
     expect(p).toContain("majlis");
-    expect(p).toMatch(/remove its original background/);
+    expect(p).toMatch(/Remove its original background/);
     expect(p).toMatch(/modest clothing/);
   });
   it("audit prompt carries our calculated rate and says unknown when missing", () => {
@@ -262,7 +261,7 @@ describe("Gemini media providers (request shape)", () => {
     const seen: any[] = [];
     const gen = new GeminiImageGenerator(stubInteractions({ output_image: { data: "AAAA", mime_type: "image/png" } }, seen), "gemini-nano-banana-2.1");
     const out = await gen.generate(imageBriefSchema.parse({ prompt: "cake", aspectRatio: "4:5", productImage: { base64: "iVBORw0KGgoAAAANSUhEUg==", mimeType: "image/jpeg" } }), biz);
-    expect(out).toEqual({ base64: "AAAA", mimeType: "image/png" });
+    expect(out).toEqual({ base64: "AAAA", mimeType: "image/png", model: "gemini-nano-banana-2.1" });
     expect(seen[0]).toMatchObject({ model: "gemini-nano-banana-2.1", store: false, response_format: { type: "image", aspect_ratio: "4:5" } });
     expect(seen[0].input[1]).toEqual({ type: "image", data: "iVBORw0KGgoAAAANSUhEUg==", mime_type: "image/jpeg" });
   });
@@ -305,7 +304,7 @@ describe("makeAiProviders", () => {
     expect(onlyClaude.video).toBeNull();
     expect(onlyClaude.auditor?.model).toBe("claude-opus-5-5");
     const onlyGemini = makeAiProviders({ GEMINI_API_KEY: "g" });
-    expect(onlyGemini.image).toBeInstanceOf(GeminiImageGenerator);
+    expect(onlyGemini.image?.choices).toEqual(["nano-banana-2.1", "nano-banana-3"]);
     expect(onlyGemini.auditor).toBeInstanceOf(GeminiAccountAuditor);
     const none = makeAiProviders({});
     expect([none.copy, none.image, none.video, none.auditor]).toEqual([null, null, null, null]);

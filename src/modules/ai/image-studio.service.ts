@@ -5,7 +5,7 @@ import type { AssetStore } from "./ai-asset.repository";
 import type { GenerationStore } from "./ai-generation.repository";
 import type { BusinessProfileReader } from "./business-profile.repository";
 import { AI_COSTS } from "./ai-pricing";
-import type { ImageBrief, ImageGenerator, InputImage } from "./media-types";
+import { briefAttachments, type ImageBrief, type ImageGenerator, type InputImage } from "./media-types";
 import { OWN_MEDIA_LIMITS, sniffMatches } from "./own-media";
 
 // صانع الصور: يخصم الأول ← يولّد ← يحفظ الصورة (لو حاجة فشلت النقاط بترجع)
@@ -22,29 +22,35 @@ export class ImageStudioService {
     return this.generator !== null;
   }
 
+  get models() {
+    return this.generator?.choices ?? [];
+  }
+
   async create(tenantId: string, userId: string | null, brief: ImageBrief) {
     const generator = this.generator;
     if (!generator) throw new ServiceUnavailableError("AI images aren't set up yet — please contact support.");
     const business = await this.profiles.business(tenantId);
     if (!business) throw new NotFoundError("Company not found");
 
-    const referenceImage = brief.variationOf ? await this.reference(tenantId, brief.variationOf) : undefined;
+    const source = brief.editOf ?? brief.variationOf;
+    const referenceImage = source ? await this.reference(tenantId, source) : undefined;
     const cost = AI_COSTS.image;
     const id = randomUUID();
     const { result: asset, balance } = await this.credits.chargeFor({ tenantId, cost, reason: "AI_IMAGE", userId, refId: id }, async () => {
       const media = await generator.generate({ ...brief, referenceImage }, business);
-      // صورة المنتج نفسها مابتتخزنش في السجل (حجمها كبير) - بنسجل إنها اتبعتت بس
-      const { productImage, referenceImage: _ref, ...rest } = brief;
+      // الصور المرفوعة نفسها مابتتخزنش في السجل (حجمها كبير) - بنسجل عددها بس
+      const photos = briefAttachments(brief);
+      const { productImage: _p, attachments: _a, mask, referenceImage: _ref, ...rest } = brief;
       await this.generations.create({
         id,
         tenantId,
         userId,
         tool: "image",
-        kind: brief.scene,
-        input: { ...rest, withProductPhoto: Boolean(productImage) },
+        kind: brief.editOf ? "edit" : brief.scene,
+        input: { ...rest, withProductPhoto: photos.some((p) => p.role === "product"), photos: photos.length, partOnly: Boolean(mask) },
         output: {},
         creditsUsed: cost,
-        model: generator.model,
+        model: media.model ?? generator.model,
       });
       return this.assets.save({ tenantId, generationId: id, kind: "image", mimeType: media.mimeType, base64: media.base64 });
     });

@@ -31,8 +31,8 @@ aiRouter.get("/tools", (_req, res) => {
   res.json({
     ideas: { available: ideasService.isAvailable, cost: AI_COSTS.ideas },
     copy: { available: copywriterService.isAvailable, cost: AI_COSTS.copy },
-    image: { available: imageStudioService.isAvailable, cost: AI_COSTS.image },
-    video: { available: videoStudioService.isAvailable, cost: AI_COSTS.video, costShort: AI_COSTS.videoShort, videoInput: videoInputEnabled(), pollMs: AI_LIMITS.videoPollMs },
+    image: { available: imageStudioService.isAvailable, cost: AI_COSTS.image, models: imageStudioService.models },
+    video: { available: videoStudioService.isAvailable, cost: AI_COSTS.video, costShort: AI_COSTS.videoShort, costPerSecond: AI_COSTS.videoSecond, model: videoStudioService.model, maxRunning: AI_LIMITS.maxRunningVideosPerCompany, videoInput: videoInputEnabled(), pollMs: AI_LIMITS.videoPollMs },
     voice: { available: voiceStudioService.isAvailable, cost: AI_COSTS.voice },
     subtitles: { available: subtitleService.isAvailable, cost: AI_COSTS.subtitles },
     enhance: { available: promptEnhancerService.isAvailable, cost: 0 },

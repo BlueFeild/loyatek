@@ -1,5 +1,5 @@
 import type { BusinessContext } from "./copy-generator";
-import type { AuditInput, AuditMetrics, ImageBrief, VideoBrief } from "./media-types";
+import { briefAttachments, type AuditInput, type AuditMetrics, type ImageBrief, type ImageRole, type VideoBrief } from "./media-types";
 
 // تعليمات الصور والفيديو والتحليل في مكان واحد (سهل تتعدّل من غير ما نلمس الكود)
 
@@ -26,20 +26,47 @@ const STYLES: Record<ImageBrief["style"], string> = {
   illustration: "modern flat illustration",
 };
 
+const ROLES: Record<ImageRole, string> = {
+  product: "the product. Remove its original background and use the exact same product (do not change its shape, colours, label or logo) with realistic lighting and shadow",
+  logo: "the business's own logo. Reproduce it exactly as it is (same shapes, letters and colours) where the description asks for it, following the surface naturally; if no place is mentioned, put it on the product or its packaging",
+  theme: "a style reference. Match its colours, mood and lighting, but do not copy its objects or text",
+  background: "the background. Place the scene in this setting and keep it recognisable",
+  other: "an extra picture. Use what it shows the way the description asks",
+};
+
+// "Image 1 is ..." بنفس ترتيب الصور في الطلب (first = رقم أول صورة مرفوعة)
+function describeAttachments(brief: ImageBrief, first: number): string {
+  const list = briefAttachments(brief);
+  if (!list.length) return "";
+  return list.map((a, i) => `Attached image ${first + i} is ${ROLES[a.role]}.`).join("\n");
+}
+
+function buildImageEditPrompt(brief: ImageBrief): string {
+  return [
+    brief.mask
+      ? "Attached image 1 is a finished design and attached image 2 is its mask. Change only the white area of the mask, exactly as asked below, and blend it naturally with the rest."
+      : "Attached image 1 is a finished design. Edit it exactly as asked below. Keep everything that isn't mentioned the same: product, composition, colours, lighting, text and logo.",
+    describeAttachments(brief, brief.mask ? 3 : 2),
+    `The change: ${brief.prompt}`,
+    brief.option ? `This is option ${brief.option.n} of ${brief.option.of}: make the requested change in a slightly different way from the other options.` : "",
+    "Return the full edited image. Respectful of Gulf culture: modest clothing if people appear, no alcohol, no other brands' logos.",
+  ].filter(Boolean).join("\n");
+}
+
 export function buildImagePrompt(brief: ImageBrief, business: BusinessContext): string {
+  if (brief.editOf) return buildImageEditPrompt(brief);
   const parts = [
     `Create a marketing image for "${business.name}" (${business.industry.toLowerCase()}), a business in Qatar.`,
     business.brand ? `About the business (for context only; never write prices or text in the image):
 ${business.brand}` : "",
     `Style: ${STYLES[brief.style]}.`,
     SCENES[brief.scene] ? `Setting: ${SCENES[brief.scene]}.` : "",
-    brief.productImage
-      ? "Use the attached product photo: remove its original background and place the exact same product (do not change its shape, colours, label or logo) naturally into the new setting with realistic lighting and shadow."
-      : "",
+    describeAttachments(brief, brief.referenceImage ? 2 : 1),
     brief.referenceImage
-      ? "The attached image is an earlier design. Make a clearly different variation of it: same product and idea, new composition, camera angle and lighting. Do not copy any logo badge in its corner."
+      ? "Attached image 1 is an earlier design. Make a clearly different variation of it: same product and idea, new composition, camera angle and lighting. Do not copy any logo badge in its corner."
       : "",
     `What to show: ${brief.prompt}`,
+    brief.option ? `This is option ${brief.option.n} of ${brief.option.of}: give it its own composition, camera angle and lighting so the options look clearly different.` : "",
     "Respectful of Gulf culture: modest clothing if people appear, no alcohol, no text overlays unless asked, no other brands' logos.",
   ];
   return parts.filter(Boolean).join("\n");
@@ -52,9 +79,16 @@ const MOTIONS: Record<VideoBrief["motion"], string> = {
   orbit: "The camera slowly circles around the product",
 };
 
-export function buildVideoPrompt(prompt: string, business: BusinessContext, animatingImage: boolean, motion: VideoBrief["motion"] = "cinematic"): string {
+// دور الصور في الفيديو: لقطة البداية / البداية والنهاية / عناصر جوه المشهد
+export type VideoImageUse = "first" | "first_last" | "ingredients";
+
+export function buildVideoPrompt(prompt: string, business: BusinessContext, images: boolean | VideoImageUse, motion: VideoBrief["motion"] = "cinematic"): string {
   return [
-    animatingImage
+    images === "first_last"
+      ? `A short, smooth marketing video for "${business.name}", a business in Qatar. The first attached image is the exact first frame and the second attached image is the exact last frame: move smoothly from one to the other in a single shot. Keep the product exactly as it is.`
+      : images === "ingredients"
+      ? `A short marketing video for "${business.name}" (${business.industry.toLowerCase()}), a business in Qatar. The attached images are references for things that appear inside the scene (such as a product, a logo or a person), in the order they are attached. Do not use them as the first frame. Keep each one looking exactly like its image, and place it where the description says.`
+      : images
       ? `Animate this image into a short, smooth marketing video for "${business.name}", a business in Qatar. Keep the product exactly as it is.`
       : `A short marketing video for "${business.name}" (${business.industry.toLowerCase()}), a business in Qatar.`,
     business.brand ? `About the business (context only):

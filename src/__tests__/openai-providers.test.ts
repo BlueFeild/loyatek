@@ -49,7 +49,7 @@ describe("OpenAI providers", () => {
       return new Response(JSON.stringify({ data: [{ b64_json: "aGVsbG8=" }] }), { status: 200 });
     });
     const img = await new OpenAiImageGenerator().generate({ prompt: "coffee cup", aspectRatio: "16:9" } as any, biz);
-    expect(img).toEqual({ base64: "aGVsbG8=", mimeType: "image/png" });
+    expect(img).toEqual({ base64: "aGVsbG8=", mimeType: "image/png", model: "gpt-image-2.6-flare" });
     expect(calls[0].url).toBe("http://fake-openai/v1/images/generations");
     expect(JSON.parse(calls[0].init.body).size).toBe("1536x1024");
   });
@@ -74,19 +74,20 @@ describe("provider choice", () => {
   it("Gemini first with OpenAI as backup when both keys exist", () => {
     const p = makeAiProviders({ GEMINI_API_KEY: "g", OPENAI_API_KEY: "o" } as any);
     expect(p.copy?.constructor.name).toBe("FallbackCopyGenerator");
-    expect(p.image?.constructor.name).toBe("FallbackImageGenerator");
+    expect(p.image?.model).toBe("gemini-nano-banana-2.1");
+    expect(p.image?.choices).toEqual(["nano-banana-2.1", "nano-banana-3", "gpt-image"]);
     expect(p.video).not.toBeNull();
   });
   it("OpenAI alone: text + images work, video/voice stay off", () => {
     const p = makeAiProviders({ OPENAI_API_KEY: "o" } as any);
     expect(p.copy?.constructor.name).toBe("OpenAiCopyGenerator");
-    expect(p.image?.constructor.name).toBe("OpenAiImageGenerator");
+    expect(p.image?.choices).toEqual(["gpt-image"]);
     expect(p.video).toBeNull();
     expect(p.voice).toBeNull();
   });
   it("Gemini alone is unchanged", () => {
     const p = makeAiProviders({ GEMINI_API_KEY: "g" } as any);
     expect(p.copy?.constructor.name).toBe("GeminiCopyGenerator");
-    expect(p.image?.constructor.name).toBe("GeminiImageGenerator");
+    expect(p.image?.choices).toEqual(["nano-banana-2.1", "nano-banana-3"]);
   });
 });

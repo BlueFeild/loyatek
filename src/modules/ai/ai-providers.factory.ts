@@ -15,7 +15,7 @@ import { FakeVoiceGenerator, GeminiVoiceGenerator } from "./voice-generators";
 import { AnthropicIdeaGenerator, FakeIdeaGenerator, GeminiIdeaGenerator } from "./idea-generators";
 import { AnthropicAgentResponder, FakeAgentResponder, GeminiAgentResponder } from "./agent-responders";
 import { OpenAiAccountAuditor, OpenAiAgentResponder, OpenAiCopyGenerator, OpenAiIdeaGenerator, OpenAiImageGenerator } from "./openai-providers";
-import { FallbackAccountAuditor, FallbackAgentResponder, FallbackCopyGenerator, FallbackIdeaGenerator, FallbackImageGenerator } from "./ai-fallback";
+import { FallbackAccountAuditor, FallbackAgentResponder, FallbackCopyGenerator, FallbackIdeaGenerator, FallbackImageGenerator, ImageModelRouter } from "./ai-fallback";
 
 export interface AiProviders {
   copy: CopyGenerator | null;
@@ -65,12 +65,19 @@ export function makeAiProviders(env: NodeJS.ProcessEnv = process.env): AiProvide
   const imageMain: ImageGenerator | null = openaiFirst ? (hasOpenAi ? new OpenAiImageGenerator() : null) : new GeminiImageGenerator();
   const imageSpare: ImageGenerator | null = openaiFirst ? (hasOpenAi && hasGemini ? new GeminiImageGenerator() : null) : hasOpenAi ? new OpenAiImageGenerator() : null;
 
+  const imageAuto = imageMain && imageSpare ? new FallbackImageGenerator(imageMain, imageSpare) : imageMain;
+  // نفس التكلفة تقريبًا عند المزوّد (حوالي 3-4 سنت للصورة) فالنقاط واحدة لأي اختيار
+  const image = imageAuto && new ImageModelRouter(imageAuto, {
+    ...(hasGemini ? { "nano-banana-2.1": new GeminiImageGenerator(undefined, "gemini-nano-banana-2.1"), "nano-banana-3": new GeminiImageGenerator(undefined, "gemini-nano-banana-3") } : {}),
+    ...(hasOpenAi ? { "gpt-image": new OpenAiImageGenerator() } : {}),
+  });
+
   return {
     copy: main ? (spare ? new FallbackCopyGenerator(main.copy, spare.copy) : main.copy) : null,
     auditor: main ? (spare ? new FallbackAccountAuditor(main.auditor, spare.auditor) : main.auditor) : null,
     agent: main ? (spare ? new FallbackAgentResponder(main.agent, spare.agent) : main.agent) : null,
     ideas: main ? (spare ? new FallbackIdeaGenerator(main.ideas, spare.ideas) : main.ideas) : null,
-    image: imageMain ? (imageSpare ? new FallbackImageGenerator(imageMain, imageSpare) : imageMain) : null,
+    image,
     video: hasGemini ? new GeminiVideoGenerator() : null,
     voice: hasGemini ? new GeminiVoiceGenerator() : null,
     subtitles: hasGemini ? new GeminiSubtitleGenerator() : null,

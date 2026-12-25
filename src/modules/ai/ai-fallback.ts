@@ -2,7 +2,7 @@ import { AppError } from "../../core/errors";
 import type { AgentInput, AgentResponder, CleanAgentReply } from "./agent-types";
 import type { BusinessContext, CopyBrief, CopyGenerator, CopyResult } from "./copy-generator";
 import type { IdeaGenerator, IdeasBrief, IdeasResult } from "./ideas-types";
-import type { AccountAuditor, AuditInput, AuditMetrics, AuditReport, GeneratedMedia, ImageBrief, ImageGenerator } from "./media-types";
+import type { AccountAuditor, AuditInput, AuditMetrics, AuditReport, GeneratedMedia, ImageBrief, ImageGenerator, ImageModelId } from "./media-types";
 
 // "لو واحد وقف، التاني يشتغل بداله": بنجرّب المزوّد الأساسي، ولو وقع لسبب من ناحيته
 // (مزحوم 429 / عطل 5xx / مش متفعّل / مهلة) بنجرّب البديل. رفض المحتوى (422) أو مدخلات غلط (400) مابنحوّلهمش.
@@ -69,5 +69,27 @@ export class FallbackImageGenerator implements ImageGenerator {
   }
   generate(brief: ImageBrief, business: BusinessContext): Promise<GeneratedMedia> {
     return tryBoth(() => this.a.generate(brief, business), () => this.b.generate(brief, business), "image");
+  }
+}
+
+// التاجر اختار موديل بنفسه ← هو بالظبط من غير تحويل (عشان مانقولش اسم ونستخدم غيره).
+// تعديل جزء محدد ← nano-banana-3 دايمًا (الوحيد اللي بيلتزم بالمنطقة). غير كده ← الأساسي وبديله
+export class ImageModelRouter implements ImageGenerator {
+  readonly model: string;
+  readonly choices: ImageModelId[];
+  constructor(private readonly auto: ImageGenerator, private readonly byId: Partial<Record<ImageModelId, ImageGenerator>>) {
+    this.model = auto.model;
+    this.choices = Object.keys(byId) as ImageModelId[];
+  }
+  async generate(brief: ImageBrief, business: BusinessContext): Promise<GeneratedMedia> {
+    if (brief.mask) {
+      const exact = this.byId["nano-banana-3"];
+      if (!exact) throw new AppError(503, "AI_UNAVAILABLE", "Editing a selected part isn't available right now — please try again later. Nothing was charged.");
+      return exact.generate(brief, business);
+    }
+    if (!brief.model || brief.model === "auto") return this.auto.generate(brief, business);
+    const chosen = this.byId[brief.model];
+    if (!chosen) throw new AppError(400, "MODEL_UNAVAILABLE", "This AI model isn't available right now — please choose another one.");
+    return chosen.generate(brief, business);
   }
 }

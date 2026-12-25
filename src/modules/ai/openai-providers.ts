@@ -5,7 +5,7 @@ import { copyResultSchema, sanitizeCopyResult, type BusinessContext, type CopyBr
 import { COPY_OUTPUT_SCHEMA } from "./copy-output-schema";
 import { buildCopyPrompt, COPYWRITER_SYSTEM } from "./copywriter.prompts";
 import { buildIdeasPrompt, IDEAS_OUTPUT_SCHEMA, IDEAS_SYSTEM, ideasResultSchema, type IdeaGenerator, type IdeasBrief, type IdeasResult } from "./ideas-types";
-import { AUDIT_OUTPUT_SCHEMA, parseAuditReport, type AccountAuditor, type AuditInput, type AuditMetrics, type AuditReport, type GeneratedMedia, type ImageBrief, type ImageGenerator, type InputImage } from "./media-types";
+import { AUDIT_OUTPUT_SCHEMA, briefAttachments, parseAuditReport, type AccountAuditor, type AuditInput, type AuditMetrics, type AuditReport, type GeneratedMedia, type ImageBrief, type ImageGenerator, type InputImage } from "./media-types";
 import { AUDIT_SYSTEM, buildAuditPrompt, buildImagePrompt } from "./media.prompts";
 import { parseStructured, UNEXPECTED_AI_ANSWER } from "./structured-output";
 
@@ -138,24 +138,28 @@ export class OpenAiAccountAuditor implements AccountAuditor {
 const IMAGE_QUALITY = "medium";
 
 // مقاسات gpt-image: مربع / طولي / عرضي
-const IMAGE_SIZES: Record<string, string> = { "1:1": "1024x1024", "4:5": "1024x1536", "9:16": "1024x1536", "16:9": "1536x1024" };
+const IMAGE_SIZES: Record<string, string> = { "1:1": "1024x1024", "4:5": "1024x1536", "9:16": "1024x1536", "16:9": "1536x1024", "3:4": "1024x1536", "2:3": "1024x1536", "4:3": "1536x1024", "3:2": "1536x1024", "21:9": "1536x1024" };
 
 export class OpenAiImageGenerator implements ImageGenerator {
   readonly model = openaiImageModel();
   async generate(brief: ImageBrief, business: BusinessContext): Promise<GeneratedMedia> {
+    // المنطقة المحددة بالظبط عند جوجل بس
+    if (brief.mask) throw new ServiceUnavailableError("Editing a selected part isn't available right now — please try again later. Nothing was charged.");
     const prompt = buildImagePrompt(brief, business);
-    const size = IMAGE_SIZES[brief.aspectRatio] ?? "1024x1024";
-    const photo = brief.productImage ?? brief.referenceImage;
+    const size = brief.editOf ? "auto" : IMAGE_SIZES[brief.aspectRatio] ?? "1024x1024";
+    const photos: InputImage[] = [...(brief.referenceImage ? [brief.referenceImage] : []), ...briefAttachments(brief)];
     let data: any;
-    if (photo) {
+    if (photos.length) {
       // صورة المنتج/الأصل ← endpoint التعديل (multipart)
       const form = new FormData();
       form.set("model", this.model);
       form.set("prompt", prompt);
       form.set("size", size);
       form.set("quality", IMAGE_QUALITY);
-      const ext = photo.mimeType === "image/png" ? "png" : photo.mimeType === "image/webp" ? "webp" : "jpg";
-      form.set("image", new Blob([Buffer.from(photo.base64, "base64")], { type: photo.mimeType }), `photo.${ext}`);
+      photos.forEach((photo, i) => {
+        const ext = photo.mimeType === "image/png" ? "png" : photo.mimeType === "image/webp" ? "webp" : "jpg";
+        form.append(photos.length > 1 ? "image[]" : "image", new Blob([Buffer.from(photo.base64, "base64")], { type: photo.mimeType }), `photo${i + 1}.${ext}`);
+      });
       data = await call("/v1/images/edits", { method: "POST", body: form }, IMAGE_TIMEOUT_MS, "image");
     } else {
       data = await call(
@@ -167,6 +171,6 @@ export class OpenAiImageGenerator implements ImageGenerator {
     }
     const b64 = data?.data?.[0]?.b64_json;
     if (typeof b64 !== "string" || !b64) throw new AppError(422, "AI_REFUSED", "The AI didn't return an image — please change the description and try again.");
-    return { base64: b64, mimeType: "image/png" };
+    return { base64: b64, mimeType: "image/png", model: this.model };
   }
 }

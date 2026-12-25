@@ -14,6 +14,7 @@ import {
   type ImageBrief,
   type ImageGenerator,
   type InputImage,
+  briefAttachments,
   type VideoRequest,
   type VideoGenerator,
 } from "./media-types";
@@ -22,13 +23,16 @@ import { AUDIT_SYSTEM, buildAuditPrompt, buildImagePrompt, buildVideoFromVideoPr
 // مزوّدات Google Gemini (Interactions API) - المفتاح GEMINI_API_KEY في Railway Variables بس.
 // أسماء الموديلات قابلة للتغيير من Railway لو جوجل غيّرتها (حصل مع Veo في أكتوبر 2026)
 
-type Part = { type: "text"; text: string } | { type: "video"; data: string; mime_type: string } | { type: "image"; data: string; mime_type: string };
+type ImagePart = { type: "image"; data: string; mime_type: string; annotations?: { type: "image_metadata"; reference_type: "base_image" | "mask" }[] };
+type Part = { type: "text"; text: string } | { type: "video"; data: string; mime_type: string } | ImagePart;
 
 // مكتبة جوجل بتعيد المحاولة لوحدها بعد "limit reached" وبتقع في خطأ داخلي ("unusable") بدل
 // الرسالة الواضحة - فبنقفل إعادة المحاولة ونرجّع للتاجر رسالة مفهومة (يجرب تاني بنفسه)
 const NO_RETRY = { maxRetries: 0 };
 
-const imagePart = (img: InputImage): Part => ({ type: "image", data: img.base64, mime_type: img.mimeType });
+const imagePart = (img: InputImage): ImagePart => ({ type: "image", data: img.base64, mime_type: img.mimeType });
+// "دي الصورة الأصلية ودي منطقة التعديل" - nano-banana-3 بس بيفهمها
+const tagged = (img: InputImage, reference_type: "base_image" | "mask"): ImagePart => ({ ...imagePart(img), annotations: [{ type: "image_metadata", reference_type }] });
 
 
 export class GeminiImageGenerator implements ImageGenerator {
@@ -42,14 +46,19 @@ export class GeminiImageGenerator implements ImageGenerator {
 
   async generate(brief: ImageBrief, business: BusinessContext): Promise<GeneratedMedia> {
     const text = buildImagePrompt(brief, business);
-    const photo = brief.productImage ?? brief.referenceImage;
-    const input: Part[] = photo ? [{ type: "text", text }, imagePart(photo)] : [{ type: "text", text }];
+    const base = brief.referenceImage;
+    const input: Part[] = [
+      { type: "text", text },
+      ...(base ? (brief.mask ? [tagged(base, "base_image"), tagged(brief.mask, "mask")] : [imagePart(base)]) : []),
+      ...briefAttachments(brief).map(imagePart),
+    ];
     let out: { data?: string; mime_type?: string } | undefined;
     try {
       const interaction = await this.client.interactions.create({
         model: this.model,
         input,
-        response_format: { type: "image", aspect_ratio: brief.aspectRatio, image_size: "1K" },
+        // التعديل بيفضل بمقاس التصميم الأصلي
+        response_format: brief.editOf ? { type: "image", image_size: "1K" } : { type: "image", aspect_ratio: brief.aspectRatio, image_size: "1K" },
         store: false,
       }, NO_RETRY);
       out = interaction.output_image;
@@ -57,7 +66,7 @@ export class GeminiImageGenerator implements ImageGenerator {
       throw translateGeminiError(err, "image");
     }
     if (!out?.data) throw new AppError(422, "AI_REFUSED", "The AI didn't return an image — please change the description and try again.");
-    return { base64: out.data, mimeType: out.mime_type || "image/png" };
+    return { base64: out.data, mimeType: out.mime_type || "image/png", model: this.model };
   }
 }
 
@@ -72,8 +81,9 @@ export class GeminiVideoGenerator implements VideoGenerator {
 
   async generate(brief: VideoRequest, business: BusinessContext): Promise<GeneratedMedia> {
     const source = brief.video;
-    const text = source ? buildVideoFromVideoPrompt(brief.prompt, business, source.use, brief.motion) : buildVideoPrompt(brief.prompt, business, Boolean(brief.image), brief.motion);
-    const input: Part[] = source ? [{ type: "video", data: source.base64, mime_type: source.mimeType }, { type: "text", text }] : brief.image ? [imagePart(brief.image), { type: "text", text }] : [{ type: "text", text }];
+    const text = source ? buildVideoFromVideoPrompt(brief.prompt, business, source.use, brief.motion) : buildVideoPrompt(brief.prompt, business, brief.ingredients?.length ? "ingredients" : brief.lastImage ? "first_last" : Boolean(brief.image), brief.motion);
+    const images = brief.ingredients?.length ? brief.ingredients : [brief.image, brief.lastImage].filter((x): x is InputImage => Boolean(x));
+    const input: Part[] = source ? [{ type: "video", data: source.base64, mime_type: source.mimeType }, { type: "text", text }] : [...images.map(imagePart), { type: "text", text }];
     let out: { data?: string; mime_type?: string } | undefined;
     try {
       const interaction = await this.client.interactions.create({

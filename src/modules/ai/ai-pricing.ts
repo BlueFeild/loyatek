@@ -4,6 +4,7 @@ export const AI_COSTS = {
   image: 3, // صورة واحدة
   video: 20, // فيديو 10 ثواني
   videoShort: 10, // فيديو 5 ثواني
+  videoSecond: 2, // الفيديو بالثانية (3 ثواني = 6 ... 10 ثواني = 20)
   voice: 2, // تعليق صوتي
   subtitles: 5, // ترجمة على فيديو جاهز (لحد دقيقتين)
   agent: 1, // رد واحد من موظف واتساب الذكي
@@ -22,20 +23,21 @@ export const AI_LIMITS = {
   // فيديو فضل PENDING أكتر من كده ومش شغال في السيرفر ده (اتعاد تشغيله) ← FAILED ونرجّع النقاط
   videoStaleAfterMs: 20 * 60_000,
   // أقصى عدد فيديوهات شغالة لنفس الشركة في نفس الوقت
-  maxRunningVideosPerCompany: 2,
+  maxRunningVideosPerCompany: 4,
   // الشاشة بتسأل عن حالة الفيديو كل كام ثانية
   videoPollMs: 5_000,
   // "تحسين الوصف" مجاني - بس بحد في الساعة للشركة
   enhancePerHour: 40,
 } as const;
 
-// سعر الفيديو حسب مدته
 // جوجل بتمنع رفع فيديو لصناعة فيديو من سيرفرات أوروبا (متجرّب 2026-12-23، سيرفرنا EU West).
 // لو السيرفر اتنقل بره أوروبا: AI_VIDEO_INPUT=1 في Railway والشاشة تفتحها لوحدها
 export const videoInputEnabled = (env: NodeJS.ProcessEnv = process.env) => env.AI_VIDEO_INPUT === "1";
 
 // التعديل على فيديو مرفوع طوله من طول الفيديو نفسه (لحد 10 ثواني) = سعر العشر ثواني
-export const videoCost = (seconds: 5 | 10, editing = false) => editing ? AI_COSTS.video : (seconds === 5 ? AI_COSTS.videoShort : AI_COSTS.video);
+// غير كده السعر على قد الثواني
+export const VIDEO_SECONDS = { min: 3, max: 10 } as const;
+export const videoCost = (seconds: number, editing = false) => (editing ? AI_COSTS.video : seconds * AI_COSTS.videoSecond);
 
 export type VideoLimits = { timeoutMs: number; staleAfterMs: number; maxRunning: number };
 

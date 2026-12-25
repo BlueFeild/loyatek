@@ -1,5 +1,5 @@
 import type { BusinessContext } from "./copy-generator";
-import type { AccountAuditor, AuditInput, AuditMetrics, AuditReport, GeneratedMedia, ImageBrief, ImageGenerator, VideoGenerator, VideoRequest } from "./media-types";
+import type { AccountAuditor, AuditInput, AuditMetrics, AuditReport, GeneratedMedia, ImageBrief, ImageGenerator, ImageModelId, VideoGenerator, VideoRequest } from "./media-types";
 
 // مزوّدات وهمية للتجارب المحلية والاختبارات (AI_PROVIDER=fake) - مابتكلمش أي خدمة
 
@@ -19,6 +19,7 @@ class FailOnce {
 
 export class FakeImageGenerator extends FailOnce implements ImageGenerator {
   readonly model = "fake-image";
+  readonly choices: ImageModelId[] = ["nano-banana-2.1", "nano-banana-3", "gpt-image"];
   calls: { brief: ImageBrief; business: BusinessContext }[] = [];
   async generate(brief: ImageBrief, business: BusinessContext): Promise<GeneratedMedia> {
     this.calls.push({ brief, business });
