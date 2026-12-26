@@ -37,8 +37,12 @@ export type ImageModelId = (typeof IMAGE_MODEL_IDS)[number];
 // مقاسات gpt-image الحقيقية بس (غيرها كان هيطلع بمقاس قريب من اللي اختاره)
 export const GPT_IMAGE_RATIOS: readonly string[] = ["1:1", "2:3", "3:2"];
 
+// الوصف مفتوح للتاجر من غير عدّاد. الرقم ده حماية بس (حوالي 3000 كلمة، تحت حد OpenAI للصور: 32000 حرف)
+export const PROMPT_MAX = 20_000;
+const promptText = (missing: string) => z.string().trim().min(3, missing).max(PROMPT_MAX, "This description is too long — please shorten it a little.");
+
 export const imageBriefSchema = z.object({
-  prompt: z.string().trim().min(3, "Describe the image you want").max(1000),
+  prompt: promptText("Describe the image you want"),
   scene: z.enum(IMAGE_SCENES).default("none"),
   style: z.enum(IMAGE_STYLES).default("photo"),
   aspectRatio: z.enum(IMAGE_RATIOS).default("1:1"),
@@ -99,7 +103,7 @@ export type InputVideo = z.infer<typeof inputVideoSchema>;
 export const MAX_VIDEO_INGREDIENTS = 6; // حد جوجل
 
 export const videoBriefSchema = z.object({
-  prompt: z.string().trim().min(3, "Describe the video you want").max(1000),
+  prompt: promptText("Describe the video you want"),
   aspectRatio: z.enum(VIDEO_RATIOS).default("9:16"),
   durationSec: z.number().int().min(VIDEO_SECONDS.min).max(VIDEO_SECONDS.max).default(10),
   motion: z.enum(VIDEO_MOTIONS).default("cinematic"),

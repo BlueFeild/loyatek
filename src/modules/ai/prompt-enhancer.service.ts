@@ -4,9 +4,10 @@ import type { GenerationStore } from "./ai-generation.repository";
 import { AI_LIMITS } from "./ai-pricing";
 import type { BusinessProfileReader } from "./business-profile.repository";
 import type { CopyGenerator } from "./copy-generator";
+import { PROMPT_MAX } from "./media-types";
 
 export const enhanceSchema = z.object({
-  text: z.string().trim().min(3, "Write a few words first").max(1000),
+  text: z.string().trim().min(3, "Write a few words first").max(PROMPT_MAX, "This description is too long — please shorten it a little."),
   target: z.enum(["image", "video"]),
 });
 export type EnhanceRequest = z.infer<typeof enhanceSchema>;
@@ -42,7 +43,7 @@ export class PromptEnhancerService {
       },
       business
     );
-    const text = out.variants[0].text.slice(0, 1000);
+    const text = out.variants[0].text.slice(0, PROMPT_MAX);
     await this.generations.create({ tenantId, userId, tool: "enhance", kind: req.target, input: { text: req.text }, output: { text }, creditsUsed: 0, model: generator.model });
     return { text };
   }

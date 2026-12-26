@@ -25,9 +25,9 @@ const KIND_GUIDE: Record<CopyBrief["kind"], string> = {
   script:
     "a 30-second vertical reel script ready to film: 3-4 scenes, each on its own lines as [0:00-0:05] then what we see, then the spoken line in quotes, then the on-screen text. Hook in the first 3 seconds and a call to action in the last scene. Write the scene notes in the same language. No hashtags.",
   image_prompt:
-    "a better image description: rewrite the topic as ONE clear paragraph (max 60 words) for an image generator — subject, setting, light, colours, camera angle, mood. Keep the merchant's product and language. Never add prices, text overlays or facts. No hashtags.",
+    "a better image description: rewrite the topic as ONE clear paragraph (about 60 words when the topic is short; when it is already detailed keep EVERY detail and exact wording the merchant asked for, never shorten it) for an image generator — subject, setting, light, colours, camera angle, mood. Keep the merchant's product and language. Never add prices, text overlays or facts. No hashtags.",
   video_prompt:
-    "a better video description: rewrite the topic as ONE clear paragraph (max 60 words) for a short video generator — what happens, setting, light, camera movement, mood. Keep the merchant's product and language. Never add prices, text overlays or facts. No hashtags.",
+    "a better video description: rewrite the topic as ONE clear paragraph (about 60 words when the topic is short; when it is already detailed keep EVERY detail and exact wording the merchant asked for, never shorten it) for a short video generator — what happens, setting, light, camera movement, mood. Keep the merchant's product and language. Never add prices, text overlays or facts. No hashtags.",
 };
 
 export const COPYWRITER_SYSTEM = `You are a senior marketing copywriter for businesses in Qatar and the Gulf.

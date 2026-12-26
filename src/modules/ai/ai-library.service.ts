@@ -2,6 +2,7 @@ import { AppError, NotFoundError, ValidationError } from "../../core/errors";
 import type { AssetStore } from "./ai-asset.repository";
 import type { LibraryStore } from "./ai-library.repository";
 import { MAX_PHOTO_BYTES, PHOTO_MIME, describeInput, extractRefs, extractTexts, libraryTypeOf, type LibraryQuery } from "./ai-library.logic";
+import { PROMPT_MAX } from "./media-types";
 
 export interface LibraryItem {
   id: string;
@@ -34,7 +35,7 @@ export class AiLibraryService {
       status: r.status,
       favorite: r.favorite,
       title: describeInput(r.input),
-      reuse: describeInput(r.input, 1000),
+      reuse: describeInput(r.input, PROMPT_MAX),
       texts: extractTexts(r.output),
       refs: extractRefs(r.input),
       creditsUsed: r.creditsUsed,
