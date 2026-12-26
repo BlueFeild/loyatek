@@ -11,7 +11,7 @@ import { assetEtag, planAssetResponse } from "./asset-http";
 import { brandProfileInputSchema } from "./brand-profile";
 import { ideasRequestSchema } from "./ideas-types";
 import { voiceBriefSchema } from "./voice-types";
-import { SUBTITLE_LIMITS } from "./subtitle-types";
+import { SUBTITLE_LIMITS, subtitleEditSchema } from "./subtitle-types";
 import { enhanceSchema } from "./prompt-enhancer.service";
 import { aiLibraryRouter } from "./ai-library.routes";
 import { ownMediaRouter } from "./own-media.routes";
@@ -84,6 +84,10 @@ aiRouter.get("/images", async (req, res) => {
   res.json(await imageStudioService.history(req.auth!.tenantId));
 });
 
+aiRouter.get("/images/:id", async (req, res) => {
+  res.json(await imageStudioService.get(req.auth!.tenantId, req.params.id));
+});
+
 aiRouter.post("/images", canSpend, async (req, res) => {
   const parsed = imageBriefSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: zodMessage(parsed.error) });
@@ -118,7 +122,25 @@ aiRouter.post("/voices", canSpend, async (req, res) => {
 // ---------- ترجمة على فيديو جاهز (بيوصلنا الصوت بس) ----------
 aiRouter.post("/subtitles", canSpend, express.raw({ type: "application/octet-stream", limit: SUBTITLE_LIMITS.maxAudioBytes }), async (req, res) => {
   if (!Buffer.isBuffer(req.body)) return res.status(400).json({ error: "Send the file as application/octet-stream." });
-  res.json(await subtitleService.create(req.auth!.tenantId, req.auth!.userId, req.body));
+  res.json(await subtitleService.create(req.auth!.tenantId, req.auth!.userId, req.body, typeof req.query.name === "string" ? req.query.name : ""));
+});
+
+aiRouter.get("/subtitles", async (req, res) => {
+  res.json(await subtitleService.history(req.auth!.tenantId));
+});
+
+aiRouter.get("/subtitles/:id", async (req, res) => {
+  res.json(await subtitleService.get(req.auth!.tenantId, req.params.id));
+});
+
+aiRouter.put("/subtitles/:id", canSpend, async (req, res) => {
+  const parsed = subtitleEditSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: zodMessage(parsed.error) });
+  res.json(await subtitleService.update(req.auth!.tenantId, req.params.id, parsed.data));
+});
+
+aiRouter.delete("/subtitles/:id", canSpend, async (req, res) => {
+  res.json(await subtitleService.remove(req.auth!.tenantId, req.params.id));
 });
 
 // ---------- صانع الفيديو (بيشتغل في الخلفية) ----------

@@ -116,10 +116,10 @@ export class SocialInsightsService {
     }
   }
 
-  async report(tenantId: string, month: string) {
+  async report(tenantId: string, month: string, accountIds: string[] | null = null) {
     const range = monthBounds(month);
     if (!range) throw new ValidationError("Choose a month like 2026-11.");
-    const rows = await this.store.rows(tenantId, range);
+    const rows = await this.store.rows(tenantId, range, accountIds);
     return { month, ...summarizeInsights(rows), rows };
   }
 }

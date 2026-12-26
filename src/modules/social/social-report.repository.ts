@@ -8,7 +8,15 @@ const newToken = () => crypto.randomBytes(24).toString("hex");
 
 export interface ReportRows extends ReportInput {
   company: string | null;
-  accounts: { platform: string; name: string; username: string | null; pictureUrl: string | null }[];
+  accounts: ReportAccount[];
+}
+
+export interface ReportAccount {
+  id: string;
+  platform: string;
+  name: string;
+  username: string | null;
+  pictureUrl: string | null;
 }
 
 export interface ReportStore {
@@ -17,7 +25,8 @@ export interface ReportStore {
   rotate(tenantId: string): Promise<void>;
   note(tenantId: string, month: string): Promise<string | null>;
   saveNote(tenantId: string, month: string, text: string): Promise<void>;
-  rows(tenantId: string, range: { from: Date; to: Date }, prev: { from: Date; to: Date }): Promise<ReportRows>;
+  // accountIds = حسابات معيّنة بس (null = كل الحسابات + واتساب)
+  rows(tenantId: string, range: { from: Date; to: Date }, prev: { from: Date; to: Date }, accountIds?: string[] | null): Promise<ReportRows>;
   tenantByToken(token: string): Promise<string | null>;
   dueMonthly(period: string, limit: number): Promise<{ tenantId: string; shareToken: string; recipients: string[]; brand: string }[]>;
   claimMonthly(tenantId: string, period: string): Promise<boolean>;
@@ -61,23 +70,25 @@ export class PrismaReportRepository implements ReportStore {
     await this.db.socialReportNote.upsert({ where: { tenantId_month: { tenantId, month } }, create: { tenantId, month, text }, update: { text } });
   }
 
-  async rows(tenantId: string, range: { from: Date; to: Date }, prev: { from: Date; to: Date }): Promise<ReportRows> {
+  async rows(tenantId: string, range: { from: Date; to: Date }, prev: { from: Date; to: Date }, accountIds: string[] | null = null): Promise<ReportRows> {
+    const only = accountIds ? { accountId: { in: accountIds } } : {};
     const [tenant, messages, targets, ads, whatsapp, prevPublished, prevIn, accounts] = await Promise.all([
       this.db.tenant.findUnique({ where: { id: tenantId }, select: { name: true } }),
-      this.db.socialMessage.findMany({ where: { tenantId, createdAt: { gte: range.from, lt: range.to } }, select: { kind: true, direction: true, threadKey: true, accountId: true, sentById: true, createdAt: true }, take: 20000 }),
+      this.db.socialMessage.findMany({ where: { tenantId, ...only, createdAt: { gte: range.from, lt: range.to } }, select: { kind: true, direction: true, threadKey: true, accountId: true, sentById: true, createdAt: true }, take: 20000 }),
       this.db.socialPostTarget.findMany({
-        where: { post: { tenantId }, OR: [{ publishedAt: { gte: range.from, lt: range.to } }, { status: "FAILED", post: { scheduledAt: { gte: range.from, lt: range.to } } }] },
+        where: { post: { tenantId }, ...only, OR: [{ publishedAt: { gte: range.from, lt: range.to } }, { status: "FAILED", post: { scheduledAt: { gte: range.from, lt: range.to } } }] },
         select: { status: true, permalink: true, publishedAt: true, account: { select: { platform: true, name: true } }, post: { select: { caption: true, media: { select: { kind: true } } } } },
         take: 2000,
       }),
       this.db.socialAdCampaign.findMany({
-        where: { tenantId, metaAdId: { not: null }, startAt: { lt: range.to }, endAt: { gte: range.from } },
+        where: { tenantId, ...only, metaAdId: { not: null }, startAt: { lt: range.to }, endAt: { gte: range.from } },
         select: { platform: true, objective: true, status: true, currency: true, spend: true, impressions: true, reach: true, clicks: true, conversations: true },
       }),
-      this.db.whatsappMessage.groupBy({ by: ["direction"], where: { tenantId, createdAt: { gte: range.from, lt: range.to } }, _count: { _all: true } }),
-      this.db.socialPostTarget.count({ where: { post: { tenantId }, status: "PUBLISHED", publishedAt: { gte: prev.from, lt: prev.to } } }),
-      this.db.socialMessage.count({ where: { tenantId, direction: "IN", createdAt: { gte: prev.from, lt: prev.to } } }),
-      this.db.socialAccount.findMany({ where: { tenantId, status: { not: "DISCONNECTED" } }, select: { platform: true, name: true, username: true, pictureUrl: true } }),
+      // واتساب مش تابع لصفحة معيّنة: بيظهر في التقرير الكامل بس
+      accountIds ? [] : this.db.whatsappMessage.groupBy({ by: ["direction"], where: { tenantId, createdAt: { gte: range.from, lt: range.to } }, _count: { _all: true } }),
+      this.db.socialPostTarget.count({ where: { post: { tenantId }, ...only, status: "PUBLISHED", publishedAt: { gte: prev.from, lt: prev.to } } }),
+      this.db.socialMessage.count({ where: { tenantId, ...only, direction: "IN", createdAt: { gte: prev.from, lt: prev.to } } }),
+      this.db.socialAccount.findMany({ where: { tenantId, status: { not: "DISCONNECTED" } }, orderBy: [{ platform: "asc" }, { name: "asc" }], select: { id: true, platform: true, name: true, username: true, pictureUrl: true } }),
     ]);
     return {
       company: tenant?.name ?? null,

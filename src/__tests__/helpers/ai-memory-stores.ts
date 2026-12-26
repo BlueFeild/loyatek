@@ -1,6 +1,6 @@
 import type { CreditMovement, CreditStore } from "../../modules/credits/credit.repository";
 import type { FinishResult, GenerationRow, GenerationStore, NewGeneration } from "../../modules/ai/ai-generation.repository";
-import type { AssetStore, NewAsset, StoredAsset } from "../../modules/ai/ai-asset.repository";
+import type { AssetStore, NewAsset, ReferencePhoto, StoredAsset } from "../../modules/ai/ai-asset.repository";
 import type { BusinessProfileReader } from "../../modules/ai/business-profile.repository";
 
 // تخزين في الذاكرة (نفس عقود Prisma) - عشان نختبر المنطق لوحده من غير قاعدة بيانات
@@ -88,6 +88,16 @@ export class MemoryGenerations implements GenerationStore {
     r.finishedAt = new Date();
     return true;
   }
+  async updateOutput(tenantId: string, tool: string, id: string, output: unknown) {
+    const r = this.rows.find((x) => x.id === id && x.tenantId === tenantId && x.tool === tool);
+    if (r) r.output = output;
+    return Boolean(r);
+  }
+  async remove(tenantId: string, tool: string, id: string) {
+    const n = this.rows.length;
+    this.rows = this.rows.filter((x) => !(x.id === id && x.tenantId === tenantId && x.tool === tool));
+    return this.rows.length < n;
+  }
   async countPending(tenantId: string, tool: string) {
     return this.rows.filter((r) => r.tenantId === tenantId && r.tool === tool && r.status === "PENDING").length;
   }
@@ -113,6 +123,10 @@ export class MemoryAssets implements AssetStore {
     const id = `00000000-0000-4000-8000-${String(++this.seq).padStart(12, "0")}`;
     this.items.push({ id, tenantId: a.tenantId, generationId: a.generationId, kind: a.kind, mimeType: a.mimeType, data });
     return { id, size: data.length };
+  }
+  references = new Map<string, { tenantId: string; mimeType: string; base64: string }>();
+  async saveReferences(tenantId: string, photos: ReferencePhoto[]) {
+    for (const p of photos) this.references.set(p.id, { tenantId, mimeType: p.mimeType, base64: p.base64 });
   }
   async replace(a: NewAsset) {
     this.items = this.items.filter((x) => !(x.tenantId === a.tenantId && x.generationId === a.generationId));

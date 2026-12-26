@@ -1,7 +1,7 @@
 import { AppError, NotFoundError, ValidationError } from "../../core/errors";
 import type { AssetStore } from "./ai-asset.repository";
 import type { LibraryStore } from "./ai-library.repository";
-import { MAX_PHOTO_BYTES, PHOTO_MIME, describeInput, extractTexts, libraryTypeOf, type LibraryQuery } from "./ai-library.logic";
+import { MAX_PHOTO_BYTES, PHOTO_MIME, describeInput, extractRefs, extractTexts, libraryTypeOf, type LibraryQuery } from "./ai-library.logic";
 
 export interface LibraryItem {
   id: string;
@@ -14,6 +14,7 @@ export interface LibraryItem {
   // النص الكامل للطلب - "استخدمها تاني"
   reuse: string;
   texts: string[];
+  refs: { id: string; role: string }[];
   creditsUsed: number;
   createdAt: Date;
   assets: { id: string; kind: string; mimeType: string; size: number }[];
@@ -35,6 +36,7 @@ export class AiLibraryService {
       title: describeInput(r.input),
       reuse: describeInput(r.input, 1000),
       texts: extractTexts(r.output),
+      refs: extractRefs(r.input),
       creditsUsed: r.creditsUsed,
       createdAt: r.createdAt,
       assets: r.assets,

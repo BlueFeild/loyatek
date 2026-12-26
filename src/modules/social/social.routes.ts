@@ -7,6 +7,7 @@ import { container } from "../../core/container";
 import { NotFoundError } from "../../core/errors";
 import { zodMessage } from "../../utils/validation";
 import { assetEtag, planAssetResponse } from "../ai/asset-http";
+import { parseReportAccounts } from "./social-report.service";
 import { approvalDecisionSchema, approvalRequestSchema, connectBlueskySchema, rescheduleSchema, reportNotesSchema, reportSettingsSchema, commentRulePatchSchema, commentRuleSchema, connectMetaSchema, listPostsSchema, postInputSchema, replySchema, suggestSchema, threadListSchema, threadRefSchema, uploadMediaSchema } from "./social.schemas";
 import { verifyMetaSignature } from "../whatsapp/webhook";
 import { SOCIAL_LIMITS } from "./social-types";
@@ -129,7 +130,7 @@ socialRouter.delete("/posts/:id/approval", canPost, async (req, res) => {
 // ---------- التقرير الشهري (White label) ----------
 socialRouter.get("/report", async (req, res) => {
   const month = typeof req.query.month === "string" ? req.query.month : "";
-  res.json(await socialReportService.report(req.auth!.tenantId, month));
+  res.json(await socialReportService.report(req.auth!.tenantId, month, parseReportAccounts(req.query.accounts)));
 });
 
 socialRouter.get("/report/settings", async (req, res) => {
@@ -325,5 +326,5 @@ publicSocialReportRouter.get("/:token", async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   res.setHeader("X-Robots-Tag", "noindex");
   const month = typeof req.query.month === "string" ? req.query.month : "";
-  res.json(await socialReportService.publicReport(req.params.token, month));
+  res.json(await socialReportService.publicReport(req.params.token, month, parseReportAccounts(req.query.accounts)));
 });

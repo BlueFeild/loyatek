@@ -30,8 +30,8 @@ export const socialInsightsService = new SocialInsightsService(
 );
 
 // التقرير الشهري (اللي بيتبعت للعميل) فيه أرقام البوستات كمان
-setReportPostNumbers(async (tenantId, month) => {
-  const r = await socialInsightsService.report(tenantId, month);
+setReportPostNumbers(async (tenantId, month, accountIds) => {
+  const r = await socialInsightsService.report(tenantId, month, accountIds);
   return { byPlatform: insightsByPlatform(r.rows), totals: r.totals, best: r.best ? { caption: r.best.caption, platform: r.best.platform, permalink: r.best.permalink, engagement: r.best.engagement, reach: r.best.numbers?.reach ?? null } : null };
 });
 

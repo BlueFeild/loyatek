@@ -39,12 +39,15 @@ export type FinishResult = { status: "DONE" | "FAILED"; output?: Prisma.InputJso
 
 export interface GenerationStore {
   create(g: NewGeneration): Promise<{ id: string }>;
-  recent(tenantId: string, tool: string): Promise<GenerationRow[]>;
+  recent(tenantId: string, tool: string, take?: number): Promise<GenerationRow[]>;
   countSince(tenantId: string, tool: string, since: Date): Promise<number>;
   find(tenantId: string, id: string): Promise<GenerationRow | null>;
   // إنهاء عملية PENDING بشكل ذرّي: true = احنا اللي قفلناها (فمسموح نرجّع النقاط)،
   // false = حد تاني قفلها قبلنا (مانرجّعش تاني)
   finishPending(id: string, result: FinishResult): Promise<boolean>;
+  // تعديل نتيجة محفوظة (سطور الترجمة بعد المراجعة) / مسحها - false = مش بتاعة الشركة دي
+  updateOutput(tenantId: string, tool: string, id: string, output: Prisma.InputJsonValue): Promise<boolean>;
+  remove(tenantId: string, tool: string, id: string): Promise<boolean>;
   countPending(tenantId: string, tool: string): Promise<number>;
   pendingBefore(tenantId: string, tool: string, before: Date): Promise<PendingJob[]>;
 }
@@ -86,6 +89,14 @@ export class AiGenerationRepository implements GenerationStore {
       data: { status: result.status, output: result.output, error: result.error ?? null, creditsUsed: result.creditsUsed, finishedAt: new Date() },
     });
     return updated.count === 1;
+  }
+
+  async updateOutput(tenantId: string, tool: string, id: string, output: Prisma.InputJsonValue) {
+    return (await this.db.aiGeneration.updateMany({ where: { id, tenantId, tool }, data: { output } })).count === 1;
+  }
+
+  async remove(tenantId: string, tool: string, id: string) {
+    return (await this.db.aiGeneration.deleteMany({ where: { id, tenantId, tool } })).count === 1;
   }
 
   countPending(tenantId: string, tool: string) {

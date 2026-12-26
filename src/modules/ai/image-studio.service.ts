@@ -1,7 +1,7 @@
 import { randomUUID } from "crypto";
 import { NotFoundError, ServiceUnavailableError, ValidationError } from "../../core/errors";
 import type { CreditService } from "../credits/credit.service";
-import type { AssetStore } from "./ai-asset.repository";
+import { referenceId, type AssetStore } from "./ai-asset.repository";
 import type { GenerationStore } from "./ai-generation.repository";
 import type { BusinessProfileReader } from "./business-profile.repository";
 import { AI_COSTS } from "./ai-pricing";
@@ -38,8 +38,9 @@ export class ImageStudioService {
     const id = randomUUID();
     const { result: asset, balance } = await this.credits.chargeFor({ tenantId, cost, reason: "AI_IMAGE", userId, refId: id }, async () => {
       const media = await generator.generate({ ...brief, referenceImage }, business);
-      // الصور المرفوعة نفسها مابتتخزنش في السجل (حجمها كبير) - بنسجل عددها بس
+      // الصور المرفوعة بتتحفظ مع التصميم عشان "استخدمها تاني" ترجّع الوصف والصور مع بعض
       const photos = briefAttachments(brief);
+      const refs = photos.map((p) => ({ id: referenceId(tenantId, p.base64), role: p.role }));
       const { productImage: _p, attachments: _a, mask, referenceImage: _ref, ...rest } = brief;
       await this.generations.create({
         id,
@@ -47,12 +48,17 @@ export class ImageStudioService {
         userId,
         tool: "image",
         kind: brief.editOf ? "edit" : brief.scene,
-        input: { ...rest, withProductPhoto: photos.some((p) => p.role === "product"), photos: photos.length, partOnly: Boolean(mask) },
+        input: { ...rest, withProductPhoto: photos.some((p) => p.role === "product"), photos: photos.length, refs, partOnly: Boolean(mask) },
         output: {},
         creditsUsed: cost,
         model: media.model ?? generator.model,
       });
-      return this.assets.save({ tenantId, generationId: id, kind: "image", mimeType: media.mimeType, base64: media.base64 });
+      const saved = await this.assets.save({ tenantId, generationId: id, kind: "image", mimeType: media.mimeType, base64: media.base64 });
+      // بعد صف التصميم (المسح بيشوف مين بيستخدم الصورة). لو فشلت: التصميم نفسه جاهز ومدفوع، مانضيّعوش
+      await this.assets
+        .saveReferences(tenantId, photos.map((p, i) => ({ id: refs[i].id, mimeType: p.mimeType, base64: p.base64 })))
+        .catch((err) => console.warn(`[ai-images] couldn't keep the photos of ${id}: ${(err as Error)?.message}`));
+      return saved;
     });
     return { id, assetId: asset.id, creditsUsed: cost, balance };
   }
@@ -73,6 +79,13 @@ export class ImageStudioService {
     if (!sniffMatches(mimeType, data)) throw new ValidationError("This file doesn't look like a real picture or video.");
     const asset = await this.assets.replace({ tenantId, generationId: id, kind: "image", mimeType, base64: data.toString("base64") });
     return { id, assetId: asset.id };
+  }
+
+  // تصميم واحد بوصفه وصوره ("استخدمها تاني" من الأرشيف)
+  async get(tenantId: string, id: string) {
+    const gen = await this.generations.find(tenantId, id);
+    if (!gen || gen.tool !== "image") throw new NotFoundError("Image not found");
+    return gen;
   }
 
   history(tenantId: string) {

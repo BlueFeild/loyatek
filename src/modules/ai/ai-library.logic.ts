@@ -61,6 +61,13 @@ export function extractTexts(output: unknown): string[] {
   return out.slice(0, 10);
 }
 
+// الصور اللي اترفعت مع التصميم (للعرض في الكارت وإعادة الاستخدام)
+export function extractRefs(input: unknown): { id: string; role: string }[] {
+  const refs = (input as { refs?: unknown } | null)?.refs;
+  if (!Array.isArray(refs)) return [];
+  return refs.filter((r): r is { id: string; role: string } => typeof r?.id === "string" && typeof r?.role === "string").map((r) => ({ id: r.id, role: r.role }));
+}
+
 // وصف قصير للطلب (العنوان اللي بيظهر في الكارت)
 export function describeInput(input: unknown, max = 160): string {
   const i = (input ?? {}) as Record<string, unknown>;

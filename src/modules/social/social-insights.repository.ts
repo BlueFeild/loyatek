@@ -30,7 +30,7 @@ export interface InsightRow {
 export interface InsightsStore {
   dueTargets(q: { tenantId?: string; publishedAfter: Date; fetchedBefore: Date; limit: number }): Promise<DueTarget[]>;
   save(t: { targetId: string; postId: string; tenantId: string; accountId: string; platform: string }, r: { numbers: InsightNumbers | null; available: boolean; reason: string | null; at: Date }): Promise<void>;
-  rows(tenantId: string, range: { from: Date; to: Date }): Promise<InsightRow[]>;
+  rows(tenantId: string, range: { from: Date; to: Date }, accountIds?: string[] | null): Promise<InsightRow[]>;
 }
 
 const PLATFORMS = ["FACEBOOK", "INSTAGRAM", "TIKTOK"];
@@ -84,9 +84,9 @@ export class PrismaInsightsRepository implements InsightsStore {
     });
   }
 
-  async rows(tenantId: string, range: { from: Date; to: Date }): Promise<InsightRow[]> {
+  async rows(tenantId: string, range: { from: Date; to: Date }, accountIds: string[] | null = null): Promise<InsightRow[]> {
     const targets = await this.db.socialPostTarget.findMany({
-      where: { status: "PUBLISHED", publishedAt: { gte: range.from, lt: range.to }, post: { tenantId } },
+      where: { status: "PUBLISHED", publishedAt: { gte: range.from, lt: range.to }, post: { tenantId }, ...(accountIds ? { accountId: { in: accountIds } } : {}) },
       select: {
         id: true,
         postId: true,

@@ -29,6 +29,27 @@ export function wavSeconds(b: Buffer): number | null {
   return (b.length - 44) / 32_000;
 }
 
+const hex = z.string().regex(/^#[0-9a-fA-F]{6}$/);
+const font = z.string().max(40).regex(/^[A-Za-z0-9 ]*$/);
+// اللي بيتحفظ بعد المراجعة: السطور + شكلها، عشان التاجر يرجع يكمّل من نفس المكان
+export const subtitleEditSchema = z.object({
+  lines: z
+    .array(z.object({ start: z.number().min(0).max(SUBTITLE_LIMITS.maxSeconds + 2), end: z.number().min(0).max(SUBTITLE_LIMITS.maxSeconds + 2), ar: z.string().max(300), en: z.string().max(300) }))
+    .max(SUBTITLE_LIMITS.maxLines),
+  lang: z.enum(["both", "ar", "en"]),
+  style: z.object({
+    place: z.enum(["bottom", "top"]),
+    size: z.enum(["s", "m", "l"]),
+    box: z.boolean(),
+    boxColor: hex,
+    boxStrength: z.number().min(0).max(100),
+    color: hex,
+    arFont: font,
+    enFont: font,
+  }),
+});
+export type SubtitleEdit = z.infer<typeof subtitleEditSchema>;
+
 export const subtitleAnswerSchema = z.object({
   lines: z.array(z.object({ start: z.number(), end: z.number(), ar: z.string(), en: z.string() })),
 });

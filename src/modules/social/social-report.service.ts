@@ -113,10 +113,16 @@ export function previousMonth(now: Date): string {
 }
 
 // أرقام البوستات (وصول/تفاعل) في التقرير الشهري - بتتوصّل من social-growth.wiring
-export type ReportPostNumbers = (tenantId: string, month: string) => Promise<unknown>;
+export type ReportPostNumbers = (tenantId: string, month: string, accountIds: string[] | null) => Promise<unknown>;
 let postNumbersSource: ReportPostNumbers | null = null;
 export function setReportPostNumbers(fn: ReportPostNumbers | null) {
   postNumbersSource = fn;
+}
+
+// ?accounts=id,id (فاضي = كل الحسابات)
+export function parseReportAccounts(raw: unknown): string[] | null {
+  if (typeof raw !== "string" || !raw.trim()) return null;
+  return [...new Set(raw.split(",").map((x) => x.trim()).filter(Boolean))].slice(0, 50);
 }
 
 export class SocialReportService {
@@ -176,30 +182,37 @@ export class SocialReportService {
     return `${this.opts.frontendBaseUrl()}/report/${token}?month=${month}`;
   }
 
-  async report(tenantId: string, month: string) {
+  async report(tenantId: string, month: string, accountIds: string[] | null = null) {
     const range = monthRange(month);
     if (!range) throw new ValidationError("Choose a month like 2026-11.");
     const prev = monthRange(previousMonth(range.from))!;
-    const [settings, rows, notes] = await Promise.all([this.store.settings(tenantId), this.store.rows(tenantId, range, prev), this.store.note(tenantId, month)]);
+    const [settings, rows, notes] = await Promise.all([this.store.settings(tenantId), this.store.rows(tenantId, range, prev, accountIds), this.store.note(tenantId, month)]);
     if (!rows.company) throw new NotFoundError("Company not found");
+    const chosen = accountIds ? rows.accounts.filter((a) => accountIds.includes(a.id)) : rows.accounts;
+    // حساب اتفصل أو مش بتاع الشركة: نقول، مانطلعش تقرير أصفار
+    if (accountIds && !chosen.length) throw new ValidationError("This account isn't connected anymore. Choose another one.");
     return {
       month,
       brand: { name: settings.brandName || rows.company, logoDataUrl: settings.logoDataUrl, accentColor: settings.accentColor, hidePlatformName: settings.hidePlatformName },
       company: rows.company,
-      accounts: rows.accounts,
+      accounts: chosen.map(({ id: _id, ...a }) => a),
+      filtered: accountIds !== null,
+      allAccounts: rows.accounts,
       generatedAt: this.now(),
       notes,
       ...buildReport(rows),
-      postNumbers: postNumbersSource ? await postNumbersSource(tenantId, month).catch(() => null) : null,
+      postNumbers: postNumbersSource ? await postNumbersSource(tenantId, month, accountIds).catch(() => null) : null,
     };
   }
 
   // اللينك العام (من غير دخول)
-  async publicReport(token: string, month: string) {
+  async publicReport(token: string, month: string, accountIds: string[] | null = null) {
     if (!/^[a-f0-9]{48}$/.test(token)) throw new NotFoundError("This report link isn't valid anymore.");
     const tenantId = await this.store.tenantByToken(token);
     if (!tenantId) throw new NotFoundError("This report link isn't valid anymore.");
-    return this.report(tenantId, month);
+    // العميل مايشوفش قائمة باقي الحسابات
+    const { allAccounts: _all, ...report } = await this.report(tenantId, month, accountIds);
+    return report;
   }
 
   // أول كل شهر: إيميل بلينك تقرير الشهر اللي فات لكل اللي مكتوبين (مرة واحدة للشهر)

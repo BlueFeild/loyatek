@@ -1,3 +1,4 @@
+import { createHash } from "crypto";
 import { Prisma, PrismaClient } from "@prisma/client";
 
 export interface NewAsset {
@@ -19,7 +20,20 @@ export interface StoredAsset extends Omit<AssetMeta, "size"> {
   data: Buffer;
 }
 
+// صورة رفعها التاجر مع الطلب. رقمها من محتواها: نفس الصورة في 4 تصاميم = نسخة واحدة متخزنة
+export interface ReferencePhoto {
+  id: string;
+  mimeType: string;
+  base64: string;
+}
+
+export function referenceId(tenantId: string, base64: string): string {
+  const h = createHash("sha256").update(tenantId).update(":").update(base64).digest("hex");
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-8${h.slice(13, 16)}-a${h.slice(17, 20)}-${h.slice(20, 32)}`;
+}
+
 export interface AssetStore {
+  saveReferences(tenantId: string, photos: ReferencePhoto[]): Promise<void>;
   save(a: NewAsset): Promise<{ id: string; size: number }>;
   // ملف جديد مكان ملفات نفس العملية (رقم جديد عشان كاش المتصفح)
   replace(a: NewAsset): Promise<{ id: string; size: number }>;
@@ -44,6 +58,15 @@ export class AiAssetRepository implements AssetReader {
       select: { id: true, size: true },
     });
     return row;
+  }
+
+  // من غير generationId: مابتظهرش كنتيجة، ومابتتمسحش مع تصميم واحد لو تصميم تاني بيستخدمها
+  async saveReferences(tenantId: string, photos: ReferencePhoto[]) {
+    const rows = photos.map((p) => {
+      const data = Buffer.from(p.base64, "base64");
+      return { id: p.id, tenantId, kind: "reference", mimeType: p.mimeType, size: data.length, data };
+    });
+    if (rows.length) await this.db.aiAsset.createMany({ data: rows, skipDuplicates: true });
   }
 
   async replace(a: NewAsset) {

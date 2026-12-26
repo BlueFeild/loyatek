@@ -68,10 +68,27 @@ export class AiLibraryRepository implements LibraryStore {
   }
 
   async remove(tenantId: string, id: string) {
+    const before = await this.db.aiGeneration.findFirst({ where: { id, tenantId, tool: "image" }, select: { input: true } });
     const r = await this.db.aiGeneration.deleteMany({ where: { id, tenantId, tool: { in: LIBRARY_TOOLS }, status: { not: "PENDING" } } });
-    if (r.count === 1) return "deleted" as const;
+    if (r.count === 1) {
+      await this.dropUnusedReferences(tenantId, before?.input);
+      return "deleted" as const;
+    }
     const pending = await this.db.aiGeneration.count({ where: { id, tenantId, status: "PENDING" } });
     return pending ? ("pending" as const) : ("missing" as const);
+  }
+
+  // الصور اللي اترفعت مع التصميم: بتتمسح لو مفيش تصميم تاني بيستخدمها
+  private async dropUnusedReferences(tenantId: string, input: unknown) {
+    const refs = (input as { refs?: { id?: unknown }[] } | null)?.refs;
+    if (!Array.isArray(refs)) return;
+    for (const id of new Set(refs.map((x) => x?.id).filter((x): x is string => typeof x === "string"))) {
+      const used = JSON.stringify({ refs: [{ id }] });
+      await this.db.$executeRaw(
+        Prisma.sql`DELETE FROM "ai_assets" WHERE "id" = ${id} AND "tenantId" = ${tenantId} AND "kind" = 'reference'
+          AND NOT EXISTS (SELECT 1 FROM "ai_generations" WHERE "tenantId" = ${tenantId} AND "tool" = 'image' AND "input" @> ${used}::jsonb)`
+      );
+    }
   }
 
   async photoTargets(tenantId: string) {
