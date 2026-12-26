@@ -15,6 +15,7 @@ import { SUBTITLE_LIMITS, subtitleEditSchema } from "./subtitle-types";
 import { enhanceSchema } from "./prompt-enhancer.service";
 import { aiLibraryRouter } from "./ai-library.routes";
 import { ownMediaRouter } from "./own-media.routes";
+import { photoLibraryRouter } from "./photo-library.routes";
 
 const { copywriterService, imageStudioService, videoStudioService, accountAuditService, aiAssets, ideasService, brandProfileService, voiceStudioService, subtitleService, promptEnhancerService } = container;
 
@@ -41,6 +42,9 @@ aiRouter.get("/tools", (_req, res) => {
 
 // ---------- بوستر من صورة المنتج + فيديو من صوري (بيتعملوا في المتصفح، مجانًا) ----------
 aiRouter.use("/own", ownMediaRouter);
+
+// ---------- "صوري المرفوعة": تفضل موجودة ويختار منها في أي تصميم ----------
+aiRouter.use("/uploads", photoLibraryRouter);
 
 // ---------- المكتبة (كل اللي اتعمل) ----------
 aiRouter.use("/library", aiLibraryRouter);

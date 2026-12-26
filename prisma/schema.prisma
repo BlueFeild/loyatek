@@ -1874,7 +1874,10 @@ model AiAsset {
   tenant       Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   generationId String?
   generation   AiGeneration? @relation(fields: [generationId], references: [id], onDelete: Cascade)
-  kind         String // image | video
+  // image | video | audio = نتيجة، upload = "صوري المرفوعة"، reference = صورة مستخدمة في تصميم ومش ظاهرة في المكتبة
+  kind         String
+  // اسم الملف على جهاز التاجر (للبحث في الصور المرفوعة)
+  name         String?
   mimeType     String
   size         Int
   data         Bytes
