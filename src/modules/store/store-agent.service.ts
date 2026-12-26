@@ -1,4 +1,4 @@
-import { formatUsdAs, getRates, isCurrencyCode } from "../../utils/money";
+import { formatUsdAs, getRates, moneyOf } from "../../utils/money";
 import { isModuleLive } from "../../utils/platform-config";
 import type { AgentShop, AgentStoreInfo } from "../ai/agent-types";
 import { listedInShop, normalizeSearch, priceSummary, readAttrs, resolveAttrs, sellsAsVariable } from "./store-catalog.logic";
@@ -26,14 +26,14 @@ export class StoreAgentService implements AgentShop {
     if (!tenant?.slug || !(await isModuleLive(tenant, "store"))) return null;
     const products = (await this.repo.products(tenantId, ["PUBLISHED"])).filter(listedInShop);
     if (!products.length) return null;
-    const [globals, categories, tags, settings, rates] = await Promise.all([
+    const [globals, categories, tags, settings, live] = await Promise.all([
       this.catalog.globals(tenantId),
       this.catalogRepo.categories(tenantId),
       this.catalogRepo.tags(tenantId),
       this.repo.settings(tenantId),
       getRates(),
     ]);
-    const currency = isCurrencyCode(tenant.displayCurrency) ? tenant.displayCurrency : "USD";
+    const { currency, rates } = moneyOf(tenant, live);
     const money = (usd: number) => formatUsdAs(usd, currency, rates);
     const base = (process.env.FRONTEND_BASE_URL || "https://digital.blue-field.co").replace(/\/+$/, "");
     const shopUrl = `${base}/shop/${tenant.slug}`;

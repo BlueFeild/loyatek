@@ -10,7 +10,7 @@ import { createOrder, confirmOrderPaymentIfPaid, getOrCreateCatalogSettings } fr
 import { readOptionGroups, pickedOptionsSchema } from "../catalog/menu-options";
 import { publicMenuItem } from "../catalog/menu-pricing";
 import { getPublicPaymentMethods } from "../checkout/myfatoorah";
-import { getRates, isCurrencyCode, rateFor } from "../../utils/money";
+import { getRates, moneyOf, rateFor } from "../../utils/money";
 import { zodMessage } from "../../utils/validation";
 import { SlidingWindowLimiter, envNumber } from "../../utils/rate-limit";
 import { clientIp } from "../../utils/visitor-country";
@@ -36,8 +36,7 @@ publicCateringRouter.get("/:slug", async (req, res) => {
   const { tenant, settings } = open;
   const now = new Date();
   const items = await prisma.menuItem.findMany({ where: { tenantId: tenant.id, catering: { not: Prisma.DbNull } }, orderBy: { sortOrder: "asc" } });
-  const rates = await getRates();
-  const currency = isCurrencyCode(tenant.displayCurrency) ? tenant.displayCurrency : "USD";
+  const { currency, rates } = moneyOf(tenant, await getRates());
   const brandName = settings.brandName && settings.brandName !== "My Restaurant" ? settings.brandName : tenant.name;
   res.json({
     tenantId: tenant.id, brandName, logoDataUrl: settings.brandLogoDataUrl, themeColor: settings.themeColor,

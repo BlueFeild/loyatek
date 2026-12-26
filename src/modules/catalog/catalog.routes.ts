@@ -3,7 +3,7 @@ import { z } from "zod";
 import { prisma } from "../../config/db";
 import { requireAuth, requireRole } from "../../middleware/auth";
 import { getOrCreateCatalogSettings, updateCatalogSettings, createOrder, confirmOrderPaymentIfPaid, markOrderPaidManually } from "./catalog.service";
-import { MENU_CURRENCY_CODES } from "../../utils/money";
+import { changeTenantCurrency, getRates, MENU_CURRENCY_CODES } from "../../utils/money";
 import { addDemoMenu, removeDemoMenu } from "./demo-menu";
 import { container } from "../../core/container";
 import { DISCOUNT_MAX_PCT, DISCOUNT_MIN_PCT } from "../../utils/discount";
@@ -105,7 +105,10 @@ catalogRouter.patch("/settings", requireRole("OWNER", "ADMIN", "MANAGER"), async
   // العملة بقت للشركة كلها (Tenant.displayCurrency) - الأسعار متخزنة بالدولار،
   // فعملة المنيو القديمة بتفضل USD ونسخة قديمة من الفرونت بتغيّر عملة الشركة
   const { currency, ...rest } = parsed.data;
-  if (currency) await prisma.tenant.update({ where: { id: req.auth!.tenantId }, data: { displayCurrency: currency } });
+  if (currency) {
+    const live = await getRates();
+    await prisma.$transaction((tx) => changeTenantCurrency(tx, req.auth!.tenantId, currency, live));
+  }
   const settings = await updateCatalogSettings(req.auth!.tenantId, rest);
   res.json({ ...settings, openState: await catalogOpenState(settings), effectiveTimezone: await catalogTimezone(settings.tenantId, settings.timezone), cateringLive: await cateringLiveFor(settings.tenantId) });
 });

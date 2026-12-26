@@ -1,7 +1,7 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { z } from "zod";
 import { AppError } from "../../core/errors";
-import { CURRENCY_CODES, getRates, isCurrencyCode, rateFor } from "../../utils/money";
+import { changeTenantCurrency, CURRENCY_CODES, getRates, rateFor } from "../../utils/money";
 
 // تغيير عملة الشركة من المتجر. الأسعار متخزنة بالدولار، فعندنا طريقتين:
 // convert = نفس القيمة (100 دولار -> 364 ريال) · keep = نفس الأرقام (100 دولار -> 100 ريال):
@@ -25,15 +25,12 @@ export class StoreCurrencyService {
   constructor(private readonly db: PrismaClient) {}
 
   async change(tenantId: string, input: StoreCurrencyInput): Promise<{ displayCurrency: string }> {
-    const rates = await getRates();
+    const live = await getRates();
     await this.db.$transaction(async (tx) => {
-      // قفل صف الشركة: ضغطتين في نفس الوقت ميعيدوش الحساب مرتين
-      const [row] = await tx.$queryRaw<{ displayCurrency: string }[]>`SELECT "displayCurrency" FROM "tenants" WHERE "id" = ${tenantId} FOR UPDATE`;
-      if (!row) throw new AppError(404, "NOT_FOUND", "Company not found");
-      const from = isCurrencyCode(row.displayCurrency) ? row.displayCurrency : "USD";
-      if (from === input.currency) return;
-      await tx.tenant.update({ where: { id: tenantId }, data: { displayCurrency: input.currency } });
-      if (input.prices === "keep") await this.rescale(tx, tenantId, rateFor(from, rates) / rateFor(input.currency, rates));
+      const was = await changeTenantCurrency(tx, tenantId, input.currency, live);
+      if (!was) throw new AppError(404, "NOT_FOUND", "Company not found");
+      if (was.from === input.currency) return;
+      if (input.prices === "keep") await this.rescale(tx, tenantId, rateFor(was.from, was.rates) / rateFor(input.currency, was.rates));
     }, { timeout: 30_000 });
     return { displayCurrency: input.currency };
   }

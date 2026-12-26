@@ -46,7 +46,8 @@ export interface Sealer {
 }
 export interface RatesPort {
   supported(currency: string): boolean;
-  rateFor(currency: string): Promise<number>;
+  // بأسعار الشركة المثبّتة، عشان سعر الشحن يطلع صح بعملتها
+  rateFor(currency: string, tenantId: string): Promise<number>;
 }
 
 type SettingsRow = Awaited<ReturnType<ShippingRepository["settings"]>>;
@@ -262,7 +263,7 @@ export class ShippingService {
             // عملة الشركة → دولار بأسعار المنصة. عملة مش عندنا = الخدمة دي مابتظهرش
             const code = r.currency.toUpperCase();
             if (!this.rates.supported(code)) continue;
-            const rate = await this.rates.rateFor(code);
+            const rate = await this.rates.rateFor(code, tenantId);
             const value = rateToUsd(r.amount, code, () => true, () => rate);
             if (value != null) withUsd.push({ ...r, usd: value });
           }

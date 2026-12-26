@@ -7,7 +7,7 @@ import { container } from "../../core/container";
 import { prisma } from "../../config/db";
 import { isModuleLive } from "../../utils/platform-config";
 import { getPublicPaymentMethods } from "../checkout/myfatoorah";
-import { getRates, isCurrencyCode, rateFor } from "../../utils/money";
+import { getRates, moneyOf, rateFor } from "../../utils/money";
 import { zodMessage } from "../../utils/validation";
 import { checkoutInput, eventInput, eventPatch, venueInput } from "./seat-booking.service";
 import { sampleLayout } from "./seat-layout";
@@ -132,10 +132,10 @@ publicSeatsRouter.get("/tickets/:code", async (req, res) => {
   if (!t) return res.status(404).json({ error: "Ticket not found" });
   const tenant = await prisma.tenant.findUnique({ where: { id: t.tenantId } });
   if (!tenant || !(await isModuleLive(tenant, "tickets"))) return res.status(404).json({ error: "Ticket not found" });
-  const currency = isCurrencyCode(tenant.displayCurrency) ? tenant.displayCurrency : "USD";
+  const { currency, rates } = moneyOf(tenant, await getRates());
   const { tenantId: _t, ...ticket } = t;
   const manage = await container.ticketManage.extras(req.params.code);
-  res.json({ ...ticket, manage, business: await business(tenant.id), currency, rate: rateFor(currency, await getRates()) });
+  res.json({ ...ticket, manage, business: await business(tenant.id), currency, rate: rateFor(currency, rates) });
 });
 
 // العميل يلغي/يحوّل تذكرته (لو التاجر سامح) - حد لكل IP يمنع التخمين
@@ -159,20 +159,20 @@ publicSeatsRouter.post("/tickets/:code/transfer", async (req, res) => {
 publicSeatsRouter.get("/:slug/events", async (req, res) => {
   const tenant = await tenantBySlug(req.params.slug);
   if (!tenant) return res.status(404).json({ error: "Page not found" });
-  const currency = isCurrencyCode(tenant.displayCurrency) ? tenant.displayCurrency : "USD";
-  res.json({ business: await business(tenant.id), currency, rate: rateFor(currency, await getRates()), events: await svc().publicEvents(tenant.id) });
+  const { currency, rates } = moneyOf(tenant, await getRates());
+  res.json({ business: await business(tenant.id), currency, rate: rateFor(currency, rates), events: await svc().publicEvents(tenant.id) });
 });
 
 publicSeatsRouter.get("/:slug/events/:id", async (req, res) => {
   const tenant = await tenantBySlug(req.params.slug);
   if (!tenant) return res.status(404).json({ error: "Page not found" });
   const event = await svc().publicEvent(tenant.id, req.params.id);
-  const currency = isCurrencyCode(tenant.displayCurrency) ? tenant.displayCurrency : "USD";
+  const { currency, rates } = moneyOf(tenant, await getRates());
   res.json({
     ...event,
     business: await business(tenant.id),
     currency,
-    rate: rateFor(currency, await getRates()),
+    rate: rateFor(currency, rates),
     paymentMethods: await getPublicPaymentMethods(tenant.id),
     whatsappLogin: { required: await needsWaLogin(tenant, "tickets") },
   });

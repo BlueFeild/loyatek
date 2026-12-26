@@ -12,7 +12,7 @@ import { getOrCreateSettings, getAvailableSlots, createBooking, confirmBookingPa
 import { isModuleLive } from "../../utils/platform-config";
 import { getPublicPaymentMethods } from "../checkout/myfatoorah";
 import { calendarDateKey, parseCalendarDate, todayKeyInTimezone } from "../../utils/calendarDate";
-import { getRates, isCurrencyCode, rateFor } from "../../utils/money";
+import { getRates, moneyOf, rateFor } from "../../utils/money";
 import { discountedServicePrices, publicServicePricing } from "./service-pricing";
 import { zodMessage } from "../../utils/validation";
 import { bookingDurationMin, isOfferedStart } from "./slot-times";
@@ -53,8 +53,7 @@ publicBookingRouter.get("/:slug/settings", async (req, res) => {
   // الحقول المكتوبة في القايمة بس بتطلع للعامة (أي عمود جديد في الجدول مايتسربش لوحده)
   const publicSettings = publicBookingSettings(settings);
   // مبلغ الحجز متخزن بالدولار - الصفحة بتعرضه بعملة الشركة بالسعر ده
-  const rates = await getRates();
-  const currency = isCurrencyCode(tenant.displayCurrency) ? tenant.displayCurrency : "USD";
+  const { currency, rates } = moneyOf(tenant, await getRates());
   // أسعار الخدمات الموجودة بس (بالدولار) - servicePrices = السعر النهائي بعد
   // الخصم (اللي هيتحسب فعلًا)، و servicePricing = الأصلي + % + النهائي للعرض
   const now = new Date();

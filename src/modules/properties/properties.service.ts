@@ -5,7 +5,7 @@ import { localNow, menuTimezone } from "../catalog/menu-hours";
 import { alertNewEnquiry, alertNewViewing, sendViewingConfirmed } from "./property-notify";
 import { VIEWING_DAYS_AHEAD, addDays, readViewingHours, viewingCalendar } from "./property-viewings";
 import { AppError, NotFoundError } from "../../core/errors";
-import { getRates, getTenantMoney, isCurrencyCode, rateFor, toUsd } from "../../utils/money";
+import { getTenantMoney, isCurrencyCode, rateFor, toUsd } from "../../utils/money";
 import { createNotification } from "../notifications/notifications.service";
 import { isValidEmail, sendEmail } from "../../utils/email";
 import { isModuleLive } from "../../utils/platform-config";
@@ -65,7 +65,7 @@ export class PropertiesService {
     if ((await this.repo.count(tenantId)) >= MAX_LISTINGS) {
       throw new AppError(400, "LISTING_LIMIT", `You can have up to ${MAX_LISTINGS} properties. Delete old ones to add more.`);
     }
-    const data = { ...normalizeListing(input), ...(await this.priceFields(input, null)) };
+    const data = { ...normalizeListing(input), ...(await this.priceFields(tenantId, input, null)) };
     const created = await this.repo.create(tenantId, { ...data, title: input.title });
     return this.getListing(tenantId, created.id);
   }
@@ -73,7 +73,7 @@ export class PropertiesService {
   async updateListing(tenantId: string, id: string, input: ListingInput) {
     const current = await this.repo.findRaw(tenantId, id);
     if (!current) throw notFound();
-    const data = { ...normalizeListing(input, current.purpose), ...(await this.priceFields(input, current)) };
+    const data = { ...normalizeListing(input, current.purpose), ...(await this.priceFields(tenantId, input, current)) };
     await this.repo.update(tenantId, id, data);
     return this.getListing(tenantId, id);
   }
@@ -354,9 +354,9 @@ export class PropertiesService {
   }
 
   // ---------- مساعدين ----------
-  private async priceFields(input: ListingInput, current: Parameters<typeof resolveListingPrice>[1]) {
+  private async priceFields(tenantId: string, input: ListingInput, current: Parameters<typeof resolveListingPrice>[1]) {
     if (input.price === undefined && input.priceCurrency === undefined) return {};
-    const rates = await getRates();
+    const { rates } = await getTenantMoney(tenantId);
     return resolveListingPrice(input, current, (amount, currency) => toUsd(amount, currency, rates));
   }
 

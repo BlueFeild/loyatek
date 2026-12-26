@@ -9,7 +9,7 @@ import { AppError } from "../../core/errors";
 import { Prisma } from "@prisma/client";
 import { isModuleLive } from "../../utils/platform-config";
 import { getPublicPaymentMethods } from "../checkout/myfatoorah";
-import { getRates, isCurrencyCode, rateFor } from "../../utils/money";
+import { getRates, moneyOf, rateFor } from "../../utils/money";
 import { zodMessage } from "../../utils/validation";
 import { SlidingWindowLimiter, envNumber } from "../../utils/rate-limit";
 import { clientIp } from "../../utils/visitor-country";
@@ -48,8 +48,7 @@ publicCatalogRouter.get("/:slug/settings", async (req, res) => {
   // بياخد طلبات دلوقتي؟ (مقفول / إيقاف مؤقت + إمتى يفتح)
   const openState = await catalogOpenState(settings);
   // الأسعار متخزنة بالدولار - المنيو بيعرضها بعملة الشركة بالسعر ده
-  const rates = await getRates();
-  const currency = isCurrencyCode(tenant.displayCurrency) ? tenant.displayCurrency : "USD";
+  const { currency, rates } = moneyOf(tenant, await getRates());
   // فيه أكواد خصم شغالة؟ → شاشة الطلب تعرض خانة "عندك كود خصم؟"
   const promoCodesOn = await promoCodes.hasLive(tenant.id, "menu");
   res.json({ ...publicSettings, cateringVisible: false, openState, brandNameFromTenant: tenant.name, paymentMethods, currency, rate: rateFor(currency, rates), promoCodes: promoCodesOn, whatsappLogin: { required: await needsWaLogin(tenant, "menu") } });

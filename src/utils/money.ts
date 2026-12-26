@@ -1,4 +1,5 @@
 import { timedFetch } from "./timed-fetch";
+import type { Prisma } from "@prisma/client";
 import { prisma } from "../config/db";
 import { isShuttingDown } from "./shutdown";
 
@@ -37,7 +38,8 @@ export function isCurrencyCode(c: unknown): c is CurrencyCode {
 
 export function rateFor(currency: string | null | undefined, rates: Rates): number {
   const code = currency || "USD";
-  if (code === "USD") return 1;
+  // أسعار شركة مثبّتة (tenantRates) ممكن يكون فيها الدولار نفسه مش 1
+  if (code === "USD") return rates.USD && rates.USD > 0 ? rates.USD : 1;
   // سعر صفر/غلط من المصدر مايتاخدش (كان هيعرض السعر بالدولار على إنه بالعملة)
   const r = rates[code];
   if (r && r > 0) return r;
@@ -77,6 +79,24 @@ export function payableAmount(usd: number | string, currency: string | null | un
   const digits = ["KWD", "BHD", "OMR", "JOD"].includes(code) ? 3 : 2;
   const f = 10 ** digits;
   return Math.round(fromUsd(usd, code, rates) * f) / f;
+}
+
+// أسعار الشركة: عملتها بسعرها المثبّت، فـ 500 جنيه كتبها التاجر تفضل 500 مهما الصرف اتحرك.
+// باقي العملات بتتظبط بنفس النسبة: 500 جنيه لما تتدفع بالريال = 500 جنيه بسعر النهارده
+export function tenantRates(tenant: { displayCurrency: string; displayRate?: unknown }, live: Rates): Rates {
+  const locked = Number(tenant.displayRate);
+  if (!(locked > 0)) return live;
+  const home = isCurrencyCode(tenant.displayCurrency) ? tenant.displayCurrency : "USD";
+  const k = locked / rateFor(home, live);
+  const out: Rates = {};
+  for (const code of CURRENCY_CODES) out[code] = rateFor(code, live) * k;
+  out[home] = locked;
+  return out;
+}
+
+// عملة الشركة + أسعارها المثبّتة من صف الشركة
+export function moneyOf(tenant: { displayCurrency: string; displayRate?: unknown }, live: Rates): { currency: CurrencyCode; rates: Rates } {
+  return { currency: isCurrencyCode(tenant.displayCurrency) ? tenant.displayCurrency : "USD", rates: tenantRates(tenant, live) };
 }
 
 // --- أسعار الصرف (من الداتابيز + كاش دقيقة) ---
@@ -150,9 +170,18 @@ export async function refreshRatesFromInternet(): Promise<{ ok: boolean; updated
 
 // عملة الشركة + الأسعار (للرسايل والدفع والإشعارات من السيرفر)
 export async function getTenantMoney(tenantId: string): Promise<{ currency: string; rates: Rates }> {
-  const [tenant, rates] = await Promise.all([prisma.tenant.findUnique({ where: { id: tenantId }, select: { displayCurrency: true } }), getRates()]);
-  const currency = isCurrencyCode(tenant?.displayCurrency) ? tenant!.displayCurrency : "USD";
-  return { currency, rates };
+  const [tenant, rates] = await Promise.all([prisma.tenant.findUnique({ where: { id: tenantId }, select: { displayCurrency: true, displayRate: true } }), getRates()]);
+  return moneyOf(tenant ?? { displayCurrency: "USD" }, rates);
+}
+
+// تغيير عملة الشركة + تثبيت سعرها الجديد (القيم نفسها بتتحوّل بسعر النهارده).
+// قفل الصف: ضغطتين في نفس الوقت ميحسبوش من سعر قديم. بترجّع الأسعار قبل التغيير
+export async function changeTenantCurrency(tx: Prisma.TransactionClient, tenantId: string, next: CurrencyCode, live: Rates): Promise<{ from: CurrencyCode; rates: Rates } | null> {
+  const [row] = await tx.$queryRaw<{ displayCurrency: string; displayRate: unknown }[]>`SELECT "displayCurrency", "displayRate" FROM "tenants" WHERE "id" = ${tenantId} FOR UPDATE`;
+  if (!row) return null;
+  const { currency: from, rates } = moneyOf(row, live);
+  if (from !== next) await tx.tenant.update({ where: { id: tenantId }, data: { displayCurrency: next, displayRate: rateFor(next, rates) } });
+  return { from, rates };
 }
 
 let timer: NodeJS.Timeout | null = null;

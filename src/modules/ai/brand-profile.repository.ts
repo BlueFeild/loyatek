@@ -1,5 +1,5 @@
 import type { PrismaClient } from "@prisma/client";
-import { formatUsdAs, getRates } from "../../utils/money";
+import { formatUsdAs, getRates, moneyOf } from "../../utils/money";
 import { cleanLinks, type BrandLinks, type BrandProfile, type BrandProfileInput, type RealPrice, BRAND_LIMITS } from "./brand-profile";
 
 // اللي بنملا بيه "نشاطك التجاري" أول مرة (من إعدادات الخدمات التانية)
@@ -68,14 +68,14 @@ export class PrismaBrandProfileStore implements BrandProfileStore {
   }
 
   async realPrices(tenantId: string): Promise<RealPrice[]> {
-    const [tenant, menu, products, booking, rates] = await Promise.all([
-      this.db.tenant.findUnique({ where: { id: tenantId }, select: { displayCurrency: true } }),
+    const [tenant, menu, products, booking, live] = await Promise.all([
+      this.db.tenant.findUnique({ where: { id: tenantId }, select: { displayCurrency: true, displayRate: true } }),
       this.db.menuItem.findMany({ where: { tenantId, hidden: false, category: { isDemo: false } }, select: { name: true, price: true }, orderBy: { sortOrder: "asc" }, take: BRAND_LIMITS.prices }),
       this.db.storeProduct.findMany({ where: { tenantId, active: true, status: "PUBLISHED" }, select: { name: true, price: true }, orderBy: { sortOrder: "asc" }, take: BRAND_LIMITS.prices }),
       this.db.bookingSettings.findUnique({ where: { tenantId }, select: { servicePrices: true } }),
       getRates(),
     ]);
-    const cur = tenant?.displayCurrency ?? "USD";
+    const { currency: cur, rates } = moneyOf(tenant ?? { displayCurrency: "USD" }, live);
     const out: RealPrice[] = [];
     const add = (name: string, usd: unknown, source: RealPrice["source"]) => {
       const n = Number(usd);

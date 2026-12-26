@@ -6,7 +6,7 @@ import type { z } from "zod";
 import { AppError, NotFoundError } from "../../core/errors";
 import { createNotification } from "../notifications/notifications.service";
 import { isValidEmail, sendEmail } from "../../utils/email";
-import { formatUsdAs, getRates, getTenantMoney, isCurrencyCode, rateFor } from "../../utils/money";
+import { formatUsdAs, getRates, getTenantMoney, moneyOf, rateFor } from "../../utils/money";
 import { isModuleLive } from "../../utils/platform-config";
 import { todayKeyInTimezone } from "../../utils/calendarDate";
 import { zonedDateHourToUtc } from "../../utils/timezone";
@@ -775,7 +775,7 @@ export class StoreService {
   async shop(slug: string) {
     const tenant = await this.liveTenant(slug);
     const now = new Date();
-    const [s, ctx, tags, banners, methods, rates, coupons] = await Promise.all([
+    const [s, ctx, tags, banners, methods, live, coupons] = await Promise.all([
       this.repo.settings(tenant.id),
       this.publicContext(tenant.id),
       this.catalogRepo.tags(tenant.id),
@@ -806,7 +806,7 @@ export class StoreService {
       }))
       .filter((g) => g.terms.length > 0);
     const prices = items.map((it) => it.summary.minPrice).concat(items.map((it) => it.summary.maxPrice));
-    const currency = isCurrencyCode(tenant.displayCurrency) ? tenant.displayCurrency : "USD";
+    const { currency, rates } = moneyOf(tenant, live);
     const look = readLook(s.look, s.template);
     return {
       slug,
@@ -827,7 +827,7 @@ export class StoreService {
       hasCoupons: coupons.some((c) => c.active && (!c.expiresAt || c.expiresAt > now)),
       currency,
       rate: rateFor(currency, rates),
-      paymentMethods: publicPaymentMethods(methods, await getTenantMoney(tenant.id)),
+      paymentMethods: publicPaymentMethods(methods, { currency, rates }),
       categories: this.categoryTree(ctx.categories, counts, slug, ctx.catImages).filter((c) => c.count > 0),
       tags: tags.filter((t) => items.some((it) => it.tagIds.includes(t.id))).map((t) => ({ id: t.id, name: t.name, slug: t.slug })),
       filters,

@@ -1,4 +1,4 @@
-import { getRates, toUsd } from "../../utils/money";
+import { getTenantMoney, toUsd, type Rates } from "../../utils/money";
 import { prisma } from "../../config/db";
 
 // منيو تجريبي جاهز - التاجر يضغط زرار ويشوف التصميمات الأربعة (List / Grid /
@@ -57,7 +57,7 @@ export async function addDemoMenu(tenantId: string) {
 
   const offset = await prisma.menuCategory.count({ where: { tenantId } });
   // بسعر الصرف الحالي عشان المنيو القطري يعرض 18.00 بالظبط مش 17.95
-  const rates = await getRates();
+  const { rates } = await getTenantMoney(tenantId);
   let created = 0;
   for (let ci = 0; ci < missing.length; ci++) {
     const cat = missing[ci];
@@ -109,7 +109,7 @@ export async function removeDemoMenu(tenantId: string) {
 }
 
 // حجم + إضافات (الأسعار بالريال القطري → دولار)
-function demoOptions(rates: Awaited<ReturnType<typeof getRates>>) {
+function demoOptions(rates: Rates) {
   const q = (v: number) => Math.round(toUsd(v, "QAR", rates) * 1e6) / 1e6;
   return [
     { id: "size", name: "Size", type: "one", required: true, choices: [{ id: "regular", name: "Regular", price: 0 }, { id: "large", name: "Large", price: q(4) }] },

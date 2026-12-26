@@ -1,7 +1,7 @@
 import { PrismaClient } from "@prisma/client";
 import type { AgentBusinessContext, AgentDialect, AgentHandoff, AgentTone, AgentTurn } from "../ai/agent-types";
 import { AGENT_DIALECTS, AGENT_HANDOFFS, AGENT_LIMITS, AGENT_TONES } from "../ai/agent-types";
-import { formatUsdAs, getRates } from "../../utils/money";
+import { formatUsdAs, getRates, moneyOf } from "../../utils/money";
 import { activeServiceDiscounts, priceView } from "../../utils/discount";
 import { discountedServicePrices } from "../booking/service-pricing";
 import { describeOpeningHours } from "../booking/opening-hours";
@@ -104,9 +104,9 @@ export class PrismaAiAgentRepository implements AiAgentStore {
   }
 
   async businessContext(tenantId: string, settings: AgentSettings): Promise<AgentBusinessContext | null> {
-    const tenant = await this.db.tenant.findUnique({ where: { id: tenantId }, select: { name: true, industry: true, slug: true, displayCurrency: true, subscribedModules: true } });
+    const tenant = await this.db.tenant.findUnique({ where: { id: tenantId }, select: { name: true, industry: true, slug: true, displayCurrency: true, displayRate: true, subscribedModules: true } });
     if (!tenant) return null;
-    const [items, booking, rates] = await Promise.all([
+    const [items, booking, live] = await Promise.all([
       this.db.menuItem.findMany({
         where: { tenantId, hidden: false, category: { isDemo: false } },
         orderBy: [{ category: { sortOrder: "asc" } }, { sortOrder: "asc" }],
@@ -116,7 +116,7 @@ export class PrismaAiAgentRepository implements AiAgentStore {
       this.db.bookingSettings.findUnique({ where: { tenantId }, select: { services: true, servicePrices: true, serviceDiscounts: true, openHour: true, closeHour: true, disabledHours: true, weeklyHours: true, holidays: true } }),
       getRates(),
     ]);
-    const currency = tenant.displayCurrency || "USD";
+    const { currency, rates } = moneyOf(tenant, live);
     // الأسعار بعد الخصم الشغال (نفس اللي هيتحسب في الحجز/الطلب)
     const now = new Date();
     const prices = booking ? discountedServicePrices(booking, now) : {};

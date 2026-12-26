@@ -7,7 +7,7 @@ import { requireAuth, requireRole } from "../../middleware/auth";
 import { generateUniqueSlug } from "../../utils/slug";
 import { ALL_MODULES, getEffectiveModules, isInGrace, isTrialActive, moduleExpiry } from "../../utils/modules";
 import { tenantGraceDays } from "../../utils/platform-config";
-import { CURRENCY_CODES, getRates } from "../../utils/money";
+import { changeTenantCurrency, CURRENCY_CODES, getRates, getTenantMoney, moneyOf } from "../../utils/money";
 import { requireModule } from "../../middleware/module-access";
 
 export const tenantsRouter = Router();
@@ -41,7 +41,7 @@ tenantsRouter.get("/me", async (req, res) => {
   });
   // أسعار الصرف الحالية - الفرونت بيحوّل بيها كل المبالغ (المتخزنة بالدولار)
   // لعملة الشركة، وبيحوّل اللي التاجر بيكتبه لدولار قبل الحفظ
-  const rates = await getRates();
+  const { rates } = moneyOf(tenant, await getRates());
 
   res.json({ ...tenant, trialActive, effectiveModules, graceModules, rates });
 });
@@ -52,8 +52,10 @@ const currencySchema = z.object({ displayCurrency: z.enum(CURRENCY_CODES) });
 tenantsRouter.patch("/me/currency", requireRole("OWNER", "ADMIN"), async (req, res) => {
   const parsed = currencySchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Unsupported currency" });
-  const tenant = await prisma.tenant.update({ where: { id: req.auth!.tenantId }, data: { displayCurrency: parsed.data.displayCurrency } });
-  res.json({ displayCurrency: tenant.displayCurrency, rates: await getRates() });
+  const live = await getRates();
+  await prisma.$transaction((tx) => changeTenantCurrency(tx, req.auth!.tenantId, parsed.data.displayCurrency, live));
+  const money = await getTenantMoney(req.auth!.tenantId);
+  res.json({ displayCurrency: money.currency, rates: money.rates });
 });
 
 const createBranchSchema = z.object({
