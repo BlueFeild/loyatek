@@ -43,7 +43,10 @@ tenantsRouter.get("/me", async (req, res) => {
   // لعملة الشركة، وبيحوّل اللي التاجر بيكتبه لدولار قبل الحفظ
   const { rates } = moneyOf(tenant, await getRates());
 
-  res.json({ ...tenant, trialActive, effectiveModules, graceModules, rates });
+  // توقيت بلد الشركة: مواعيد جدولة البوستات والحملات والإعلانات بتتكتب وتتعرض بيه
+  const booking = await prisma.bookingSettings.findUnique({ where: { tenantId: tenant.id }, select: { timezone: true } });
+
+  res.json({ ...tenant, trialActive, effectiveModules, graceModules, rates, timezone: booking?.timezone || "Asia/Qatar" });
 });
 
 // عملة الشركة: كل المبالغ في اللوحة والمنيو والحجز والفواتير والرسايل
