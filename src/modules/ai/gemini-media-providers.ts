@@ -35,6 +35,12 @@ const imagePart = (img: InputImage): ImagePart => ({ type: "image", data: img.ba
 const tagged = (img: InputImage, reference_type: "base_image" | "mask"): ImagePart => ({ ...imagePart(img), annotations: [{ type: "image_metadata", reference_type }] });
 
 
+// 2K = حوالي 4 ميجا بكسل (1K كانت بتبان مبكسلة لما تتكبّر). GEMINI_IMAGE_SIZE=1K|2K|4K في Railway لو حبينا نغيّرها
+const imageSize = () => {
+  const v = process.env.GEMINI_IMAGE_SIZE?.trim().toUpperCase();
+  return v === "1K" || v === "4K" ? v : "2K";
+};
+
 export class GeminiImageGenerator implements ImageGenerator {
   readonly model: string;
   constructor(
@@ -58,7 +64,7 @@ export class GeminiImageGenerator implements ImageGenerator {
         model: this.model,
         input,
         // التعديل بيفضل بمقاس التصميم الأصلي
-        response_format: brief.editOf ? { type: "image", image_size: "1K" } : { type: "image", aspect_ratio: brief.aspectRatio, image_size: "1K" },
+        response_format: brief.editOf ? { type: "image", image_size: imageSize() } : { type: "image", aspect_ratio: brief.aspectRatio, image_size: imageSize() },
         store: false,
       }, NO_RETRY);
       out = interaction.output_image;

@@ -110,7 +110,9 @@ export const adTargetingSchema = z
   .refine((t) => t.ageMin <= t.ageMax, { message: "The minimum age must be less than the maximum", path: ["ageMin"] });
 
 export const boostSchema = z.object({
-  targetId: z.string().uuid(),
+  // يا منشور اتنشر، يا صورة جديدة + نص على أكونت محدد (الإعلان مابينزلش على الصفحة)
+  targetId: z.string().uuid().optional(),
+  upload: z.object({ accountId: z.string().uuid(), mediaId: z.string().uuid(), caption: z.string().trim().max(2200, "The ad text can be up to 2200 characters").default("") }).optional(),
   adAccountId: z.string().regex(/^act_\d{1,30}$/, "Choose an ad account"),
   objective: z.enum(AD_OBJECTIVES),
   dailyBudget: z.number().positive("Enter the daily budget").max(1_000_000).optional(),
@@ -119,7 +121,7 @@ export const boostSchema = z.object({
   startAt: z.coerce.date().optional(),
   targeting: adTargetingSchema,
   confirmedTotal: z.number().positive(),
-});
+}).refine((b) => Boolean(b.targetId) !== Boolean(b.upload), { message: "Choose a published post or upload a photo for the ad" });
 
 export const adBudgetSchema = z.object({ dailyBudget: z.number().positive("Enter the daily budget").max(1_000_000) });
 

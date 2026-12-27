@@ -37,6 +37,11 @@ class MemoryAdsStore implements AdsStore {
     const t = this.targets.get(id);
     return t && t.tenantId === tenantId ? t : null;
   }
+  async uploadSource(tenantId: string, accountId: string, mediaId: string) {
+    const t = [...this.targets.values()].find((x) => x.tenantId === tenantId && x.accountId === accountId);
+    if (!t || !["photo", "clip"].includes(mediaId)) return null;
+    return { accountId, accountName: t.accountName, platform: t.platform, accountExternalId: t.accountExternalId, accountParentId: t.accountParentId, accountStatus: t.accountStatus, media: { kind: mediaId === "clip" ? "video" : "image", publicKey: "up1" } };
+  }
   async creatingSince(tenantId: string, postExternalId: string, since: Date) {
     return this.campaigns.some((c) => c.tenantId === tenantId && c.postExternalId === postExternalId && c.status === "CREATING" && c.createdAt >= since);
   }
@@ -173,6 +178,17 @@ describe("SocialAdsService.boost", () => {
     const { service, platform } = setup();
     await service.boost(T1, "user-1", boostInput({ targetId: IG_TARGET }));
     expect(platform.boosts[0].spec).toMatchObject({ platform: "INSTAGRAM", pageId: "900", instagramUserId: "17840", postExternalId: "1789" });
+  });
+
+  it("makes an ad from an uploaded photo on the chosen account only (no post needed)", async () => {
+    const { service, platform, store } = setup();
+    const upload = (accountId: string, mediaId = "photo") => boostInput({ targetId: undefined, upload: { accountId, mediaId, caption: "Offer" } });
+    await service.boost(T1, "u", upload("acc-ig"));
+    expect(platform.boosts[0].spec).toMatchObject({ platform: "INSTAGRAM", pageId: "900", instagramUserId: "17840", postExternalId: null, caption: "Offer", mediaKind: "IMAGE" });
+    expect(store.campaigns[0]).toMatchObject({ accountId: "acc-ig", postExternalId: "upload:photo", permalink: null, caption: "Offer" });
+    await expect(service.boost(T1, "u", upload("acc-fb", "clip"))).rejects.toThrow(/Upload a photo/);
+    await expect(service.boost(T2, "u", upload("acc-fb"))).rejects.toThrow(/not found/);
+    expect(platform.boosts).toHaveLength(1);
   });
 
   it("refuses when the confirmed total doesn't match (nothing is sent to Meta)", async () => {
@@ -401,6 +417,17 @@ describe("MetaAdsGateway (request shapes, fake fetch)", () => {
     if (c.url.includes("fields=picture")) return { json: { picture: "https://cdn.test/thumb.jpg" } };
     return { json: { success: true } };
   }
+
+  it("uploads the photo and builds a hidden photo ad when there is no post", async () => {
+    handler = (c) => (c.url === "https://api.test/p.jpg" ? { json: {} } : c.url.endsWith("/adimages") ? { json: { images: { bytes: { hash: "h9" } } } } : okIds(c));
+    await new MetaAdsGateway().createBoost("t", spec({ postExternalId: null, objective: "REACH", mediaUrl: "https://api.test/p.jpg", mediaKind: "IMAGE" }));
+    await new MetaAdsGateway().createBoost("t", spec({ postExternalId: null, platform: "INSTAGRAM", instagramUserId: "17840", mediaUrl: "https://api.test/p.jpg", mediaKind: "IMAGE" }));
+    const made = calls.filter((c) => c.url.endsWith("/adcreatives")).map((c) => c.body.object_story_spec);
+    expect(made).toEqual([
+      { page_id: "900", photo_data: { image_hash: "h9", caption: "Hi" } },
+      { page_id: "900", instagram_user_id: "17840", photo_data: { image_hash: "h9", caption: "Hi" } },
+    ]);
+  });
 
   it("creates campaign (paused) → ad set → creative from the post → ad → then starts the campaign", async () => {
     handler = okIds;

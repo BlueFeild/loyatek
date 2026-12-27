@@ -262,7 +262,7 @@ describe("Gemini media providers (request shape)", () => {
     const gen = new GeminiImageGenerator(stubInteractions({ output_image: { data: "AAAA", mime_type: "image/png" } }, seen), "gemini-nano-banana-2.1");
     const out = await gen.generate(imageBriefSchema.parse({ prompt: "cake", aspectRatio: "4:5", productImage: { base64: "iVBORw0KGgoAAAANSUhEUg==", mimeType: "image/jpeg" } }), biz);
     expect(out).toEqual({ base64: "AAAA", mimeType: "image/png", model: "gemini-nano-banana-2.1" });
-    expect(seen[0]).toMatchObject({ model: "gemini-nano-banana-2.1", store: false, response_format: { type: "image", aspect_ratio: "4:5" } });
+    expect(seen[0]).toMatchObject({ model: "gemini-nano-banana-2.1", store: false, response_format: { type: "image", aspect_ratio: "4:5", image_size: "2K" } });
     expect(seen[0].input[1]).toEqual({ type: "image", data: "iVBORw0KGgoAAAANSUhEUg==", mime_type: "image/jpeg" });
   });
   it("image: no image back → 422", async () => {

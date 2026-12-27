@@ -29,6 +29,8 @@ export interface BoostTarget {
   story?: boolean;
 }
 
+export type UploadSource = Pick<BoostTarget, "accountId" | "accountName" | "platform" | "accountExternalId" | "accountParentId" | "accountStatus"> & { media: { kind: string; publicKey: string } };
+
 export interface AdCampaignRow {
   id: string;
   tenantId: string;
@@ -99,6 +101,8 @@ export interface AdsStore {
   saveAuth(tenantId: string, auth: StoredAdsAuth & { connectedById: string | null }): Promise<void>;
   getAuth(tenantId: string): Promise<StoredAdsAuth | null>;
   boostTarget(tenantId: string, targetId: string): Promise<BoostTarget | null>;
+  // أكونت الشركة + ملف مرفوع عندها (إعلان من غير منشور)
+  uploadSource(tenantId: string, accountId: string, mediaId: string): Promise<UploadSource | null>;
   // نفس البوست بيتعمل له إعلان دلوقتي (نفس الضغطة اتبعتت مرتين)
   creatingSince(tenantId: string, postExternalId: string, since: Date): Promise<boolean>;
   createCampaign(c: NewAdCampaign): Promise<string>;
@@ -195,6 +199,15 @@ export class PrismaAdsRepository implements AdsStore {
       media: t.post.media ?? null,
       story: (t.post.options as { kind?: string } | null)?.kind === "story",
     };
+  }
+
+  async uploadSource(tenantId: string, accountId: string, mediaId: string) {
+    const [a, media] = await Promise.all([
+      this.db.socialAccount.findFirst({ where: { id: accountId, tenantId }, select: { id: true, name: true, platform: true, externalId: true, parentId: true, status: true } }),
+      this.db.socialMedia.findFirst({ where: { id: mediaId, tenantId }, select: { kind: true, publicKey: true } }),
+    ]);
+    if (!a || !media) return null;
+    return { accountId: a.id, accountName: a.name, platform: a.platform, accountExternalId: a.externalId, accountParentId: a.parentId, accountStatus: a.status, media };
   }
 
   async creatingSince(tenantId: string, postExternalId: string, since: Date) {

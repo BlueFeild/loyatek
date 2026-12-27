@@ -81,7 +81,7 @@ export class MetaAdsGateway implements AdsPlatform {
   private async whatsappCreative(userToken: string, s: BoostSpec): Promise<Record<string, unknown>> {
     const message = s.caption ?? "";
     const ig = s.platform === "INSTAGRAM" && s.instagramUserId ? { instagram_user_id: s.instagramUserId } : {};
-    if (s.mediaKind === "VIDEO" && s.platform === "FACEBOOK" && !s.postExternalId.includes("_")) {
+    if (s.mediaKind === "VIDEO" && s.platform === "FACEBOOK" && s.postExternalId && !s.postExternalId.includes("_")) {
       const v = await metaGraph(`/${s.postExternalId}?fields=picture`, { token: userToken });
       return { object_story_spec: { page_id: s.pageId, ...ig, video_data: { video_id: s.postExternalId, image_url: v.picture, message, call_to_action: WHATSAPP_CTA } } };
     }
@@ -93,8 +93,14 @@ export class MetaAdsGateway implements AdsPlatform {
   // شكل الإعلان = البوست نفسه (بلايكاته وتعليقاته)
   private async creativeBody(userToken: string, s: BoostSpec): Promise<Record<string, unknown>> {
     if (s.objective === "WHATSAPP") return this.whatsappCreative(userToken, s);
+    if (s.platform === "INSTAGRAM" && !s.instagramUserId) throw new SocialPlatformError("This Instagram account isn't linked to a Facebook Page — connect it again.");
+    if (!s.postExternalId) {
+      // صورة مرفوعة: Meta بتعمل منشور إعلاني مخفي (بيظهر كإعلان بس، مش على الصفحة)
+      if (!s.mediaUrl) throw new SocialPlatformError("Couldn't read the ad photo.");
+      const image_hash = await this.uploadImage(userToken, s.adAccountId, s.mediaUrl);
+      return { object_story_spec: { page_id: s.pageId, ...(s.platform === "INSTAGRAM" ? { instagram_user_id: s.instagramUserId } : {}), photo_data: { image_hash, ...(s.caption ? { caption: s.caption } : {}) } } };
+    }
     if (s.platform === "INSTAGRAM") {
-      if (!s.instagramUserId) throw new SocialPlatformError("This Instagram account isn't linked to a Facebook Page — connect it again.");
       return { object_id: s.pageId, instagram_user_id: s.instagramUserId, source_instagram_media_id: s.postExternalId };
     }
     // بوستات الصور والنص رقمها "صفحة_بوست". الفيديو بيترجع رقمه هو → بنعمل الإعلان من الفيديو نفسه

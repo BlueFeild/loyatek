@@ -54,7 +54,8 @@ export interface BoostSpec {
   // صفحة فيسبوك (للانستجرام = الصفحة المربوطة بيه)
   pageId: string;
   instagramUserId: string | null;
-  postExternalId: string;
+  // null = إعلان من صورة مرفوعة (مش منشور على الصفحة)
+  postExternalId: string | null;
   caption: string | null;
   // صورة البوست (لإعلان واتساب: الإعلان بيتعمل من جديد بالصورة + زرار "إرسال رسالة واتساب")
   mediaUrl: string | null;

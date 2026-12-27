@@ -1,7 +1,7 @@
 import { AppError, NotFoundError, ValidationError } from "../../core/errors";
 import { isCurrencyCode, rateFor, type Rates } from "../../utils/money";
 import { AD_LIMITS, statusFromMeta, toMinorUnits, type AdObjective, type AdsPlatform, type AdTargeting } from "./ads-types";
-import type { AdCampaignRow, AdsStore } from "./ads.repository";
+import type { AdCampaignRow, AdsStore, BoostTarget } from "./ads.repository";
 import { SocialPlatformError } from "./social-types";
 import { decryptToken, encryptToken } from "./token-crypto";
 import { adResults, presetDailies, presetDaily, type BudgetPreset } from "./ads-presets";
@@ -23,7 +23,9 @@ export interface AdsServiceOptions {
 }
 
 export interface BoostInput {
-  targetId: string;
+  // واحد من الاتنين: منشور اتنشر، أو صورة مرفوعة على أكونت محدد
+  targetId?: string;
+  upload?: { accountId: string; mediaId: string; caption: string };
   adAccountId: string;
   objective: AdObjective;
   // يا رقم بإيده (Custom) يا اختيار جاهز (صغير / متوسط / كبير) - السيرفر بيحسبه بنفسه
@@ -134,10 +136,22 @@ export class SocialAdsService {
     return this.call(() => this.platform.searchCities(token, query));
   }
 
+  // مصدر الإعلان: منشور موجود، أو صورة مرفوعة (رقمها عندنا بيبدأ بـ upload: عشان قفل الضغطة المكررة والسجل)
+  private async source(tenantId: string, input: BoostInput): Promise<BoostTarget> {
+    if (input.upload) {
+      const u = await this.store.uploadSource(tenantId, input.upload.accountId, input.upload.mediaId);
+      if (!u) throw new NotFoundError("Account or photo not found");
+      if (u.media.kind !== "image") throw new ValidationError("Upload a photo for the ad — for a video ad, publish the video first and choose it.");
+      return { ...u, targetId: "", status: "PUBLISHED", externalPostId: `upload:${input.upload.mediaId}`, permalink: null, caption: input.upload.caption };
+    }
+    const target = input.targetId ? await this.store.boostTarget(tenantId, input.targetId) : null;
+    if (!target) throw new NotFoundError("Post not found");
+    return target;
+  }
+
   async boost(tenantId: string, userId: string | null, input: BoostInput) {
     const now = this.now();
-    const target = await this.store.boostTarget(tenantId, input.targetId);
-    if (!target) throw new NotFoundError("Post not found");
+    const target = await this.source(tenantId, input);
     if (target.platform !== "FACEBOOK" && target.platform !== "INSTAGRAM") throw new ValidationError("Only Facebook and Instagram posts can be boosted for now.");
     if (target.status !== "PUBLISHED" || !target.externalPostId) throw new ValidationError("Only a published post can be boosted.");
     if (target.story) throw new ValidationError("A story can't be boosted — pick a normal post, album or reel.");
@@ -205,7 +219,7 @@ export class SocialAdsService {
           platform: target.platform as "FACEBOOK" | "INSTAGRAM",
           pageId,
           instagramUserId: target.platform === "INSTAGRAM" ? target.accountExternalId : null,
-          postExternalId: target.externalPostId!,
+          postExternalId: input.upload ? null : target.externalPostId!,
           caption: target.caption || null,
           mediaUrl: target.media && this.opts.publicMediaUrl ? this.opts.publicMediaUrl(target.media.publicKey) : null,
           mediaKind: target.media ? (target.media.kind === "video" ? "VIDEO" : "IMAGE") : null,
