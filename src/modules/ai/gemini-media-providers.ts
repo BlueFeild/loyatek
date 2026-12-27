@@ -35,10 +35,10 @@ const imagePart = (img: InputImage): ImagePart => ({ type: "image", data: img.ba
 const tagged = (img: InputImage, reference_type: "base_image" | "mask"): ImagePart => ({ ...imagePart(img), annotations: [{ type: "image_metadata", reference_type }] });
 
 
-// 2K = حوالي 4 ميجا بكسل (1K كانت بتبان مبكسلة لما تتكبّر). GEMINI_IMAGE_SIZE=1K|2K|4K في Railway لو حبينا نغيّرها
+// 1K بتبان مبكسلة لما تتكبّر. GEMINI_IMAGE_SIZE=2K في Railway بعد ما نكبّر مساحة قاعدة البيانات (ملفات 2K أكبر)
 const imageSize = () => {
   const v = process.env.GEMINI_IMAGE_SIZE?.trim().toUpperCase();
-  return v === "1K" || v === "4K" ? v : "2K";
+  return v === "2K" || v === "4K" ? v : "1K";
 };
 
 export class GeminiImageGenerator implements ImageGenerator {
