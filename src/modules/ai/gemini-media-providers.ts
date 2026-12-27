@@ -96,7 +96,7 @@ export class GeminiVideoGenerator implements VideoGenerator {
         model: this.model,
         input,
         // التعديل بياخد مقاس وطول الفيديو الأصلي
-        response_format: source?.use === "edit" ? { type: "video", resolution: "720p" } : { type: "video", aspect_ratio: brief.aspectRatio, resolution: "720p", duration: `${brief.durationSec}s` },
+        response_format: source?.use === "edit" ? { type: "video", resolution: "720p" } : { type: "video", aspect_ratio: brief.aspectRatio, resolution: brief.quality ?? "720p", duration: `${brief.durationSec}s` },
         ...(source ? { generation_config: { video_config: { task: source.use === "edit" ? ("edit" as const) : ("reference_to_video" as const) } } } : {}),
         store: false,
       }, NO_RETRY);

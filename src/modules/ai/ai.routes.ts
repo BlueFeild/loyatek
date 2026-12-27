@@ -5,7 +5,7 @@ import { container } from "../../core/container";
 import { NotFoundError } from "../../core/errors";
 import { zodMessage } from "../../utils/validation";
 import { copyBriefSchema } from "./copy-generator";
-import { AI_COSTS, AI_LIMITS, videoInputEnabled } from "./ai-pricing";
+import { AI_COSTS, AI_LIMITS, VIDEO_SECOND_CREDITS, videoInputEnabled } from "./ai-pricing";
 import { auditInputSchema, imageBriefSchema, videoBriefSchema } from "./media-types";
 import { assetEtag, planAssetResponse } from "./asset-http";
 import { brandProfileInputSchema } from "./brand-profile";
@@ -33,7 +33,7 @@ aiRouter.get("/tools", (_req, res) => {
     ideas: { available: ideasService.isAvailable, cost: AI_COSTS.ideas },
     copy: { available: copywriterService.isAvailable, cost: AI_COSTS.copy },
     image: { available: imageStudioService.isAvailable, cost: AI_COSTS.image, models: imageStudioService.models },
-    video: { available: videoStudioService.isAvailable, cost: AI_COSTS.video, costShort: AI_COSTS.videoShort, costPerSecond: AI_COSTS.videoSecond, model: videoStudioService.model, maxRunning: AI_LIMITS.maxRunningVideosPerCompany, videoInput: videoInputEnabled(), pollMs: AI_LIMITS.videoPollMs },
+    video: { available: videoStudioService.isAvailable, cost: AI_COSTS.video, costShort: AI_COSTS.videoShort, costPerSecond: AI_COSTS.videoSecond, qualities: VIDEO_SECOND_CREDITS, model: videoStudioService.model, maxRunning: AI_LIMITS.maxRunningVideosPerCompany, videoInput: videoInputEnabled(), pollMs: AI_LIMITS.videoPollMs },
     voice: { available: voiceStudioService.isAvailable, cost: AI_COSTS.voice },
     subtitles: { available: subtitleService.isAvailable, cost: AI_COSTS.subtitles },
     enhance: { available: promptEnhancerService.isAvailable, cost: 0 },

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { BusinessContext } from "./copy-generator";
 import { parseStructured } from "./structured-output";
-import { VIDEO_SECONDS } from "./ai-pricing";
+import { VIDEO_QUALITIES, VIDEO_SECONDS, type VideoQuality } from "./ai-pricing";
 
 // "عقود" أدوات الصور والفيديو والتحليل: أي مزوّد بيطبّقها، والخدمات مابتعرفش مين
 
@@ -107,6 +107,8 @@ export const videoBriefSchema = z.object({
   aspectRatio: z.enum(VIDEO_RATIOS).default("9:16"),
   durationSec: z.number().int().min(VIDEO_SECONDS.min).max(VIDEO_SECONDS.max).default(10),
   motion: z.enum(VIDEO_MOTIONS).default("cinematic"),
+  // التعديل على فيديو مرفوع بيفضل 720p (سعره ثابت)
+  quality: z.enum(VIDEO_QUALITIES).default("720p"),
   // تحريك صورة: صورة من الجهاز أو صورة عملها استوديو الصور قبل كده
   sourceImage: inputImageSchema.optional(),
   sourceAssetId: z.string().uuid().optional(),
@@ -123,7 +125,7 @@ export const videoBriefSchema = z.object({
 export type VideoBrief = z.infer<typeof videoBriefSchema>;
 
 // اللي المزوّد بياخده (الصورة اتحمّلت خلاص)
-export type VideoRequest = Pick<VideoBrief, "prompt" | "aspectRatio" | "durationSec" | "motion"> & { image?: InputImage; lastImage?: InputImage; ingredients?: InputImage[]; video?: InputVideo };
+export type VideoRequest = Pick<VideoBrief, "prompt" | "aspectRatio" | "durationSec" | "motion"> & { quality?: VideoQuality; image?: InputImage; lastImage?: InputImage; ingredients?: InputImage[]; video?: InputVideo };
 
 export interface VideoGenerator {
   readonly model: string;

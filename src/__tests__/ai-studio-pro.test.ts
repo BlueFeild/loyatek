@@ -111,7 +111,11 @@ describe("images: several photos, edit, selected part", () => {
 describe("video: any length 3-10, photo roles, 4 at a time", () => {
   it("credits follow the seconds and old prices stay the same", () => {
     expect([3, 4, 5, 10].map((s) => videoCost(s))).toEqual([6, 8, AI_COSTS.videoShort, AI_COSTS.video]);
+    expect((["360p", "720p", "1080p"] as const).map((q) => videoCost(10, false, q))).toEqual([10, 20, 30]);
+    expect(videoCost(10, true, "1080p")).toBe(AI_COSTS.video);
     const ok = (v: object) => videoBriefSchema.safeParse({ prompt: "steam", ...v }).success;
+    expect(ok({ quality: "240p" })).toBe(false);
+    expect(videoBriefSchema.parse({ prompt: "steam" }).quality).toBe("720p");
     expect(ok({ durationSec: 3 })).toBe(true);
     for (const d of [2, 11, 4.5]) expect(ok({ durationSec: d })).toBe(false);
     expect(ok({ lastImage: jpg })).toBe(false);

@@ -85,16 +85,34 @@ describe("video from the merchant's own video", () => {
     const gen = new FakeVideoGenerator();
     const svc = new VideoStudioService(gen, credits, gens, assets, profiles);
     const sourceVideo = { base64: MP4, mimeType: "video/mp4", use: "edit" };
-    await svc.start("a", null, videoBriefSchema.parse({ prompt: "make it night", durationSec: 5, sourceVideo }));
+    await svc.start("a", null, videoBriefSchema.parse({ prompt: "make it night", durationSec: 5, quality: "1080p", sourceVideo }));
     await svc.whenIdle();
     expect(store.tenants.a.balance).toBe(100 - AI_COSTS.video);
-    expect(gen.calls[0].brief.video?.use).toBe("edit");
+    expect(gen.calls[0].brief).toMatchObject({ quality: "720p", video: { use: "edit" } });
     expect(JSON.stringify(gens.rows)).not.toContain(MP4);
     expect(gens.rows[0].kind).toBe("video_edit");
     await svc.start("a", null, videoBriefSchema.parse({ prompt: "same mood", durationSec: 5, sourceVideo: { ...sourceVideo, use: "reference" } }));
     await svc.whenIdle();
     expect(store.tenants.a.balance).toBe(100 - AI_COSTS.video - AI_COSTS.videoShort);
     await expect(svc.start("a", null, videoBriefSchema.parse({ prompt: "x y z", sourceVideo: { ...sourceVideo, base64: Buffer.alloc(200, 65).toString("base64") } }))).rejects.toThrow("read this video");
+  });
+  it("the chosen quality is charged, saved, sent to Google, and refunded in full on failure", async () => {
+    const { store, credits, assets, gens, profiles } = setup();
+    const seen: any[] = [];
+    const google = new GeminiVideoGenerator(stub({ output_video: { data: MP4, mime_type: "video/mp4" } }, seen));
+    const svc = new VideoStudioService(google, credits, gens, assets, profiles);
+    await svc.start("a", null, videoBriefSchema.parse({ prompt: "steam", durationSec: 5, quality: "1080p" }));
+    await svc.whenIdle();
+    expect(seen[0].response_format).toMatchObject({ resolution: "1080p", duration: "5s" });
+    expect(store.tenants.a.balance).toBe(85);
+    expect(gens.rows[0].input).toMatchObject({ quality: "1080p" });
+    const bad = new FakeVideoGenerator();
+    bad.failNext = new Error("busy");
+    const failing = new VideoStudioService(bad, credits, gens, assets, profiles);
+    await failing.start("a", null, videoBriefSchema.parse({ prompt: "steam", quality: "360p" }));
+    expect(store.tenants.a.balance).toBe(75);
+    await failing.whenIdle();
+    expect(store.tenants.a.balance).toBe(85);
   });
   it("photo + video together is refused", () => {
     expect(videoBriefSchema.safeParse({ prompt: "abc", sourceAssetId: "8c0f5a0e-6f0e-4a56-9b55-0f5d7f6f0001", sourceVideo: { base64: MP4, mimeType: "video/mp4", use: "edit" } }).success).toBe(false);

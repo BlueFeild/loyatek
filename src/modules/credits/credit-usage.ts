@@ -22,6 +22,7 @@ export interface UsageRow {
 }
 export interface UsageSummary {
   credits: number;
+  // ثواني محسوبة بسعر 720p (1080p = ثانية ونص) - للتقدير بس
   videoSeconds: number;
   tools: { tool: UsageTool; count: number; credits: number }[];
 }
@@ -41,7 +42,7 @@ export function summarizeUsage(rows: UsageRow[]): UsageSummary {
     t.count += sign * r.count;
     t.credits += sign * Math.abs(r.amount) * r.count;
     by.set(tool, t);
-    if (tool === "video") videoSeconds += sign * r.count * (Math.abs(r.amount) >= AI_COSTS.video ? 10 : 5);
+    if (tool === "video") videoSeconds += (sign * r.count * Math.abs(r.amount)) / AI_COSTS.videoSecond;
   }
   // رجوع نقاط عملية من امبارح ممكن يطلّع سالب - نوقف عند صفر
   const tools = [...by]

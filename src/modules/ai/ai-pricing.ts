@@ -37,7 +37,11 @@ export const videoInputEnabled = (env: NodeJS.ProcessEnv = process.env) => env.A
 // التعديل على فيديو مرفوع طوله من طول الفيديو نفسه (لحد 10 ثواني) = سعر العشر ثواني
 // غير كده السعر على قد الثواني
 export const VIDEO_SECONDS = { min: 3, max: 10 } as const;
-export const videoCost = (seconds: number, editing = false) => (editing ? AI_COSTS.video : seconds * AI_COSTS.videoSecond);
+export const VIDEO_QUALITIES = ["360p", "720p", "1080p"] as const;
+export type VideoQuality = (typeof VIDEO_QUALITIES)[number];
+// نقاط الثانية حسب الجودة (جوجل بتحاسب $0.023 / $0.07 / $0.104 للثانية - 2026-12-27)
+export const VIDEO_SECOND_CREDITS: Record<VideoQuality, number> = { "360p": 1, "720p": AI_COSTS.videoSecond, "1080p": 3 };
+export const videoCost = (seconds: number, editing = false, quality: VideoQuality = "720p") => (editing ? AI_COSTS.video : seconds * VIDEO_SECOND_CREDITS[quality]);
 
 export type VideoLimits = { timeoutMs: number; staleAfterMs: number; maxRunning: number };
 
