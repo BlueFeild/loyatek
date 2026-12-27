@@ -6,6 +6,11 @@ export function translateGeminiError(err: unknown, what: string): Error {
   if (err instanceof AppError) return err;
   const status = geminiStatus(err);
   const message = err instanceof Error ? err.message : String(err);
+  // 402 = رصيد جوجل المدفوع مقدمًا خلص (حصل 2026-12-27) - يتشحن من aistudio.google.com/billing
+  if (status === 402) {
+    console.error(`[ai] Gemini ${what} 402: prepaid credits are finished — top up at https://aistudio.google.com/billing`);
+    return new ServiceUnavailableError("This AI tool is paused for now — please contact BlueField support (you were not charged).");
+  }
   if (status === 429) {
     console.error(`[ai] Gemini ${what} 429: ${message}`);
     // جوجل بترد 429 كمان لما الموديل مالوش حد مجاني أصلًا ("limit: 0" / free_tier) - ده محتاج تفعيل الدفع، مش استنى دقيقة

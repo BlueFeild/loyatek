@@ -6,6 +6,7 @@ import { VideoStudioService } from "../modules/ai/video-studio.service";
 import { AccountAuditService } from "../modules/ai/account-audit.service";
 import { FakeAccountAuditor, FakeImageGenerator, FakeVideoGenerator } from "../modules/ai/fake-media-providers";
 import { GeminiAccountAuditor, GeminiImageGenerator, GeminiVideoGenerator } from "../modules/ai/gemini-media-providers";
+import { translateGeminiError } from "../modules/ai/gemini-errors";
 import { auditInputSchema, computeAuditMetrics, imageBriefSchema, videoBriefSchema } from "../modules/ai/media-types";
 import { buildAuditPrompt, buildImagePrompt } from "../modules/ai/media.prompts";
 import { makeAiProviders } from "../modules/ai/ai-providers.factory";
@@ -308,6 +309,13 @@ describe("makeAiProviders", () => {
     expect(onlyGemini.auditor).toBeInstanceOf(GeminiAccountAuditor);
     const none = makeAiProviders({});
     expect([none.copy, none.image, none.video, none.auditor]).toEqual([null, null, null, null]);
+  });
+});
+
+describe("Google 402", () => {
+  it("prepaid credits finished → a clear message, not 'try again'", () => {
+    const e = translateGeminiError(Object.assign(new Error("Your prepayment credits are depleted."), { status: 402 }), "video");
+    expect(e).toMatchObject({ status: 503, message: expect.stringMatching(/paused for now/) });
   });
 });
 
