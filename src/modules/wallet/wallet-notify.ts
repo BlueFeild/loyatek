@@ -42,7 +42,7 @@ function messageVars(studio: WalletStudio, ws: any, customer: any, business: str
     member_code: customer.displayCode ?? "",
     wallet_link: link,
     points: `${balanceLabel(ws.engine, customer.balance, ws.stampCount)} ${unit}`,
-    tier_name: tier.name,
+    tier_name: tier.name || (lang === "ar" ? "لا يوجد بعد" : "none yet"),
     next_tier: next?.name ?? "",
     reward: clean(ws.rewardText ?? ""),
   };

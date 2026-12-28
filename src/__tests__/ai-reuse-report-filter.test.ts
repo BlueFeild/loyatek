@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { CreditService } from "../modules/credits/credit.service";
 import { ImageStudioService } from "../modules/ai/image-studio.service";
+import { VideoStudioService } from "../modules/ai/video-studio.service";
+import { FakeVideoGenerator } from "../modules/ai/fake-media-providers";
 import { SubtitleService } from "../modules/ai/subtitle.service";
 import { FakeSubtitleGenerator } from "../modules/ai/subtitle-generators";
 import { subtitleEditSchema, type SubtitleEdit } from "../modules/ai/subtitle-types";
 import { extractRefs } from "../modules/ai/ai-library.logic";
-import { imageBriefSchema, type ImageGenerator } from "../modules/ai/media-types";
+import { imageBriefSchema, videoBriefSchema, type ImageGenerator } from "../modules/ai/media-types";
 import { parseReportAccounts, SocialReportService } from "../modules/social/social-report.service";
 import type { ReportStore } from "../modules/social/social-report.repository";
 import { MemoryAssets, MemoryCredits, MemoryGenerations, MemoryProfiles } from "./helpers/ai-memory-stores";
@@ -52,6 +54,33 @@ describe("designs keep their photos", () => {
   it("reads old designs without photos", () => {
     expect(extractRefs({ prompt: "x", photos: 2 })).toEqual([]);
     expect(extractRefs(null)).toEqual([]);
+  });
+});
+
+describe("videos keep their photos", () => {
+  const img = (s: string) => ({ base64: b64(s), mimeType: "image/jpeg" as const });
+  it("remembers which photo was first, last or inside the scene", async () => {
+    const assets = new MemoryAssets();
+    const gens = new MemoryGenerations(assets);
+    const svc = new VideoStudioService(new FakeVideoGenerator(), credits(), gens, assets, new MemoryProfiles());
+    const one = await svc.start("a", "u", videoBriefSchema.parse({ prompt: "steam", sourceImage: img("one"), lastImage: img("two") }));
+    const two = await svc.start("a", "u", videoBriefSchema.parse({ prompt: "steam", ingredients: [img("two"), img("cup")] }));
+    await svc.whenIdle();
+    const first = extractRefs((await svc.get("a", one.id)).input);
+    expect(first.map((r) => r.role)).toEqual(["first", "last"]);
+    expect(assets.references.get(first[0].id)).toMatchObject({ tenantId: "a", base64: b64("one") });
+    expect(extractRefs((await svc.get("a", two.id)).input).map((r) => r.role)).toEqual(["inside", "inside"]);
+    expect(assets.references.size).toBe(3);
+    await expect(svc.get("b", one.id)).rejects.toThrow("Video not found");
+  });
+
+  it("still makes the video when keeping its photos fails", async () => {
+    const assets = new MemoryAssets();
+    assets.saveReferences = async () => { throw new Error("disk"); };
+    const svc = new VideoStudioService(new FakeVideoGenerator(), credits(), new MemoryGenerations(assets), assets, new MemoryProfiles());
+    const { id } = await svc.start("a", "u", videoBriefSchema.parse({ prompt: "steam", sourceImage: img("one") }));
+    await svc.whenIdle();
+    expect((await svc.get("a", id)).status).toBe("DONE");
   });
 });
 

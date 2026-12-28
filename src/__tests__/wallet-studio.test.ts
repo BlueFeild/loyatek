@@ -27,9 +27,16 @@ describe("استوديو بطاقة الولاء", () => {
     expect(balanceLabel("cashback", 500, 9)).toBe("5.00");
     expect(balanceLabel("stamp", 3, 9)).toBe("3 / 9");
   });
-  it("التحقق: لازم مستوى يبدأ من 0 ومن غير تكرار", () => {
+  it("أول مستوى يبدأ من 500: قبله من غير مستوى", () => {
+    const s = { ...base, tiers: [{ id: "silver", name: "Silver", min: 500, benefits: "" }, { id: "gold", name: "Gold", min: 1000, benefits: "" }] };
+    expect(studioSchema.safeParse(s).success).toBe(true);
+    expect(tierStatus(s, 499)).toMatchObject({ tier: { id: "", name: "" }, next: { id: "silver", remaining: 1 } });
+    expect(tierStatus(s, 500)).toMatchObject({ tier: { id: "silver" }, next: { id: "gold", remaining: 500 } });
+    expect(tierStatus(s, 10, "silver").tier.id).toBe("silver");
+    expect(tierStatus(s, 10, "deleted").tier.id).toBe("");
+  });
+  it("التحقق: من غير تكرار", () => {
     expect(studioSchema.safeParse(base).success).toBe(true);
-    expect(studioSchema.safeParse({ ...base, tiers: [{ id: "a", name: "A", min: 5, benefits: "" }] }).success).toBe(false);
     expect(studioSchema.safeParse({ ...base, tiers: [...base.tiers, { id: "x", name: "X", min: 300, benefits: "" }] }).success).toBe(false);
     expect(studioSchema.safeParse({ ...base, codePrefix: "عضو" }).success).toBe(false);
   });

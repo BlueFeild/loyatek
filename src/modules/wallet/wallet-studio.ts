@@ -44,7 +44,6 @@ export const studioSchema = z
   .superRefine((s, ctx) => {
     if (new Set(s.tiers.map((t) => t.id)).size !== s.tiers.length) ctx.addIssue({ code: "custom", message: "Two levels have the same id", path: ["tiers"] });
     if (new Set(s.tiers.map((t) => t.min)).size !== s.tiers.length) ctx.addIssue({ code: "custom", message: "Two levels start at the same number of points — change one of them", path: ["tiers"] });
-    if (!s.tiers.some((t) => t.min === 0)) ctx.addIssue({ code: "custom", message: "The first level must start at 0 points", path: ["tiers"] });
   });
 export type WalletStudio = z.infer<typeof studioSchema>;
 
@@ -103,15 +102,18 @@ export function studioOf(s: SettingsLike, lang: StudioLang = s.waTemplateLang ==
 
 export const sortTiers = (tiers: Tier[]) => [...tiers].sort((a, b) => a.min - b.min);
 
+// أول مستوى ممكن يبدأ من رقم (مثلًا 500): اللي لسه ما وصلوش = من غير مستوى (الاسم فاضي، فالبطاقات بتخفيه)
+export const NO_TIER: Tier = { id: "", name: "", min: 0, benefits: "" };
+
 // المستوى الحالي + اللي بعده. المستوى اليدوي بيرفع العميل بس، مابينزّلوش
 export function tierStatus(studio: WalletStudio, lifetimePoints: number, manualTierId?: string | null) {
   const tiers = sortTiers(studio.tiers);
-  let i = 0;
+  let i = -1;
   tiers.forEach((t, k) => { if (lifetimePoints >= t.min) i = k; });
   const manual = manualTierId ? tiers.findIndex((t) => t.id === manualTierId) : -1;
   if (manual > i) i = manual;
   const next = tiers[i + 1] ?? null;
-  return { tier: tiers[i], next: next ? { ...next, remaining: Math.max(0, next.min - lifetimePoints) } : null };
+  return { tier: tiers[i] ?? NO_TIER, next: next ? { ...next, remaining: Math.max(0, next.min - lifetimePoints) } : null };
 }
 
 // نقاط عملية الشراء: كل earnEvery من العملة = pointsRate نقطة (الكسور بتتشال). كاش باك = نسبة بالقروش

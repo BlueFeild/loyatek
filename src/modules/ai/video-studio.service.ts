@@ -1,7 +1,7 @@
 import { randomUUID } from "crypto";
 import { AppError, NotFoundError, ServiceUnavailableError, ValidationError } from "../../core/errors";
 import type { CreditService, SpendRequest } from "../credits/credit.service";
-import type { AssetStore } from "./ai-asset.repository";
+import { referenceId, type AssetStore } from "./ai-asset.repository";
 import type { GenerationRow, GenerationStore } from "./ai-generation.repository";
 import type { BusinessProfileReader } from "./business-profile.repository";
 import { AI_LIMITS, videoCost, type VideoLimits } from "./ai-pricing";
@@ -68,6 +68,12 @@ export class VideoStudioService {
     // الحجز الأول: من غير رصيد مفيش عملية خالص
     const balance = await this.credits.spend(charge);
     const { sourceImage, sourceVideo: _video, lastImage, ingredients, ...rest } = brief;
+    // الصور اللي اترفعت بتتحفظ مع الفيديو عشان زرار "تعديل" يرجّعها بمكانها
+    const photos = [
+      ...(sourceImage ? [{ role: "first", photo: sourceImage }] : []),
+      ...(lastImage ? [{ role: "last", photo: lastImage }] : []),
+      ...(ingredients ?? []).map((photo) => ({ role: "inside", photo })),
+    ].map((p) => ({ ...p, id: referenceId(tenantId, p.photo.base64) }));
     try {
       await this.generations.create({
         id,
@@ -75,7 +81,7 @@ export class VideoStudioService {
         userId,
         tool: "video",
         kind: video ? `video_${video.use}` : ingredients?.length ? "ingredients_to_video" : lastImage ? "first_last_to_video" : image ? "image_to_video" : "text_to_video",
-        input: { ...rest, quality, withUploadedPhoto: Boolean(sourceImage), withUploadedVideo: Boolean(video), ingredients: ingredients?.length ?? 0 },
+        input: { ...rest, quality, withUploadedPhoto: Boolean(sourceImage), withUploadedVideo: Boolean(video), ingredients: ingredients?.length ?? 0, refs: photos.map(({ id: ref, role }) => ({ id: ref, role })) },
         output: {},
         creditsUsed: cost,
         model: generator.model,
@@ -85,6 +91,10 @@ export class VideoStudioService {
       await this.credits.refund(charge).catch((e) => console.error(`[ai] refund for ${id} failed:`, e));
       throw err;
     }
+    // لو الحفظ فشل الفيديو نفسه يكمل عادي (مدفوع)
+    await this.assets
+      .saveReferences(tenantId, photos.map((p) => ({ id: p.id, mimeType: p.photo.mimeType, base64: p.photo.base64 })))
+      .catch((err) => console.warn(`[ai-videos] couldn't keep the photos of ${id}: ${(err as Error)?.message}`));
 
     const work = this.run(id, charge, generator, { prompt: brief.prompt, aspectRatio: brief.aspectRatio, durationSec: brief.durationSec, motion: brief.motion, quality, image, lastImage, ingredients, video }, business).finally(() => this.running.delete(id));
     this.running.set(id, work);
