@@ -3,6 +3,7 @@ import { prisma } from "../config/db";
 import { forEachPage } from "../modules/payments/unpaid-sweep";
 import { notifySuperAdmins } from "../modules/notifications/notifications.service";
 import { AUTO_ACTIVATE_DAYS, autoActivateSince, syncOrderPayment } from "../modules/checkout/order-activation";
+import { container } from "../core/container";
 import { isShuttingDown, trackWork } from "../utils/shutdown";
 
 // كل دقيقتين: أي طلب اشتراك لسه PENDING/PAID وليه دفعة SkipCash أو فاتورة MyFatoorah (آخر 3
@@ -38,6 +39,8 @@ export async function runPaymentSync() {
     ],
   });
   await tellAboutOldPaidOrders();
+  // إضافة البطاقات: نحفظ اللي اتدفع ونرجّع مبلغ التأكيد
+  await container.cardChecks.runDue();
   return { checked, activated };
 }
 

@@ -56,6 +56,7 @@ export interface SkipCashApi {
   createPayment(creds: SkipCashCredentials, input: SkipCashCreateInput): Promise<SkipCashCreateResult>;
   getPayment(creds: SkipCashCredentials, paymentId: string): Promise<SkipCashGetResult>;
   getCardDetails(creds: SkipCashCredentials, tokenId: string): Promise<SkipCashCardDetails | null>;
+  refundPayment(creds: SkipCashCredentials, paymentId: string): Promise<{ ok: true; refundId: string | null } | { ok: false; error: string }>;
 }
 
 export const SKIPCASH_STATUS = { NEW: 0, PENDING: 1, PAID: 2, CANCELED: 3, FAILED: 4, REJECTED: 5, REFUNDED: 6, PENDING_REFUND: 7, REFUND_FAILED: 8, STARTED: 12 } as const;
@@ -145,6 +146,25 @@ export class HttpSkipCashApi implements SkipCashApi {
       return { ok: true, payment: toPaymentInfo(data.resultObj) };
     } catch (err) {
       return { ok: false, error: `Could not reach SkipCash: ${(err as Error).message}`, noAnswer: true };
+    }
+  }
+
+  // استرجاع المبلغ كله (doc/refunds): POST /api/v1/payments/refund، التوقيع على Id وKeyId
+  async refundPayment(creds: SkipCashCredentials, paymentId: string): Promise<{ ok: true; refundId: string | null } | { ok: false; error: string }> {
+    if (!creds.keyId || !creds.secretKey) return { ok: false, error: "SkipCash is not connected yet." };
+    try {
+      const res = await fetch(`${creds.baseUrl}/api/v1/payments/refund`, {
+        method: "POST",
+        headers: { Authorization: hmacBase64(`Id=${paymentId},KeyId=${creds.keyId}`, creds.secretKey), "Content-Type": "application/json" },
+        body: JSON.stringify({ id: paymentId, keyId: creds.keyId }),
+        signal: AbortSignal.timeout(this.timeoutMs),
+      });
+      const data: any = await res.json().catch(() => null);
+      if (!res.ok || !data || data.hasError || data.hasValidationError) return { ok: false, error: errorText(data, res.status) };
+      const id = data.resultObj?.refundId ?? data.resultObj?.id;
+      return { ok: true, refundId: id ? String(id) : null };
+    } catch (err) {
+      return { ok: false, error: `Could not reach SkipCash: ${(err as Error).message}` };
     }
   }
 

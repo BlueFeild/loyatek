@@ -38,7 +38,11 @@ publicSkipCashWebhookRouter.post("/", async (req, res) => {
   const paymentId = paymentIdOf(p);
   if (!paymentId || Number(p.StatusId) !== SKIPCASH_STATUS.PAID) return res.json({ ok: true, ignored: true });
   const order = await prisma.subscriptionOrder.findUnique({ where: { skipcashPaymentId: paymentId }, select: { id: true } });
-  if (!order) return res.json({ ok: true, ignored: true });
+  if (!order) {
+    // مش طلب اشتراك: ممكن تكون إضافة بطاقة
+    const handled = await container.cardChecks.handlePayment(paymentId).catch((err) => (console.warn(`[skipcash-webhook] card check ${paymentId}: ${(err as Error).message}`), false));
+    return res.json(handled ? { ok: true } : { ok: true, ignored: true });
+  }
   try {
     const r = await syncOrderPayment(order.id);
     res.json({ ok: true, status: r.status });

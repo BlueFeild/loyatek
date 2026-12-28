@@ -118,6 +118,7 @@ model Tenant {
   catalogOrders         CatalogOrder[]
   subscriptionOrders    SubscriptionOrder[]
   savedCards SavedCard[]
+  cardChecks CardCheck[]
   agencyAssignments     AgencyAssignment[]
   companyMemberships    CompanyMembership[]
   opsTasks              OpsTask[]
@@ -4018,4 +4019,24 @@ model SavedCard {
 
   @@unique([tenantId, tokenHash])
   @@map("saved_cards")
+}
+
+// "أضف بطاقة" من غير شراء: مبلغ تأكيد بيرجع تلقائي. PENDING | PAID | REFUNDING | REFUNDED | REFUND_FAILED
+model CardCheck {
+  id                String   @id @default(uuid())
+  tenantId          String
+  tenant            Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  amount            Decimal  @db.Decimal(18, 6)
+  status            String   @default("PENDING")
+  cardSaved         Boolean  @default(false)
+  skipcashPaymentId String?  @unique
+  refundId          String?
+  refundTries       Int      @default(0)
+  refundError       String?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @default(now()) @updatedAt
+
+  @@index([tenantId, createdAt])
+  @@index([status, createdAt])
+  @@map("card_checks")
 }

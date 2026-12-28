@@ -90,6 +90,8 @@ import { PrismaWaLoginStore } from "../modules/wa-login/wa-login.repository";
 import { MetaOtpSender } from "../modules/wa-login/wa-login.gateway";
 import { HttpSkipCashApi } from "../modules/payments/skipcash.gateway";
 import { PrismaSkipCashCredentialStore, SkipCashService, platformSkipCashCredentials } from "../modules/payments/skipcash.service";
+import { notifySuperAdmins } from "../modules/notifications/notifications.service";
+import { CardCheckService, PrismaCardCheckStore } from "../modules/payments/card-check.service";
 import { PrismaSavedCardStore, SavedCardService } from "../modules/payments/saved-cards.service";
 
 // المكان الوحيد اللي بيقرر "مين بيكلم مين" (Composition Root).
@@ -170,6 +172,9 @@ const seats = new SeatBookingService(seatRepository, new TenantSeatPayments(), n
 
 const storeAgent = new StoreAgentService(new StoreRepository(prisma), new StoreCatalogRepository(prisma));
 
+const skipcash = new SkipCashService(new HttpSkipCashApi(), new PrismaSkipCashCredentialStore(prisma), publicApiBaseUrl);
+const savedCards = new SavedCardService(new PrismaSavedCardStore(prisma), new HttpSkipCashApi(), () => platformSkipCashCredentials());
+
 export const container = {
   creditService,
   creditUsage: new CreditUsageService(new PrismaUsageStore(prisma)),
@@ -229,6 +234,14 @@ export const container = {
   ticketManage: new TicketManageService(seatRepository, seatSettings, (tenantId, eventId) => seats.notifyWaitlist(tenantId, eventId)),
   ticketsAdmin: new TicketsAdminService(seatRepository, seats, seatSettings, new TenantSeatPayments()),
   // بوابة الدفع SkipCash (اشتراكات المنصة + حسابات التجار) - المفاتيح من Railway / متشفّرة في الداتابيز
-  skipcash: new SkipCashService(new HttpSkipCashApi(), new PrismaSkipCashCredentialStore(prisma), publicApiBaseUrl),
-  savedCards: new SavedCardService(new PrismaSavedCardStore(prisma), new HttpSkipCashApi(), () => platformSkipCashCredentials()),
+  skipcash,
+  savedCards,
+  cardChecks: new CardCheckService(new PrismaCardCheckStore(prisma), skipcash, new HttpSkipCashApi(), savedCards, (row, error) =>
+    notifySuperAdmins({
+      type: "SUBSCRIPTION_ACTIVATED",
+      title: "A card check wasn't refunded",
+      body: `${Number(row.amount)} QAR taken to verify a card couldn't be returned automatically (SkipCash payment ${row.skipcashPaymentId}): ${error}. Please refund it from the SkipCash portal.`,
+      link: "/super-admin?tab=payments",
+    })
+  ),
 };

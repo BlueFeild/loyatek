@@ -141,6 +141,9 @@ describe("payment methods list", () => {
 class FakeApi implements SkipCashApi {
   created: SkipCashCreateInput[] = [];
   payment = { id: "pay-1", statusId: 2, amount: 50, currency: "QAR", transactionId: "order1", visaId: "v", payUrl: null as string | null, tokenId: null as string | null };
+  async refundPayment() {
+    return { ok: true as const, refundId: null };
+  }
   async getCardDetails() {
     return null;
   }
