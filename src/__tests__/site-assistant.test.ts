@@ -1,8 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildSiteSystemPrompt, SERVICES_KB } from "../modules/site-assistant/site-assistant.knowledge";
-import { FakeSiteAssistant, makeSiteAssistantModel } from "../modules/site-assistant/site-assistant.models";
+import { FakeSiteAssistant, FallbackSiteAssistant, makeSiteAssistantModel, OpenAiSiteAssistant } from "../modules/site-assistant/site-assistant.models";
 import { SiteAssistantService } from "../modules/site-assistant/site-assistant.service";
 import { chatRequestSchema, cleanAnswer, SERVICE_PAGES, type SiteFacts } from "../modules/site-assistant/site-assistant.types";
+import { ServiceUnavailableError } from "../core/errors";
 import { ALL_MODULES } from "../utils/modules";
 
 const facts = (over: Partial<SiteFacts> = {}): SiteFacts => ({
@@ -113,5 +114,35 @@ describe("site assistant service", () => {
   it("picks the provider like the writer", () => {
     expect(makeSiteAssistantModel({ AI_PROVIDER: "fake" })?.model).toBe("fake");
     expect(makeSiteAssistantModel({})).toBeNull();
+  });
+});
+
+describe("site assistant backup provider", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  });
+
+  it("uses OpenAI as the backup when its key exists, and alone when it is the only key", () => {
+    vi.stubEnv("GEMINI_API_KEY", "g");
+    expect(makeSiteAssistantModel({ GEMINI_API_KEY: "g", OPENAI_API_KEY: "o" })).toBeInstanceOf(FallbackSiteAssistant);
+    expect(makeSiteAssistantModel({ GEMINI_API_KEY: "g" })).not.toBeInstanceOf(FallbackSiteAssistant);
+    expect(makeSiteAssistantModel({ OPENAI_API_KEY: "o" })).toBeInstanceOf(OpenAiSiteAssistant);
+  });
+
+  it("still answers the visitor from OpenAI when the main provider has no balance, keeping the chat history", async () => {
+    vi.stubEnv("OPENAI_API_KEY", "test-key");
+    let body: any;
+    vi.stubGlobal("fetch", async (_url: string, init: any) => {
+      body = JSON.parse(init.body);
+      return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ reply: "Booking is QAR 199.", suggestions: [], links: [{ path: "/pricing", label: "Pricing" }] }) } }] }), { status: 200 });
+    });
+    const main = new FakeSiteAssistant();
+    main.failNext = new ServiceUnavailableError("This AI tool is paused for now");
+    const service = new SiteAssistantService(new FallbackSiteAssistant(main, new OpenAiSiteAssistant()), { facts: async () => facts() });
+    const res = await service.chat({ messages: [{ role: "user", content: "Hi" }, { role: "assistant", content: "Hello" }, { role: "user", content: "Price of booking?" }], lang: "en" }, "QA");
+    expect(res.fallback).toBe(false);
+    expect(res.reply).toContain("199");
+    expect(body.messages.map((m: any) => m.role)).toEqual(["system", "user", "assistant", "user"]);
   });
 });

@@ -4,6 +4,8 @@ import { ServiceUnavailableError } from "../../core/errors";
 import { anthropicModel, responseText, translateAnthropicError } from "../ai/anthropic-shared";
 import { defaultGeminiClient, geminiTextModels, withModelFallback } from "../ai/gemini-client";
 import { translateGeminiError } from "../ai/gemini-errors";
+import { shouldFallBack } from "../ai/ai-fallback";
+import { openaiJson, openaiTextModel } from "../ai/openai-providers";
 import { parseStructured, UNEXPECTED_AI_ANSWER } from "../ai/structured-output";
 import { cleanAnswer, SITE_ANSWER_JSON_SCHEMA, SITE_ASSISTANT_LIMITS, siteAnswerSchema, type SiteAnswer, type SiteAssistantInput, type SiteAssistantModel } from "./site-assistant.types";
 
@@ -76,6 +78,43 @@ export class AnthropicSiteAssistant implements SiteAssistantModel {
   }
 }
 
+// OpenAI: نفس الأسئلة ونفس شكل الرد
+export class OpenAiSiteAssistant implements SiteAssistantModel {
+  readonly model = openaiTextModel();
+
+  async reply(input: SiteAssistantInput): Promise<SiteAnswer> {
+    const text = await openaiJson({
+      system: input.system,
+      history: input.messages.slice(0, -1),
+      user: input.messages[input.messages.length - 1].content,
+      schema: SITE_ANSWER_JSON_SCHEMA,
+      name: "site_answer",
+      what: "site-assistant",
+      model: this.model,
+      timeoutMs: SITE_ASSISTANT_LIMITS.timeoutMs,
+    });
+    return finish(text);
+  }
+}
+
+// الأساسي وقع (رصيد خلص / زحمة / عطل) ← البديل يرد، عشان الزائر مايشوفش "لا أستطيع الرد"
+export class FallbackSiteAssistant implements SiteAssistantModel {
+  readonly model: string;
+  constructor(private readonly main: SiteAssistantModel, private readonly spare: SiteAssistantModel) {
+    this.model = main.model;
+  }
+
+  async reply(input: SiteAssistantInput): Promise<SiteAnswer> {
+    try {
+      return await this.main.reply(input);
+    } catch (err) {
+      if (!shouldFallBack(err)) throw err;
+      console.warn("[ai-fallback] site-assistant: primary failed, trying the backup provider");
+      return this.spare.reply(input);
+    }
+  }
+}
+
 // للتجارب (AI_PROVIDER=fake): رد ثابت فيه أيام التجربة وسعر الحجز من الـ prompt (عشان نتأكد إنهم لايف)
 export class FakeSiteAssistant implements SiteAssistantModel {
   readonly model = "fake";
@@ -101,14 +140,16 @@ export class FakeSiteAssistant implements SiteAssistantModel {
   }
 }
 
-// نفس اختيار المزوّد بتاع الكاتب: AI_PROVIDER = anthropic | gemini | fake، وإلا Claude لو مفتاحه موجود، وإلا Gemini
+// نفس اختيار المزوّد بتاع الكاتب: AI_PROVIDER = anthropic | gemini | openai | fake، وإلا Claude ثم Gemini ثم OpenAI حسب المفاتيح.
+// والبديل: OpenAI (أو Gemini لو OpenAI هو الأساسي)
 export function makeSiteAssistantModel(env: NodeJS.ProcessEnv = process.env): SiteAssistantModel | null {
   const provider = (env.AI_PROVIDER ?? "").trim().toLowerCase();
   if (provider === "fake") return new FakeSiteAssistant();
-  const hasClaude = Boolean(env.ANTHROPIC_API_KEY?.trim());
-  const hasGemini = Boolean(env.GEMINI_API_KEY?.trim());
-  const pick = provider === "anthropic" ? (hasClaude ? "anthropic" : null) : provider === "gemini" ? (hasGemini ? "gemini" : null) : hasClaude ? "anthropic" : hasGemini ? "gemini" : null;
-  if (pick === "anthropic") return new AnthropicSiteAssistant();
-  if (pick === "gemini") return new GeminiSiteAssistant();
-  return null;
+  const has = { anthropic: Boolean(env.ANTHROPIC_API_KEY?.trim()), gemini: Boolean(env.GEMINI_API_KEY?.trim()), openai: Boolean(env.OPENAI_API_KEY?.trim()) };
+  type Id = keyof typeof has;
+  const make = (id: Id): SiteAssistantModel => (id === "anthropic" ? new AnthropicSiteAssistant() : id === "gemini" ? new GeminiSiteAssistant() : new OpenAiSiteAssistant());
+  const main: Id | undefined = provider in has ? (has[provider as Id] ? (provider as Id) : undefined) : (["anthropic", "gemini", "openai"] as Id[]).find((id) => has[id]);
+  if (!main) return null;
+  const spare: Id = main === "openai" ? "gemini" : "openai";
+  return has[spare] ? new FallbackSiteAssistant(make(main), make(spare)) : make(main);
 }

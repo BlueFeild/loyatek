@@ -75,16 +75,17 @@ async function call(path: string, init: RequestInit, timeoutMs: number, what: st
 type UserContent = string | ({ type: "text"; text: string } | { type: "image_url"; image_url: { url: string } })[];
 
 // طلب نص بشكل JSON ثابت (نفس الـ schema اللي بنديها لـ Gemini/Claude)
-export async function openaiJson(opts: { system: string; user: UserContent; schema: object; name: string; what: string; model?: string }): Promise<string> {
+export async function openaiJson(opts: { system: string; user: UserContent; schema: object; name: string; what: string; model?: string; history?: { role: "user" | "assistant"; content: string }[]; timeoutMs?: number }): Promise<string> {
   const body = {
     model: opts.model ?? openaiTextModel(),
     messages: [
       { role: "system", content: opts.system },
+      ...(opts.history ?? []),
       { role: "user", content: opts.user },
     ],
     response_format: { type: "json_schema", json_schema: { name: opts.name, schema: opts.schema, strict: false } },
   };
-  const data = await call("/v1/chat/completions", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }, TEXT_TIMEOUT_MS, opts.what);
+  const data = await call("/v1/chat/completions", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }, opts.timeoutMs ?? TEXT_TIMEOUT_MS, opts.what);
   const choice = data?.choices?.[0];
   if (choice?.message?.refusal) throw new AppError(422, "AI_REFUSED", "The AI couldn't write this one — please rephrase it.");
   const content = choice?.message?.content;
