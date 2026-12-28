@@ -1,4 +1,8 @@
-import { Router, type RequestHandler } from "express";
+import { Router, type Request, type RequestHandler } from "express";
+import { savedCardsRouter } from "../payments/saved-cards.routes";
+import { container } from "../../core/container";
+import { AppError } from "../../core/errors";
+import { isManageSession } from "../../utils/jwt";
 import { envNumber, SlidingWindowLimiter } from "../../utils/rate-limit";
 import { z } from "zod";
 import { prisma } from "../../config/db";
@@ -23,6 +27,7 @@ function orderMoney(amount: number, pricing: { currency: string; usdRate: number
 const MODULE_IDS = ALL_MODULES;
 
 export const checkoutRouter = Router();
+checkoutRouter.use("/cards", savedCardsRouter);
 
 checkoutRouter.use(requireAuth);
 
@@ -35,6 +40,13 @@ const limitOrders: RequestHandler = (req, res, next) => {
   next();
 };
 
+// بطاقة محفوظة للشركة نفسها بس (بيتأكد قبل ما الطلب يتعمل)
+async function savedCardToken(req: Request, provider: string, cardId?: string) {
+  if (!cardId || provider !== "SKIPCASH") return undefined;
+  if (isManageSession(req.auth!)) throw new AppError(403, "NOT_ALLOWED", "Only the company itself can pay with its saved cards.");
+  return container.savedCards.tokenFor(req.auth!.tenantId, cardId);
+}
+
 const createOrderSchema = z.object({
   // أسماء قديمة (ads / audit) بتتحوّل لـ social
   selectedModules: z.array(z.string()).transform(normalizeModules).pipe(z.array(z.enum(ALL_MODULES)).min(1)),
@@ -43,6 +55,7 @@ const createOrderSchema = z.object({
   country: z.string().regex(/^[A-Za-z]{2}$/).optional(),
   // تليفون اللي بيدفع - SkipCash بيطلبه (مش بيتخزن عندنا)
   phone: z.string().trim().max(30).optional(),
+  savedCardId: z.string().uuid().optional(),
 });
 
 // البوابة المستخدمة دلوقتي (الصفحة بتعرض الاسم الصح وبتطلب التليفون لو SkipCash)
@@ -108,10 +121,11 @@ checkoutRouter.post("/orders", requireRole("OWNER", "ADMIN"), limitOrders, async
   const feeShare = quote.fee > 0 && raw.amount > 0 ? Math.round(quote.fee * (Number(money.amount) / raw.amount) * 1000) / 1000 : null;
   if (selectedModules.includes("sms")) await fixSmsHome(tenant.id, pricing.country);
 
+  const cardToken = await savedCardToken(req, provider, parsed.data.savedCardId);
   const order = await prisma.subscriptionOrder.create({
     data: { tenantId: tenant.id, selectedModules, billingCycle, ...money, ...(feeShare !== null ? { companyFeeAmount: feeShare } : {}), country: pricing.country, paymentProvider: provider },
   });
-  const started = await startSubscriptionPayment(order, { userId: req.auth!.userId, phone });
+  const started = await startSubscriptionPayment(order, { userId: req.auth!.userId, phone, cardToken });
   res.status(started.paymentUrl ? 201 : 200).json(started);
 });
 
@@ -124,6 +138,7 @@ const createExtraCompanyOrderSchema = z.object({
   billingCycle: z.enum(["monthly", "yearly"]).default("monthly"),
   country: z.string().regex(/^[A-Za-z]{2}$/).optional(),
   phone: z.string().trim().max(30).optional(),
+  savedCardId: z.string().uuid().optional(),
 });
 
 // طلب شراء شركة إضافية لنفس المالك - بيعدّي بنفس خط الدفع الحقيقي
@@ -148,6 +163,7 @@ checkoutRouter.post("/extra-company-orders", requireRole("OWNER"), limitOrders, 
   const tenant = await prisma.tenant.findUnique({ where: { id: req.auth!.tenantId } });
   if (!tenant) return res.status(404).json({ error: "Tenant not found" });
 
+  const cardToken = await savedCardToken(req, provider, parsed.data.savedCardId);
   const order = await prisma.subscriptionOrder.create({
     data: {
       tenantId: tenant.id,
@@ -161,7 +177,7 @@ checkoutRouter.post("/extra-company-orders", requireRole("OWNER"), limitOrders, 
       paymentProvider: provider,
     },
   });
-  const started = await startSubscriptionPayment(order, { userId: req.auth!.userId, phone });
+  const started = await startSubscriptionPayment(order, { userId: req.auth!.userId, phone, cardToken });
   res.status(started.paymentUrl ? 201 : 200).json(started);
 });
 
@@ -173,6 +189,7 @@ const smsPackOrderSchema = z.object({
   messages: z.number().int().min(SMS_CUSTOM_PACK.min).max(SMS_CUSTOM_PACK.max).optional(),
   country: z.string().regex(/^[A-Za-z]{2}$/).optional(),
   phone: z.string().trim().max(30).optional(),
+  savedCardId: z.string().uuid().optional(),
 });
 checkoutRouter.post("/sms-pack-orders", requireRole("OWNER", "ADMIN"), limitOrders, async (req, res) => {
   const parsed = smsPackOrderSchema.safeParse(req.body);
@@ -192,6 +209,7 @@ checkoutRouter.post("/sms-pack-orders", requireRole("OWNER", "ADMIN"), limitOrde
   const pack = packId ? findPack(pricing.packs, packId) : pricing.custom;
   if (!pack) return res.status(400).json(gone);
   const money = await moneyForProvider({ ...orderMoney(pack.price, pricing), amountUsd: pack.priceUsd }, provider);
+  const cardToken = await savedCardToken(req, provider, parsed.data.savedCardId);
   const order = await prisma.subscriptionOrder.create({
     data: {
       tenantId: tenant.id,
@@ -205,7 +223,7 @@ checkoutRouter.post("/sms-pack-orders", requireRole("OWNER", "ADMIN"), limitOrde
       paymentProvider: provider,
     },
   });
-  const started = await startSubscriptionPayment(order, { userId: req.auth!.userId, phone });
+  const started = await startSubscriptionPayment(order, { userId: req.auth!.userId, phone, cardToken });
   res.status(started.paymentUrl ? 201 : 200).json(started);
 });
 
@@ -215,6 +233,7 @@ const aiCreditOrderSchema = z.object({
   packId: z.string().trim().min(1).max(20),
   country: z.string().regex(/^[A-Za-z]{2}$/).optional(),
   phone: z.string().trim().max(30).optional(),
+  savedCardId: z.string().uuid().optional(),
 });
 checkoutRouter.post("/ai-credit-orders", requireRole("OWNER", "ADMIN"), limitOrders, async (req, res) => {
   const parsed = aiCreditOrderSchema.safeParse(req.body);
@@ -230,6 +249,7 @@ checkoutRouter.post("/ai-credit-orders", requireRole("OWNER", "ADMIN"), limitOrd
   const pack = pricing.packs.find((x) => x.id === String(packId).toLowerCase());
   if (!pack) return res.status(400).json({ error: "This pack isn't available anymore — please refresh the page.", code: "UNKNOWN_PACK" });
   const money = await moneyForProvider({ ...orderMoney(pack.price, pricing), amountUsd: pack.priceUsd }, provider);
+  const cardToken = await savedCardToken(req, provider, parsed.data.savedCardId);
   const order = await prisma.subscriptionOrder.create({
     data: {
       tenantId: tenant.id,
@@ -243,7 +263,7 @@ checkoutRouter.post("/ai-credit-orders", requireRole("OWNER", "ADMIN"), limitOrd
       paymentProvider: provider,
     },
   });
-  const started = await startSubscriptionPayment(order, { userId: req.auth!.userId, phone });
+  const started = await startSubscriptionPayment(order, { userId: req.auth!.userId, phone, cardToken });
   res.status(started.paymentUrl ? 201 : 200).json(started);
 });
 

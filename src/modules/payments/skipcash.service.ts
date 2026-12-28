@@ -181,6 +181,7 @@ export interface StartPaymentInput {
   webhookUrl: string;
   subject?: string;
   custom1?: string;
+  tokenId?: string; // بطاقة محفوظة
 }
 
 export type StartResult = { ok: true; paymentId: string; payUrl: string } | { ok: false; error: string };
@@ -264,6 +265,7 @@ export class SkipCashService {
       returnUrl: input.returnUrl,
       webhookUrl: input.webhookUrl,
       subject: input.subject,
+      tokenId: input.tokenId,
     });
     return r.ok ? { ok: true, paymentId: r.id, payUrl: r.payUrl } : r;
   }

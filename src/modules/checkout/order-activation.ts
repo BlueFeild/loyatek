@@ -220,6 +220,8 @@ async function syncSkipCashOrder(order: NonNullable<Awaited<ReturnType<typeof pr
     return { status: order.status, gateway: check.problem };
   }
   if (!check.paid) return { status: order.status, gateway: label };
+  // العميل اختار يحفظ بطاقته في صفحة SkipCash - من غير ما نأخّر التفعيل
+  void container.savedCards.capture(order.tenantId, check.payment.tokenId).catch((err) => console.warn(`[checkout] saving the card of order ${order.id} failed: ${(err as Error).message}`));
   if (order.status === "CANCELLED") {
     await recordPaidAfterCancel(order, { skipcashVisaId: null }, { skipcashVisaId: check.payment.visaId || "paid" });
     return { status: order.status, gateway: PAID_AFTER_CANCEL };

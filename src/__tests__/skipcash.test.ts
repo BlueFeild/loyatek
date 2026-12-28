@@ -140,7 +140,10 @@ describe("payment methods list", () => {
 // SkipCash وهمي للاختبار
 class FakeApi implements SkipCashApi {
   created: SkipCashCreateInput[] = [];
-  payment = { id: "pay-1", statusId: 2, amount: 50, currency: "QAR", transactionId: "order1", visaId: "v", payUrl: null as string | null };
+  payment = { id: "pay-1", statusId: 2, amount: 50, currency: "QAR", transactionId: "order1", visaId: "v", payUrl: null as string | null, tokenId: null as string | null };
+  async getCardDetails() {
+    return null;
+  }
   async createPayment(_c: SkipCashCredentials, input: SkipCashCreateInput) {
     this.created.push(input);
     return { ok: true as const, id: "pay-1", payUrl: "https://pay.example/pay-1" };

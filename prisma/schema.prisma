@@ -117,6 +117,7 @@ model Tenant {
   menuItems             MenuItem[]
   catalogOrders         CatalogOrder[]
   subscriptionOrders    SubscriptionOrder[]
+  savedCards SavedCard[]
   agencyAssignments     AgencyAssignment[]
   companyMemberships    CompanyMembership[]
   opsTasks              OpsTask[]
@@ -4000,4 +4001,21 @@ model SmsOtpCode {
 
   @@index([tenantId, phone, createdAt])
   @@map("sms_otp_codes")
+}
+
+// بطاقة محفوظة لدفع اشتراك المنصة: رمز SkipCash متشفّر + آخر 4 أرقام للعرض (رقم البطاقة مابيوصلناش)
+model SavedCard {
+  id        String   @id @default(uuid())
+  tenantId  String
+  tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  token     String
+  tokenHash String
+  brand     String?
+  last4     String?
+  expiry    String?
+  isDefault Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@unique([tenantId, tokenHash])
+  @@map("saved_cards")
 }

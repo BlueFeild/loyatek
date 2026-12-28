@@ -25,6 +25,14 @@ export interface SkipCashCreateInput {
   returnUrl: string;
   webhookUrl?: string;
   subject?: string;
+  // رمز بطاقة محفوظة: body بس، مش جزء من التوقيع (doc/tokenization)
+  tokenId?: string;
+}
+
+export interface SkipCashCardDetails {
+  brand: string | null;
+  last4: string | null;
+  expiry: string | null;
 }
 
 export interface SkipCashPaymentInfo {
@@ -35,6 +43,8 @@ export interface SkipCashPaymentInfo {
   transactionId: string | null;
   visaId: string | null;
   payUrl: string | null;
+  // العميل علّم "Save Card" في صفحة SkipCash
+  tokenId: string | null;
 }
 
 export type SkipCashCreateResult = { ok: true; id: string; payUrl: string } | { ok: false; error: string };
@@ -45,6 +55,7 @@ export type SkipCashGetResult = { ok: true; payment: SkipCashPaymentInfo } | { o
 export interface SkipCashApi {
   createPayment(creds: SkipCashCredentials, input: SkipCashCreateInput): Promise<SkipCashCreateResult>;
   getPayment(creds: SkipCashCredentials, paymentId: string): Promise<SkipCashGetResult>;
+  getCardDetails(creds: SkipCashCredentials, tokenId: string): Promise<SkipCashCardDetails | null>;
 }
 
 export const SKIPCASH_STATUS = { NEW: 0, PENDING: 1, PAID: 2, CANCELED: 3, FAILED: 4, REJECTED: 5, REFUNDED: 6, PENDING_REFUND: 7, REFUND_FAILED: 8, STARTED: 12 } as const;
@@ -53,6 +64,18 @@ function errorText(data: any, status: number): string {
   const v = data?.validationErrors;
   const validation = Array.isArray(v) ? v.map((e: any) => e?.errorMessage ?? e?.message ?? JSON.stringify(e)).join(", ") : v && typeof v === "object" ? Object.values(v).flat().join(", ") : "";
   return String(validation || data?.errorMessage || data?.error || `SkipCash answered HTTP ${status}`).slice(0, 300);
+}
+
+// من غير بطاقة محفوظة SkipCash بترجّع null أو "NA"
+const TOKEN_RE = /^[A-Za-z0-9-]{8,100}$/;
+function cleanTokenId(v: unknown): string | null {
+  return typeof v === "string" && TOKEN_RE.test(v) && !/^[0-]+$/.test(v) ? v : null;
+}
+
+export function toCardDetails(r: any): SkipCashCardDetails {
+  const digits = String(r?.cardNumber ?? "").replace(/\D/g, "").slice(-4);
+  const type = Number(r?.cardType);
+  return { brand: type === 1 ? "Visa" : type === 2 ? "Mastercard" : null, last4: digits.length === 4 ? digits : null, expiry: r?.cardExpiry ? String(r.cardExpiry).slice(0, 10) : null };
 }
 
 export function toPaymentInfo(r: any): SkipCashPaymentInfo {
@@ -64,6 +87,7 @@ export function toPaymentInfo(r: any): SkipCashPaymentInfo {
     transactionId: r?.transactionId != null && r.transactionId !== "" ? String(r.transactionId) : null,
     visaId: r?.visaId != null && r.visaId !== "" ? String(r.visaId) : null,
     payUrl: r?.payUrl ? String(r.payUrl) : null,
+    tokenId: cleanTokenId(r?.tokenId ?? r?.TokenId),
   };
 }
 
@@ -88,6 +112,7 @@ export class HttpSkipCashApi implements SkipCashApi {
     for (const [k, v] of Object.entries(signed)) if (v !== undefined && v !== "") body[k] = v;
     body.ReturnUrl = input.returnUrl;
     if (input.webhookUrl) body.WebhookUrl = input.webhookUrl;
+    if (input.tokenId) body.TokenId = input.tokenId;
     if (input.subject) body.Subject = input.subject.slice(0, 100);
     try {
       const res = await fetch(`${creds.baseUrl}/api/v1/payments`, {
@@ -121,5 +146,21 @@ export class HttpSkipCashApi implements SkipCashApi {
     } catch (err) {
       return { ok: false, error: `Could not reach SkipCash: ${(err as Error).message}`, noAnswer: true };
     }
+  }
+
+  // نوع البطاقة وآخر 4 أرقام للعرض. المستند كاتب المسار من غير عنوان كامل، فبنجرّب الشكلين
+  async getCardDetails(creds: SkipCashCredentials, tokenId: string): Promise<SkipCashCardDetails | null> {
+    if (!creds.clientId || !TOKEN_RE.test(tokenId)) return null;
+    for (const prefix of ["", "/api/v1"]) {
+      try {
+        const res = await fetch(`${creds.baseUrl}${prefix}/token/cardDetails/${tokenId}`, { headers: { Authorization: creds.clientId }, signal: AbortSignal.timeout(4000) });
+        const data: any = res.ok ? await res.json().catch(() => null) : null;
+        const row = Array.isArray(data?.resultObj) ? data.resultObj[0] : data?.resultObj;
+        if (row?.cardNumber) return toCardDetails(row);
+      } catch {
+        // للعرض بس - البطاقة بتتحفظ من غيرها
+      }
+    }
+    return null;
   }
 }

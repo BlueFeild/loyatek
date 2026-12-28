@@ -89,7 +89,8 @@ import { WaLoginService } from "../modules/wa-login/wa-login.service";
 import { PrismaWaLoginStore } from "../modules/wa-login/wa-login.repository";
 import { MetaOtpSender } from "../modules/wa-login/wa-login.gateway";
 import { HttpSkipCashApi } from "../modules/payments/skipcash.gateway";
-import { PrismaSkipCashCredentialStore, SkipCashService } from "../modules/payments/skipcash.service";
+import { PrismaSkipCashCredentialStore, SkipCashService, platformSkipCashCredentials } from "../modules/payments/skipcash.service";
+import { PrismaSavedCardStore, SavedCardService } from "../modules/payments/saved-cards.service";
 
 // المكان الوحيد اللي بيقرر "مين بيكلم مين" (Composition Root).
 // الخدمات بتاخد اللي محتاجاه من برّه، فسهل نغيّر مزوّد أو نختبر بنسخة وهمية
@@ -229,4 +230,5 @@ export const container = {
   ticketsAdmin: new TicketsAdminService(seatRepository, seats, seatSettings, new TenantSeatPayments()),
   // بوابة الدفع SkipCash (اشتراكات المنصة + حسابات التجار) - المفاتيح من Railway / متشفّرة في الداتابيز
   skipcash: new SkipCashService(new HttpSkipCashApi(), new PrismaSkipCashCredentialStore(prisma), publicApiBaseUrl),
+  savedCards: new SavedCardService(new PrismaSavedCardStore(prisma), new HttpSkipCashApi(), () => platformSkipCashCredentials()),
 };

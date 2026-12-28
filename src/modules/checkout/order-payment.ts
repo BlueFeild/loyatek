@@ -33,7 +33,7 @@ export function validCheckoutPhone(phone: string | undefined) {
 
 type OrderRow = Awaited<ReturnType<typeof prisma.subscriptionOrder.create>>;
 
-export async function startSubscriptionPayment(order: OrderRow, payer: { userId: string; phone?: string }) {
+export async function startSubscriptionPayment(order: OrderRow, payer: { userId: string; phone?: string; cardToken?: string }) {
   const frontendBase = process.env.FRONTEND_BASE_URL || "http://localhost:5173";
   const returnUrl = `${frontendBase}/checkout/success?orderId=${order.id}`;
 
@@ -41,14 +41,18 @@ export async function startSubscriptionPayment(order: OrderRow, payer: { userId:
     const skipcash = container.skipcash;
     if (!skipcash.platformReady()) return { order, paymentUrl: null, paymentError: "Online payment isn't switched on yet." };
     const user = await prisma.user.findUnique({ where: { id: payer.userId }, select: { name: true, email: true } });
-    const r = await skipcash.start(skipcash.platformCredentials(), {
+    const payment = {
       amountQar: Number(order.amount),
       reference: order.id,
       customer: { name: user?.name, email: user?.email, phone: payer.phone },
       returnUrl,
       webhookUrl: skipcash.platformWebhookUrl(),
       subject: "BlueField subscription",
-    });
+    };
+    const creds = skipcash.platformCredentials();
+    let r = await skipcash.start(creds, { ...payment, tokenId: payer.cardToken });
+    // البطاقة المحفوظة اترفضت (انتهت مثلًا): نفتح صفحة الدفع العادية بدل ما العميل يقف
+    if (!r.ok && payer.cardToken) r = await skipcash.start(creds, payment);
     if (!r.ok) return { order, paymentUrl: null, paymentError: r.error };
     const updated = await prisma.subscriptionOrder.update({ where: { id: order.id }, data: { skipcashPaymentId: r.paymentId, skipcashPaymentUrl: r.payUrl } });
     return { order: updated, paymentUrl: r.payUrl, paymentError: null };
