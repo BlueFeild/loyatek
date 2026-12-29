@@ -6,7 +6,7 @@ import { getOrCreateWalletSettings } from "../wallet.service";
 export type PassCustomer = { id: string; tenantId: string; name: string; balance: number; memberCode: string; createdAt: Date; displayCode?: string | null; lifetimePoints?: number; manualTierId?: string | null };
 export type PassData = {
   tenant: { name: string; slug: string };
-  settings: { engine: string; stampCount: number; rewardText: string; themeColor: string; termsText: string; waTemplateLang: string; logoDataUrl: string | null; updatedAt: Date; studio?: unknown; centerLabel?: string; centerRingColor?: string };
+  settings: { engine: string; stampCount: number; rewardText: string; themeColor: string; termsText: string; waTemplateLang: string; logoDataUrl: string | null; updatedAt: Date; studio?: unknown; centerLabel?: string; centerRingColor?: string; stampGlyph?: string; stampIconImages?: unknown; centerIconDataUrl?: string | null };
   rewardsAvailable: number;
 };
 

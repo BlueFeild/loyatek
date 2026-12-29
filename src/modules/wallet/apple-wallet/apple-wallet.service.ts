@@ -1,13 +1,14 @@
 // منطق Apple Wallet: تجهيز الكارت + خدمة الويب اللي الآيفون بيكلمها (تسجيل / تحديث) + إشعار التحديث.
 // بيعتمد على interfaces بس (store / packager / pusher) - التوصيل في apple-wallet.wiring.ts.
-import { buildApplePassContent } from "./apple-pass.builder";
+import { buildApplePassContent, passColors } from "./apple-pass.builder";
 import { applePassAuthToken, checkApplePassAuth } from "./apple-wallet.auth";
 import type { AppleWalletConfig } from "./apple-wallet.config";
 import type { PassImages, PassPackager } from "./apple-pass.packager";
 import type { PassPusher } from "./apns.pusher";
-import type { AppleWalletStore, PassCustomer } from "./apple-wallet.repository";
+import type { AppleWalletStore, PassCustomer, PassData } from "./apple-wallet.repository";
+import { logoPngs, stripPngs, type StampArt, type StripInput } from "./apple-pass.art";
 import { solidColorPng } from "../png";
-import { balanceLabel, studioOf, tierStatus, unitLabel } from "../wallet-studio";
+import { balanceLabel, studioOf, tierStatus, unitLabel, type WalletStudio } from "../wallet-studio";
 
 export type AppleWalletDeps = {
   config: () => AppleWalletConfig | null;
@@ -22,6 +23,23 @@ function pngFromDataUrl(dataUrl: string | null): Buffer | null {
   const m = dataUrl ? /^data:image\/png;base64,(.+)$/s.exec(dataUrl) : null;
   return m ? Buffer.from(m[1], "base64") : null;
 }
+
+type Settings = PassData["settings"];
+
+// نفس قاعدة الاستوديو: رموز مفصولة بمسافة، أو img:<id> من الصور المرفوعة
+export function stampArt(s: Pick<Settings, "stampGlyph" | "stampIconImages">): StampArt[] {
+  const images = Array.isArray(s.stampIconImages) ? (s.stampIconImages as { id?: string; dataUrl?: string }[]) : [];
+  return (s.stampGlyph ?? "").split(/\s+/).filter(Boolean).slice(0, 6).flatMap((token): StampArt[] => {
+    if (!token.startsWith("img:")) return [{ kind: "glyph", glyph: token }];
+    const dataUrl = images.find((i) => i?.id === token.slice(4))?.dataUrl;
+    return dataUrl ? [{ kind: "image", dataUrl }] : [];
+  });
+}
+
+const ART = {
+  en: { gift: (n: number, r: string) => `Collect ${n} to get: ${r}`, ready: (r: string) => `Your gift is ready: ${r}`, benefits: "Benefits" },
+  ar: { gift: (n: number, r: string) => `اجمع ${n} من الأختام لتحصل على: ${r}`, ready: (r: string) => `مكافأتك جاهزة: ${r}`, benefits: "المزايا" },
+};
 
 // Apple بيبعت التاريخ في الهيدر بالثانية - بنقارن بالثانية
 const sec = (d: Date) => Math.floor(d.getTime() / 1000);
@@ -45,7 +63,9 @@ export class AppleWalletService {
     const lang = s.waTemplateLang === "ar" ? "ar" : "en";
     const studio = studioOf(s);
     const level = studio.tiersOn ? tierStatus(studio, c.lifetimePoints ?? c.balance, c.manualTierId) : null;
+    const strip = this.strip(s, { lang, studio, unit: unitLabel(studio, s.engine, lang), balance: c.balance, rewardsAvailable: data.rewardsAvailable, benefits: level?.tier.benefits || null });
     const content = buildApplePassContent({
+      strip: !!strip,
       passTypeId: cfg.passTypeId,
       teamId: cfg.teamId,
       webServiceURL: `${this.d.apiBaseUrl()}/api/public/apple-wallet`,
@@ -69,9 +89,45 @@ export class AppleWalletService {
     });
     const logo = pngFromDataUrl(s.logoDataUrl);
     const images: PassImages = { "icon.png": logo ?? solidColorPng(s.themeColor, 87), "icon@2x.png": logo ?? solidColorPng(s.themeColor, 174) };
-    if (logo) { images["logo.png"] = logo; images["logo@2x.png"] = logo; }
+    const art = this.logo(s.logoDataUrl, studio.logoShape);
+    if (art) Object.assign(images, art);
+    else if (logo) { images["logo.png"] = logo; images["logo@2x.png"] = logo; }
+    if (strip) Object.assign(images, strip);
     const file = await this.d.packager(cfg).pack(content, images);
     return { file, lastModified: await this.lastModified(c, s.updatedAt) };
+  }
+
+  // لو الرسم فشل لأي سبب، البطاقة بتطلع بالشكل القديم بدل ما تقف
+  private strip(s: Settings, x: { lang: "en" | "ar"; studio: WalletStudio; unit: string; balance: number; rewardsAvailable: number; benefits: string | null }) {
+    try {
+      const { studio } = x, T = ART[x.lang], stamp = s.engine === "stamp";
+      const total = Math.max(1, Math.min(20, s.stampCount));
+      const icon: StampArt | null = !studio.iconShow ? null : s.centerIconDataUrl ? { kind: "image", dataUrl: s.centerIconDataUrl } : studio.iconGlyph ? { kind: "glyph", glyph: studio.iconGlyph } : null;
+      const input: StripInput = {
+        rtl: x.lang === "ar",
+        ink: studio.textColor ?? passColors(s.themeColor).foregroundColor,
+        accent: studio.accentColor,
+        serviceTitle: studio.serviceTitle,
+        balance: balanceLabel(s.engine, x.balance, s.stampCount),
+        unit: x.unit,
+        stamps: stamp ? { total, filled: Math.max(0, Math.min(total, x.balance)), icons: stampArt(s) } : null,
+        gift: x.rewardsAvailable > 0 ? T.ready(s.rewardText) : stamp ? T.gift(s.stampCount, s.rewardText) : null,
+        benefits: x.benefits ? { label: T.benefits, text: x.benefits } : null,
+        icon: icon && { ...icon, mark: studio.iconMode === "watermark" },
+      };
+      return stripPngs(input);
+    } catch (e) {
+      console.error("[apple-wallet] strip failed", (e as Error).message);
+      return null;
+    }
+  }
+
+  private logo(dataUrl: string | null, shape: string) {
+    try {
+      return logoPngs(dataUrl, shape);
+    } catch {
+      return null;
+    }
   }
 
   // تنزيل الكارت من صفحة "كارتي" (اللي نادى اتأكد من التوكن والشركة)

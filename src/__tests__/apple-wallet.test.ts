@@ -174,3 +174,34 @@ describe("Apple Wallet - خدمة الويب (مواصفات Apple)", () => {
     expect(await svc.passForCustomer("t1", A)).toBeNull();
   });
 });
+
+describe("Apple Wallet - شكل البطاقة زي معاينة الاستوديو", () => {
+  const studio = { serviceTitle: "وجهتك الأولى", tiersOn: true, tiers: [{ id: "silver", name: "الفضي", min: 0, benefits: "خصم ١٠٪" }, { id: "gold", name: "الذهبي", min: 1000, benefits: "ريلز" }] };
+  const withSettings = (patch: object) => { const old = store.passData.bind(store); store.passData = async (t: string) => { const d = await old(t); return { ...d, settings: { ...d.settings, ...patch } } as any; }; };
+
+  it("نقاط: المستوى والمستوى التالي ظاهرين، والرصيد والمزايا في الصورة، والإشعارات شغالة", async () => {
+    withSettings({ engine: "points", studio });
+    await svc.passForCustomer("t1", A);
+    const c = packager.packed[0], im = packager.images[0];
+    expect(c.headerFields).toEqual([]);
+    expect(c.primaryFields).toEqual([]);
+    expect(c.secondaryFields.map((f) => f.key)).toEqual(["member", "tier"]);
+    expect(c.auxiliaryFields).toHaveLength(1);
+    expect(c.auxiliaryFields[0].value).toBe("\u200e\u2068الذهبي\u2069 · 996 to go");
+    expect(c.backFields.find((f) => f.key === "balance")).toMatchObject({ value: "4", changeMessage: "Points: %@" });
+    expect(c.backFields.find((f) => f.key === "ready")?.changeMessage).toContain("%@");
+    expect(im["strip.png"]!.readUInt32BE(16)).toBe(375);
+    expect(im["strip@3x.png"]!.readUInt32BE(16)).toBe(1125);
+    expect(im["strip@3x.png"]!.readUInt32BE(20)).toBe(432);
+  });
+
+  it("الأختام: الصورة بتتغير مع كل ختم، ونص غريب مايكسرش الرسم", async () => {
+    withSettings({ rewardText: "<b>&\"قهوة\u0007", stampGlyph: "☕ img:x img:none", stampIconImages: [{ id: "x", dataUrl: "javascript:1" }] });
+    await svc.passForCustomer("t1", A);
+    store.customers[0].balance = 5;
+    await svc.passForCustomer("t1", A);
+    const [a, b] = packager.images;
+    expect(a["strip.png"]).toBeTruthy();
+    expect(a["strip.png"]!.equals(b["strip.png"]!)).toBe(false);
+  });
+});

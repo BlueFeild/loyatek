@@ -4,7 +4,7 @@ import { PKPass } from "passkit-generator";
 import type { AppleWalletConfig } from "./apple-wallet.config";
 import type { ApplePassContent } from "./apple-pass.builder";
 
-export type PassImages = { "icon.png": Buffer; "icon@2x.png"?: Buffer; "logo.png"?: Buffer; "logo@2x.png"?: Buffer };
+export type PassImages = { "icon.png": Buffer; "icon@2x.png"?: Buffer; "logo.png"?: Buffer; "logo@2x.png"?: Buffer; "logo@3x.png"?: Buffer; "strip.png"?: Buffer; "strip@2x.png"?: Buffer; "strip@3x.png"?: Buffer };
 
 export interface PassPackager {
   pack(content: ApplePassContent, images: PassImages): Promise<Buffer>;
@@ -36,7 +36,9 @@ export class PasskitPackager implements PassPackager {
 // للاختبارات: بيرجّع الـ JSON نفسه (مش zip)
 export class FakePackager implements PassPackager {
   packed: ApplePassContent[] = [];
-  async pack(content: ApplePassContent): Promise<Buffer> {
+  images: PassImages[] = [];
+  async pack(content: ApplePassContent, images: PassImages): Promise<Buffer> {
+    this.images.push(images);
     this.packed.push(content);
     return Buffer.from(JSON.stringify(content));
   }
