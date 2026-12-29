@@ -9,6 +9,7 @@ import { container } from "../../core/container";
 import { getOrCreateWhatsappSettings } from "../whatsapp/whatsapp.service";
 import { clientIp as visitorIp } from "../../utils/visitor-country";
 import { PAGE_MODULE, WA_LOGIN_PAGES, needsWaLogin, requiredPages, saveRequiredPages, syncBookingFlag } from "./wa-login-pages";
+import { AppError } from "../../core/errors";
 import { loginTemplateStatus, submitLoginTemplate } from "./wa-login.gateway";
 import { emitEvent } from "../integrations/events";
 import { buildWaLoginReport, WaLoginService } from "./wa-login.service";
@@ -108,6 +109,7 @@ waLoginRouter.post("/template", requireRole("OWNER", "ADMIN"), async (req, res) 
   try {
     res.json(await submitLoginTemplate(req.auth!.tenantId, settings.templateLang));
   } catch (err) {
+    if (err instanceof AppError) throw err;
     res.status(400).json({ error: err instanceof Error ? err.message : "Couldn't send the template to Meta" });
   }
 });

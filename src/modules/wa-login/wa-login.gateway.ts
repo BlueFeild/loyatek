@@ -1,6 +1,7 @@
 import { timedFetch } from "../../utils/timed-fetch";
 import { prisma } from "../../config/db";
-import { getOrCreateWhatsappSettings, getWhatsappTemplateStatus, findWhatsappTemplateByName, graphBase, recordWhatsappMessage } from "../whatsapp/whatsapp.service";
+import { getOrCreateWhatsappSettings, getWhatsappTemplateStatus, findWhatsappTemplateByName, graphBase, metaReason, recordWhatsappMessage } from "../whatsapp/whatsapp.service";
+import { AppError } from "../../core/errors";
 import type { OtpSender } from "./wa-login.types";
 
 // قالب Meta من نوع AUTHENTICATION (زرار "نسخ الكود"). Meta بتكتب النص نفسه:
@@ -10,8 +11,22 @@ export function loginTemplateName(lang: "en" | "ar") {
   return `bf_login_code_${lang}`;
 }
 
+type MetaError = { message?: string; code?: number; error_subcode?: number; error_user_msg?: string };
+
+// Meta رفضت إنشاء رسالة الكود. أشهر سبب: الحساب نفسه لسه مش مسموح له برسايل الأكواد (AUTHENTICATION)
+// مع إن باقي الرسايل شغالة عليه (code 10 / subcode 2388185)
+export function loginTemplateRefused(error: MetaError | undefined): AppError {
+  const reason = metaReason(error, "Meta refused the login template");
+  const blocked = error?.error_subcode === 2388185 || /permission to create (a )?message template/i.test(`${error?.message ?? ""} ${reason}`);
+  const err = blocked
+    ? new AppError(400, "WA_CODES_NOT_ALLOWED", "Meta doesn't allow this WhatsApp account to create code messages yet.")
+    : new AppError(400, "WA_TEMPLATE_REFUSED", reason);
+  err.details = { metaReason: reason };
+  return err;
+}
+
 async function graphJson(res: Response) {
-  return (await res.json().catch(() => ({}))) as { id?: string; status?: string; error?: { message?: string }; messages?: { id: string }[] };
+  return (await res.json().catch(() => ({}))) as { id?: string; status?: string; error?: MetaError; messages?: { id: string }[] };
 }
 
 // إنشاء القالب عند Meta (مرة واحدة لكل لغة) وتسجيله عندنا PENDING
@@ -46,7 +61,10 @@ export async function submitLoginTemplate(tenantId: string, lang: "en" | "ar") {
     if (data.status === "APPROVED") status = "APPROVED";
   } else {
     const found = await findWhatsappTemplateByName(settings.metaAccessToken, settings.metaWabaId, name, lang);
-    if (!found) throw new Error(data.error?.message || "Meta refused the login template");
+    if (!found) {
+      console.warn(`[wa-login] code template refused by Meta: status=${res.status} code=${data.error?.code} subcode=${data.error?.error_subcode} ${metaReason(data.error, "")}`);
+      throw loginTemplateRefused(data.error);
+    }
     metaTemplateId = found.id;
     status = found.status === "APPROVED" ? "APPROVED" : found.status === "REJECTED" ? "REJECTED" : "PENDING";
   }
