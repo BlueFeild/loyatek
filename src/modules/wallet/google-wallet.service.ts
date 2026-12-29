@@ -71,6 +71,19 @@ function validHex(color: string | null | undefined) {
 export const classIdFor = (cfg: { issuerId: string }, tenantId: string) => `${cfg.issuerId}.${tenantId}`;
 export const objectIdFor = (cfg: { issuerId: string }, customerId: string) => `${cfg.issuerId}.${customerId}`;
 
+// ترتيب وش البطاقة زي معاينة الاستوديو (Google بتسمح بـ 3 صفوف): الرصيد والمستوى / المزايا / العضو والمستوى التالي.
+// اللي مالوش قيمة عند العميل بيختفي لوحده
+const row = (id: string) => ({ firstValue: { fields: [{ fieldPath: `object.textModulesData['${id}']` }] } });
+const CARD_ROWS = {
+  cardTemplateOverride: {
+    cardRowTemplateInfos: [
+      { twoItems: { startItem: row("points"), endItem: row("tier") } },
+      { oneItem: { item: row("benefits") } },
+      { twoItems: { startItem: row("member"), endItem: row("nextTier") } },
+    ],
+  },
+};
+
 export function buildLoyaltyClass(args: {
   issuerId: string;
   tenantId: string;
@@ -78,10 +91,11 @@ export function buildLoyaltyClass(args: {
   themeColor: string | null | undefined;
   logoUrl: string;
   lang?: "en" | "ar";
+  title?: string; // عنوان الخدمة من الاستوديو (بدل "بطاقة الولاء")
 }) {
   const name = args.tenantName.slice(0, 60);
   // الاسم الكبير على الكارت: مايتكررش اسم المحل مرتين
-  const program = args.lang === "ar" ? "بطاقة الولاء" : "Loyalty card";
+  const program = args.title?.trim() || (args.lang === "ar" ? "بطاقة الولاء" : "Loyalty card");
   return {
     id: classIdFor(args, args.tenantId),
     issuerName: name,
@@ -92,6 +106,7 @@ export function buildLoyaltyClass(args: {
     },
     hexBackgroundColor: validHex(args.themeColor),
     reviewStatus: "UNDER_REVIEW",
+    classTemplateInfo: CARD_ROWS,
   };
 }
 
@@ -111,6 +126,7 @@ export type PassExtras = {
   tierBenefits: string | null;
   next: { name: string; remaining: number } | null;
   code: string | null; // رمز العضوية تحت الـ QR
+  memberName?: string | null;
   memberSince?: string | null; // تاريخ الانضمام YYYY-MM-DD
   heroUrl?: string | null; // صورة عريضة بالأختام (بتتغير مع الرصيد عن طريق ?v=)
 };
@@ -129,7 +145,10 @@ export function buildLoyaltyObjectState(args: {
   const stamp = !x || x.engine === "stamp";
   const giftCount = args.availableRewards > 1 ? ` (x${args.availableRewards})` : "";
   const modules: { id: string; header: string; body: string }[] = [];
-  if (x?.tierName) modules.push({ id: "tier", header: ar ? "المستوى" : "Level", body: x.tierBenefits ? `${x.tierName}: ${x.tierBenefits}` : x.tierName });
+  if (x) modules.push({ id: "points", header: x.unit, body: x.balanceText });
+  if (x?.memberName) modules.push({ id: "member", header: ar ? "العضو" : "Member", body: x.memberName });
+  if (x?.tierName) modules.push({ id: "tier", header: ar ? "المستوى" : "Level", body: x.tierName });
+  if (x?.tierName && x.tierBenefits) modules.push({ id: "benefits", header: ar ? "المزايا" : "Benefits", body: x.tierBenefits });
   if (x?.next) modules.push({ id: "nextTier", header: ar ? "المستوى التالي" : "Next level", body: ar ? `${x.next.name}\nباقي ${x.next.remaining} ${x.unit}` : `${x.next.name}\n${x.next.remaining} ${x.unit.toLowerCase()} to go` });
   if (x?.memberSince) modules.push({ id: "since", header: ar ? "عضو منذ" : "Member since", body: x.memberSince });
   const state: Record<string, unknown> = {
@@ -233,8 +252,20 @@ function failure(action: string, status: number, data: any) {
   return new Error(`Google Wallet API ${action} failed (${status}): ${detail}`);
 }
 
-// إنشاء الـ Class لو مش موجود، ولو موجود (409) بنحدّثه باللوجو والألوان
-export async function ensureLoyaltyClass(req: GoogleRequester, classBody: { id: string }) {
+// إنشاء الـ Class لو مش موجود، ولو موجود (409) بنحدّثه باللوجو والألوان.
+// لو Google رفضت ترتيب الصفوف لأي سبب، البطاقة تطلع بترتيبها العادي بدل ما الرابط يقف
+export async function ensureLoyaltyClass(req: GoogleRequester, classBody: { id: string; classTemplateInfo?: unknown }) {
+  try {
+    await writeLoyaltyClass(req, classBody);
+  } catch (e: any) {
+    if (!classBody.classTemplateInfo || !/\(400\)/.test(e?.message ?? "")) throw e;
+    console.warn("[google-wallet] class template refused, using the default layout:", e?.message ?? e);
+    const { classTemplateInfo: _t, ...plain } = classBody;
+    await writeLoyaltyClass(req, plain);
+  }
+}
+
+async function writeLoyaltyClass(req: GoogleRequester, classBody: { id: string }) {
   const created = await req("POST", `${API_BASE}/loyaltyClass`, classBody);
   if (created.status >= 200 && created.status < 300) return;
   if (created.status === 409) {

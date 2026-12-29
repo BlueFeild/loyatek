@@ -13,7 +13,7 @@ import {
   resolveActor,
   scanByCode,
 } from "./wallet-scan.service";
-import { queuePassSync } from "./wallet-pass.service";
+import { queueGoogleDesignSync, queuePassSync } from "./wallet-pass.service";
 import { appleWallet, queueAppleDesignUpdate, queueApplePassUpdate } from "./apple-wallet/apple-wallet.wiring";
 import { notifyAfterStamp, sendCardLink } from "./wallet-notify";
 import { walletCardUrl } from "./wallet-card";
@@ -89,6 +89,7 @@ walletRouter.patch("/settings", requireRole("OWNER", "ADMIN", "MANAGER"), async 
   const settings = await updateWalletSettings(req.auth!.tenantId, parsed.data);
   // كروت Apple Wallet اللي على الموبايلات تاخد الشكل الجديد
   queueAppleDesignUpdate(req.auth!.tenantId);
+  queueGoogleDesignSync(req.auth!.tenantId);
   res.json(settingsView(settings, req.query.lang));
 });
 

@@ -52,6 +52,6 @@ describe("استوديو بطاقة الولاء", () => {
   it("بطاقة Google بالعربي: الرصيد والمستوى والمستوى التالي", () => {
     const st: any = buildLoyaltyObjectState({ balance: 450, stampCount: 9, rewardText: "قهوة", availableRewards: 0, extras: { lang: "ar", engine: "points", unit: "النقاط", balanceText: "450", tierName: "الذهبي", tierBenefits: "خصم 15%", next: { name: "النخبة", remaining: 550 }, code: "VIP-10001" } });
     expect(st.loyaltyPoints).toEqual({ label: "النقاط", balance: { string: "450" } });
-    expect(st.textModulesData.map((m: any) => m.id)).toEqual(["tier", "nextTier"]);
+    expect(st.textModulesData.map((m: any) => m.id)).toEqual(["points", "tier", "benefits", "nextTier"]);
   });
 });

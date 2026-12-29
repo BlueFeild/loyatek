@@ -141,6 +141,17 @@ describe("Google Wallet API calls", () => {
     expect(b.calls.map((c) => c.method)).toEqual(["POST", "PATCH"]);
     expect(b.calls[1].url.endsWith("/loyaltyClass/1.t")).toBe(true);
   });
+  it("card rows refused (400) -> same class without the rows; other errors are not retried", async () => {
+    const cls = buildLoyaltyClass({ issuerId: "1", tenantId: "t", tenantName: "Cafe", themeColor: "#38BDF8", logoUrl: "https://x/l.png", title: "Your coffee" });
+    expect(cls.programName).toBe("Your coffee");
+    const a = fakeRequester([{ status: 400, data: { error: { message: "bad fieldPath" } } }, { status: 200 }]);
+    await ensureLoyaltyClass(a.req, cls);
+    expect(a.calls[0].body.classTemplateInfo).toBeDefined();
+    expect(a.calls[1].body.classTemplateInfo).toBeUndefined();
+    const b = fakeRequester([{ status: 403 }]);
+    await expect(ensureLoyaltyClass(b.req, cls)).rejects.toThrow(/403/);
+    expect(b.calls).toHaveLength(1);
+  });
   it("surfaces Google's own error message when it really fails", async () => {
     const r = fakeRequester([{ status: 403, data: { error: { message: "Issuer not authorized" } } }]);
     await expect(upsertLoyaltyObject(r.req, { id: "1.c" })).rejects.toThrow(/403.*Issuer not authorized/);

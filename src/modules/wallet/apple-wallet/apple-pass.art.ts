@@ -167,3 +167,9 @@ export function logoPngs(dataUrl: string | null, shape: string) {
   const at = (k: number) => Buffer.from(resvg(svg, S * k).render().asPng());
   return { "logo.png": at(1), "logo@2x.png": at(2), "logo@3x.png": at(3) };
 }
+
+// لوجو Google Wallet (بيتقص دايرة): 660×660 أبيض واللوجو في المساحة الآمنة جوه الدايرة
+export function roundLogoPng(dataUrl: string | null): Buffer | null {
+  if (!okImage(dataUrl)) return null;
+  return Buffer.from(resvg(`${svgOpen(660, 660)}<rect width="660" height="660" fill="#fff"/><image x="100" y="100" width="460" height="460" preserveAspectRatio="xMidYMid meet" xlink:href="${dataUrl}"/></svg>`).render().asPng());
+}

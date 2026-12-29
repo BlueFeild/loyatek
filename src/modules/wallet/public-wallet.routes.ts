@@ -15,6 +15,7 @@ import { createMember } from "./wallet-members";
 import { publicStudio, studioOf } from "./wallet-studio";
 import { SlidingWindowLimiter, envNumber } from "../../utils/rate-limit";
 import { clientIp, visitorCountry } from "../../utils/visitor-country";
+import { roundLogoPng } from "./apple-wallet/apple-pass.art";
 import { appleWallet } from "./apple-wallet/apple-wallet.wiring";
 import { assertWaLogin, needsWaLogin } from "../wa-login/wa-login-pages";
 
@@ -211,6 +212,15 @@ publicWalletRouter.get("/:slug/logo.png", async (req, res) => {
   const match = settings.logoDataUrl ? /^data:(image\/(?:png|jpeg|gif));base64,(.+)$/s.exec(settings.logoDataUrl) : null;
 
   res.setHeader("Cache-Control", "public, max-age=300");
+  // Google بتقص اللوجو دايرة، فبنسيب هامش حواليه عشان الكتابة ماتتقطعش
+  if (req.query.round) {
+    try {
+      const png = roundLogoPng(settings.logoDataUrl);
+      if (png) return res.type("image/png").send(png);
+    } catch (e: any) {
+      console.warn("[google-wallet] round logo:", e?.message ?? e);
+    }
+  }
   if (match) {
     res.setHeader("Content-Type", match[1]);
     return res.send(Buffer.from(match[2], "base64"));

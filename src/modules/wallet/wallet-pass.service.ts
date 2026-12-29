@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import type { Request } from "express";
 import { prisma } from "../../config/db";
 import { getOrCreateWalletSettings } from "./wallet.service";
@@ -63,6 +64,7 @@ function passExtras(settings: any, customer: any, hero?: { baseUrl: string; slug
     tierBenefits: level?.tier.benefits || null,
     next: level?.next ? { name: level.next.name, remaining: level.next.remaining } : null,
     code: studio.showCode ? customer.displayCode ?? null : null,
+    memberName: customer.name ?? null,
     memberSince: customer.createdAt ? new Date(customer.createdAt).toISOString().slice(0, 10) : null,
     // Google بيحتاج https عام - على localhost مانبعتش صورة
     heroUrl: hero?.slug && /^https:\/\//.test(hero.baseUrl) ? heroUrlFor(hero.baseUrl, hero.slug, customer.id, heroInputFor(settings, customer, hero.availableRewards)) : null,
@@ -88,6 +90,21 @@ export function publicBaseUrl(req: Request) {
   return publicApiBaseUrl(req);
 }
 
+function classFor(cfg: GoogleWalletConfig, baseUrl: string, tenant: { id: string; name: string; slug: string }, settings: any) {
+  const studio = studioOf(settings);
+  // Google بتحتفظ بالصورة حسب الرابط، فالرابط بيتغير لما اللوجو يتغير
+  const v = crypto.createHash("sha1").update(`round1:${settings.logoDataUrl ?? settings.themeColor}`).digest("hex").slice(0, 12);
+  return buildLoyaltyClass({
+    issuerId: cfg.issuerId,
+    tenantId: tenant.id,
+    tenantName: studio.storeName || tenant.name,
+    themeColor: settings.themeColor,
+    logoUrl: `${baseUrl}/api/public/wallet/${tenant.slug}/logo.png?round=1&v=${v}`,
+    lang: settings.waTemplateLang === "ar" ? "ar" : "en",
+    title: studio.serviceTitle,
+  });
+}
+
 // بيعمل (أو بيحدّث) Class الشركة وObject العميل عند Google، وبيرجّع
 // لينك "Save to Google Wallet". أي فشل بيترمي ويتعامل معاه اللي نادى
 export async function createGooglePassLink(args: {
@@ -103,14 +120,7 @@ export async function createGooglePassLink(args: {
 
   await ensureLoyaltyClass(
     requester,
-    buildLoyaltyClass({
-      issuerId: cfg.issuerId,
-      tenantId: tenant.id,
-      tenantName: studioOf(settings).storeName || tenant.name,
-      themeColor: settings.themeColor,
-      logoUrl: `${baseUrl}/api/public/wallet/${tenant.slug}/logo.png`,
-      lang: settings.waTemplateLang === "ar" ? "ar" : "en",
-    })
+    classFor(cfg, baseUrl, tenant, settings)
   );
 
   await upsertLoyaltyObject(
@@ -129,8 +139,7 @@ export async function createGooglePassLink(args: {
   return buildSaveToWalletUrl(cfg, objectIdFor(cfg, customer.id));
 }
 
-async function syncPass(customerId: string, message?: PassMessage) {
-  const cfg = loadGoogleWalletConfig();
+async function syncPass(customerId: string, message?: PassMessage, req?: GoogleRequester, cfg = loadGoogleWalletConfig()) {
   if (!cfg) return;
 
   const customer = await prisma.walletCustomer.findUnique({ where: { id: customerId } });
@@ -141,7 +150,7 @@ async function syncPass(customerId: string, message?: PassMessage) {
   const tenant = await prisma.tenant.findUnique({ where: { id: customer.tenantId }, select: { slug: true } });
 
   await patchLoyaltyObjectState(
-    getRequester(cfg),
+    req ?? getRequester(cfg),
     objectIdFor(cfg, customerId),
     buildLoyaltyObjectState({
       balance: customer.balance,
@@ -161,4 +170,34 @@ export function queuePassSync(customerId: string, message?: PassMessage) {
   syncPass(customerId, message).catch((err) => {
     console.error("[google-wallet] pass sync failed:", err?.message ?? err);
   });
+}
+
+// التاجر حفظ شكل جديد: نحدّث شكل الشركة عند Google وبعده كل البطاقات المضافة (اللي مش مضافة = 404 وبنعدّيها).
+// حفظ تاني أثناء التحديث = جولة واحدة كمان في الآخر، مش اتنين مع بعض
+const designSync = new Map<string, "running" | "again">();
+export async function syncGoogleDesign(tenantId: string, req?: GoogleRequester, cfg = loadGoogleWalletConfig()) {
+  if (!cfg) return;
+  if (designSync.has(tenantId)) { designSync.set(tenantId, "again"); return; }
+  designSync.set(tenantId, "running");
+  try {
+    do {
+      designSync.set(tenantId, "running");
+      const tenant = await prisma.tenant.findUnique({ where: { id: tenantId }, select: { id: true, name: true, slug: true } });
+      if (!tenant?.slug) return;
+      const customers = await prisma.walletCustomer.findMany({ where: { tenantId }, select: { id: true }, orderBy: { createdAt: "desc" } });
+      if (!customers.length) return;
+      const baseUrl = publicApiBaseUrl();
+      const settings = await getOrCreateWalletSettings(tenantId);
+      await ensureLoyaltyClass(req ?? getRequester(cfg), classFor(cfg, baseUrl, { id: tenant.id, name: tenant.name, slug: tenant.slug }, settings));
+      let failed = 0;
+      for (const c of customers) {
+        try { await syncPass(c.id, undefined, req, cfg); failed = 0; } catch (e) { if (++failed >= 5) throw e; }
+      }
+    } while (designSync.get(tenantId) === "again");
+  } finally {
+    designSync.delete(tenantId);
+  }
+}
+export function queueGoogleDesignSync(tenantId: string) {
+  syncGoogleDesign(tenantId).catch((err) => console.error("[google-wallet] design sync failed:", err?.message ?? err));
 }
