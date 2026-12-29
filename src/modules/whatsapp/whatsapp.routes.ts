@@ -20,6 +20,7 @@ import {
   uploadTemplateHeaderImage,
   verifyWhatsappConnection,
   recordWhatsappMessage,
+  isMetaTestNumber,
   sendWhatsappTemplate,
 } from "./whatsapp.service";
 import { HELLO_WORLD_ID, HELLO_WORLD_TEXT, listInboxTemplates, renderTemplateText, templateParamCount } from "./inbox-templates";
@@ -58,6 +59,7 @@ import { accountHealthRouter } from "./account-health.routes";
 import { whatsappMediaRouter } from "./media.routes";
 import { reachRouter } from "./reach.routes";
 import { audienceRouter } from "./audience.routes";
+import { campaignDraftsRouter } from "./campaign-drafts.routes";
 import { PrismaContactBookRepository } from "./contact-book.repository";
 import { normalizePhone, normalizeTags } from "./contact-book.service";
 import { RETARGET_GROUPS, RETARGET_LABEL, pickRetarget, summarizeCampaign } from "./campaign-report";
@@ -98,6 +100,7 @@ whatsappRouter.use("/health", accountHealthRouter);
 whatsappRouter.use("/media", whatsappMediaRouter);
 whatsappRouter.use("/reach", reachRouter);
 whatsappRouter.use("/audience", audienceRouter);
+whatsappRouter.use("/campaign-drafts", campaignDraftsRouter);
 
 // --- Settings (ربط حساب Meta الحقيقي) ---
 
@@ -308,6 +311,7 @@ whatsappRouter.post("/test-message", requireRole("OWNER", "ADMIN", "MANAGER"), a
   const s = await getOrCreateWhatsappSettings(req.auth!.tenantId);
   if (!s.metaAccessToken || !s.metaPhoneNumberId) return res.status(400).json({ error: "Connect WhatsApp first." });
   const to = parsed.data.to.replace(/[^\d]/g, "");
+  if (!parsed.data.text && !isMetaTestNumber(s.displayPhoneNumber)) return res.status(400).json({ error: "Write a short text. It arrives if this phone messaged your business number in the last 24 hours." });
   const result = parsed.data.text
     ? await sendWhatsappTextMessage(s.metaAccessToken, s.metaPhoneNumberId, to, parsed.data.text)
     : await sendWhatsappTestMessage(s.metaAccessToken, s.metaPhoneNumberId, to);
@@ -702,9 +706,10 @@ whatsappRouter.get("/campaigns", async (req, res) => {
         scheduledAt: true, audienceTags: true, audienceMatch: true, skippedCount: true, lastError: true, createdAt: true,
       },
     }),
-    prisma.$queryRaw<{ id: string; recipientCount: number; hasAudio: boolean }[]>`
+    prisma.$queryRaw<{ id: string; recipientCount: number; hasAudio: boolean; hasDraft: boolean; draftPeople: number | null }[]>`
       SELECT "id", COALESCE(jsonb_array_length(CASE WHEN jsonb_typeof("recipients") = 'array' THEN "recipients" ELSE '[]'::jsonb END), 0)::int AS "recipientCount",
-             ("audioBase64" IS NOT NULL AND "audioBase64" <> '') AS "hasAudio"
+             ("audioBase64" IS NOT NULL AND "audioBase64" <> '') AS "hasAudio",
+             ("draft" IS NOT NULL AND jsonb_typeof("draft") = 'object') AS "hasDraft", ("draft"->>'people')::int AS "draftPeople"
       FROM "whatsapp_campaigns" WHERE "tenantId" = ${tenantId}`,
   ]);
   const byId = new Map(counts.map((c) => [c.id, c]));
@@ -723,7 +728,9 @@ whatsappRouter.get("/campaigns", async (req, res) => {
     campaigns.map((c) => ({
       ...c,
       audienceSource: c.audienceTags.length > 0 ? "tags" : "excel",
-      recipientCount: tagCounts.get(c.id) ?? byId.get(c.id)?.recipientCount ?? 0,
+      // محفوظة ولسه ماتطلقتش: العدد اللي كان ظاهر وقت الحفظ
+      recipientCount: tagCounts.get(c.id) ?? (byId.get(c.id)?.recipientCount || (c.status === "DRAFT" ? byId.get(c.id)?.draftPeople : 0) || 0),
+      hasDraft: byId.get(c.id)?.hasDraft ?? false,
       hasAudio: byId.get(c.id)?.hasAudio ?? false,
     }))
   );

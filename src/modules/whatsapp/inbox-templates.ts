@@ -1,5 +1,5 @@
 import { prisma } from "../../config/db";
-import { getOrCreateWhatsappSettings, getWhatsappTemplateStatus } from "./whatsapp.service";
+import { getOrCreateWhatsappSettings, getWhatsappTemplateStatus, isMetaTestNumber } from "./whatsapp.service";
 
 // إرسال قالب معتمد من شاشة المحادثات: لما الـ24 ساعة تعدّي (واتساب مايسمحش بنص حر)
 // أو لما التاجر يفتح محادثة جديدة مع أي رقم. Meta بتسمح بالقوالب المعتمدة لأي رقم في
@@ -68,6 +68,8 @@ export async function listInboxTemplates(tenantId: string): Promise<SendableTemp
         : null;
     return { id: t.id, name: t.name, language: t.language, bodyText: t.bodyText, paramCount: templateParamCount(t.bodyText), status: t.status, sendable: !reason, reason };
   });
-  list.push({ id: HELLO_WORLD_ID, name: "hello_world", language: "en_US", bodyText: HELLO_WORLD_TEXT, paramCount: 0, status: "APPROVED", sendable: true, reason: null });
+  // Meta بترفض hello_world من أي رقم حقيقي - بيظهر لرقم التجربة بس
+  const own = await prisma.whatsappSettings.findUnique({ where: { tenantId }, select: { displayPhoneNumber: true } });
+  if (isMetaTestNumber(own?.displayPhoneNumber)) list.push({ id: HELLO_WORLD_ID, name: "hello_world", language: "en_US", bodyText: HELLO_WORLD_TEXT, paramCount: 0, status: "APPROVED", sendable: true, reason: null });
   return list.sort((a, b) => Number(b.sendable) - Number(a.sendable));
 }

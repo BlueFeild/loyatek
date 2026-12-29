@@ -138,6 +138,8 @@ export class CampaignSender {
     if (!conn) throw new ValidationError("Connect a real Meta WhatsApp Business API account in Settings before sending campaigns.");
     const campaign = await this.store.findForSend(tenantId, campaignId);
     if (!campaign) throw new NotFoundError("Campaign not found");
+    if (campaign.unfinished) throw new ValidationError("This campaign is only saved. Open it with Edit, then press Launch.");
+    if (campaign.kind === "TEXT" && !campaign.template && conn.realNumber) throw new ValidationError("Choose a message Meta approved for this campaign first.");
     const fromBook = campaign.audienceTags.length > 0;
     const listed = fromBook ? await this.store.audience(tenantId, campaign.audienceTags, campaign.audienceMatch) : campaign.recipients;
     if (listed.length === 0) {

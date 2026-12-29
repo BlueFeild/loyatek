@@ -1937,6 +1937,8 @@ model WhatsappCampaign {
   skippedCount  Int               @default(0)
   // سبب آخر فشل (مثلًا حملة مجدولة القالب بتاعها اترفض قبل ميعادها)
   lastError     String?           @db.Text
+  // خانات شاشة الحملات زي ما التاجر كتبها (حفظ + تعديل + "استخدمها تاني")
+  draft         Json?
   createdAt     DateTime          @default(now())
 
   @@index([tenantId])

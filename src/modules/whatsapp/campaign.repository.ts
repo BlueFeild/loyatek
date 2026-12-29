@@ -1,5 +1,5 @@
-import { PrismaClient } from "@prisma/client";
-import { recordWhatsappMessage } from "./whatsapp.service";
+import { Prisma, PrismaClient } from "@prisma/client";
+import { isMetaTestNumber, recordWhatsappMessage } from "./whatsapp.service";
 import { openTenantIds } from "../../utils/account-access";
 
 // اللي خدمة إرسال الحملات محتاجاه من التخزين (Prisma أو نسخة في الذاكرة للاختبار)
@@ -7,6 +7,8 @@ import { openTenantIds } from "../../utils/account-access";
 export interface MetaConnection {
   token: string;
   phoneNumberId: string;
+  // رقم حقيقي (مش رقم تجربة من ميتا): ميتا بترفض hello_world منه
+  realNumber?: boolean;
 }
 
 export interface CampaignTemplate {
@@ -40,6 +42,8 @@ export interface CampaignForSend {
   audienceTags: string[];
   audienceMatch: "any" | "all";
   template: CampaignTemplate | null;
+  // محفوظة من شاشة الحملات ولسه ماتطلقتش
+  unfinished?: boolean;
 }
 
 export interface OutgoingMessage {
@@ -93,9 +97,9 @@ export class PrismaCampaignRepository implements CampaignStore {
   constructor(private readonly db: PrismaClient) {}
 
   async connection(tenantId: string) {
-    const s = await this.db.whatsappSettings.findUnique({ where: { tenantId }, select: { isConnected: true, metaAccessToken: true, metaPhoneNumberId: true } });
+    const s = await this.db.whatsappSettings.findUnique({ where: { tenantId }, select: { isConnected: true, metaAccessToken: true, metaPhoneNumberId: true, displayPhoneNumber: true } });
     if (!s?.isConnected || !s.metaAccessToken || !s.metaPhoneNumberId) return null;
-    return { token: s.metaAccessToken, phoneNumberId: s.metaPhoneNumberId };
+    return { token: s.metaAccessToken, phoneNumberId: s.metaPhoneNumberId, realNumber: !isMetaTestNumber(s.displayPhoneNumber) };
   }
 
   async findForSend(tenantId: string, id: string): Promise<CampaignForSend | null> {
@@ -104,8 +108,9 @@ export class PrismaCampaignRepository implements CampaignStore {
       select: { id: true, tenantId: true, kind: true, status: true, sentCount: true, audioBase64: true, recipients: true, audienceTags: true, audienceMatch: true, template: { select: templateFields } },
     });
     if (!c) return null;
+    const saved = c.template ? 0 : await this.db.whatsappCampaign.count({ where: { id, tenantId, draft: { not: Prisma.AnyNull } } });
     const recipients = Array.isArray(c.recipients) ? (c.recipients as { phone: string; name: string }[]) : [];
-    return { ...c, recipients, audienceMatch: c.audienceMatch === "all" ? "all" : "any" };
+    return { ...c, recipients, unfinished: saved > 0, audienceMatch: c.audienceMatch === "all" ? "all" : "any" };
   }
 
   setTemplateStatus(templateId: string, status: string, rejectionReason: string | null) {

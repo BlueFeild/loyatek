@@ -39,6 +39,11 @@ interface MetaGraphResponse {
   messages?: { id: string }[];
 }
 
+// رقم التجربة المجاني من Meta (+1 555 …). hello_world بيتبعت منه بس (#131058)
+export function isMetaTestNumber(display: string | null | undefined): boolean {
+  return /^1555\d{7}$/.test((display ?? "").replace(/\D/g, ""));
+}
+
 // السبب المفهوم اللي Meta بتبعته جنب "Invalid parameter" (error_user_msg / details)
 export function metaReason(error: MetaGraphResponse["error"], fallback: string): string {
   const details = typeof error?.error_data === "object" ? error.error_data?.details : undefined;

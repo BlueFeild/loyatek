@@ -26,6 +26,8 @@ import { AccountAuditService, PrismaAuditPlan } from "../modules/ai/account-audi
 import { MetaRatesService, PrismaMetaRatesStore } from "../modules/whatsapp/meta-rates.service";
 import { PrismaCampaignRepository } from "../modules/whatsapp/campaign.repository";
 import { MetaCampaignGateway } from "../modules/whatsapp/campaign-gateway";
+import { CampaignDraftService } from "../modules/whatsapp/campaign-drafts.service";
+import { PrismaCampaignDraftRepository } from "../modules/whatsapp/campaign-drafts.repository";
 import { CampaignSender } from "../modules/whatsapp/campaign-sender.service";
 import { SequenceService } from "../modules/whatsapp/sequence.service";
 import { PrismaSequenceRepository } from "../modules/whatsapp/sequence.repository";
@@ -212,6 +214,7 @@ export const container = {
   // تصميم واتساب الجديد: مكتبة الوسائط، تتبع الوصول، جمهور الحملة، اقتراح رد
   whatsappMedia: new WhatsappMediaService(new PrismaMediaRepository(prisma), new MetaChatMediaGateway(prisma, whatsappNumbers)),
   whatsappReach: new ReachService(new PrismaReachRepository(prisma)),
+  campaignDrafts: new CampaignDraftService(new PrismaCampaignDraftRepository(prisma)),
   whatsappAudience: new CampaignAudienceService(new PrismaAudienceRepository(prisma), new MetaRatesService(new PrismaMetaRatesStore(prisma))),
   whatsappSuggest: new ReplySuggestService(new PrismaAiAgentRepository(prisma), providers.copy, creditService, generations, storeAgent),
   flowService: new FlowService(flowRepository, new MetaFlowMessenger(whatsappNumbers)),
