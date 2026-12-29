@@ -3,6 +3,7 @@
 // دالة نقية: SVG → PNG بخطوط مرفقة مع المشروع (عربي + رموز)، من غير أي طلب للإنترنت.
 import path from "node:path";
 import { Resvg } from "@resvg/resvg-js";
+import { EMOJI_ART } from "./emoji-art";
 
 export const STRIP_W = 375;
 export const STRIP_H = 144;
@@ -60,6 +61,8 @@ const fit = (text: string, size: number, weight: number, max: number) => {
 export const benefitsFitRow = (text: string) => textWidth(text, 15, 600) <= 215;
 
 export type StampArt = { kind: "glyph"; glyph: string } | { kind: "image"; dataUrl: string };
+export type IconMode = "badge" | "watermark" | "corner";
+export type ArtSize = "s" | "m" | "l";
 export type StripInput = {
   rtl: boolean;
   ink: string;
@@ -72,17 +75,26 @@ export type StripInput = {
   member: { label: string; text: string };
   level: { label: string; text: string } | null;
   benefits: { label: string; text: string } | null; // بس لو النص أطول من مكانه تحت الصورة
-  icon: (StampArt & { mark: boolean }) | null; // أيقونة الاستوديو
+  titleIcon?: string | null; // الأيقونة الصغيرة قبل العنوان
+  icon: (StampArt & { mode: IconMode; size: ArtSize }) | null; // أيقونة الاستوديو
 };
 
 const okImage = (u: string | null | undefined): u is string => !!u && /^data:image\/(png|jpe?g|webp|gif);base64,[A-Za-z0-9+/=\s]+$/.test(u);
+
+// ملونة زي ما التاجر شايفها وهو بيختار. ★ و♛ و✓ رموز بلون الكتابة
+function glyphArt(g: string, cx: number, cy: number, d: number, ink: string) {
+  const key = g.replace(/\ufe0f/g, "");
+  const colored = EMOJI_ART[key];
+  if (colored) { const w = d * 1.12; return `<g transform="translate(${cx - w / 2} ${cy - w / 2}) scale(${w / 128})">${colored}</g>`; }
+  return `<text x="${cx}" y="${cy + d * 0.36}" text-anchor="middle" font-family="Cairo" font-weight="800" font-size="${d}" fill="${ink}">${esc(g)}</text>`;
+}
 
 function art(a: StampArt, cx: number, cy: number, d: number, ink: string, id: string) {
   if (a.kind === "image") {
     if (!okImage(a.dataUrl)) return "";
     return `<clipPath id="${id}"><circle cx="${cx}" cy="${cy}" r="${d / 2}"/></clipPath><image clip-path="url(#${id})" x="${cx - d / 2}" y="${cy - d / 2}" width="${d}" height="${d}" preserveAspectRatio="xMidYMid slice" xlink:href="${a.dataUrl}"/>`;
   }
-  return `<text x="${cx}" y="${cy + d * 0.36}" text-anchor="middle" font-family="Cairo" font-weight="800" font-size="${d}" fill="${ink}">${esc(a.glyph)}</text>`;
+  return glyphArt(a.glyph, cx, cy, d, ink);
 }
 const check = (cx: number, cy: number, r: number, ink: string) =>
   `<path d="M${cx - r * 0.4} ${cy + r * 0.02}L${cx - r * 0.1} ${cy + r * 0.32}L${cx + r * 0.42} ${cy - r * 0.3}" fill="none" stroke="${ink}" stroke-width="${Math.max(1.8, r * 0.17)}" stroke-linecap="round" stroke-linejoin="round"/>`;
@@ -100,18 +112,25 @@ export function stripSvg(i: StripInput): string {
   const parts: { h: number; draw: (y: number) => string }[] = [];
   const text = (t: string, y: number, size: number, weight: number, opacity = 1, x = start) =>
     `<text x="${x}" y="${y}" text-anchor="${anchor}" font-family="Cairo" font-size="${size}" font-weight="${weight}" fill="${ink}" fill-opacity="${opacity}">${esc(bidi(t))}</text>`;
-  const iconRoom = i.icon && !i.icon.mark ? 64 : 0;
+  // مقاس الأيقونة (نص القطر): مع الأختام المساحة أقل
+  const iconR = !i.icon || i.icon.mode === "watermark" ? 0 : (i.icon.mode === "corner" ? { s: 13, m: 18, l: 23 } : dense ? { s: 17, m: 21, l: 25 } : { s: 20, m: 26, l: 31 })[i.icon.size];
+  const iconRoom = iconR ? iconR * 2 + 12 : 0;
 
   if (i.serviceTitle) {
     const size = dense ? 10.5 : 13, h = dense ? 18 : 24;
-    const w = Math.min(full - iconRoom, textWidth(i.serviceTitle, size, 800) + 24);
+    const lead = i.titleIcon ? size * 1.5 : 0;
+    const [title] = fit(i.serviceTitle, size, 800, full - iconRoom - 24 - lead);
+    const w = textWidth(title, size, 800) + 24 + lead;
     const x = rtl ? start - w : start;
-    parts.push({ h, draw: (y) => `<rect x="${x + 0.5}" y="${y + 0.5}" width="${w - 1}" height="${h - 1}" rx="${(h - 1) / 2}" fill="${accent}" fill-opacity="0.24" stroke="${accent}" stroke-opacity="0.6"/><text x="${x + w / 2}" y="${y + h / 2 + size * 0.36}" text-anchor="middle" font-family="Cairo" font-size="${size}" font-weight="800" fill="${ink}">${esc(bidi(i.serviceTitle))}</text>` });
+    const mid = x + w / 2 + (rtl ? -lead : lead) / 2;
+    parts.push({ h, draw: (y) => `<rect x="${x + 0.5}" y="${y + 0.5}" width="${w - 1}" height="${h - 1}" rx="${(h - 1) / 2}" fill="${accent}" fill-opacity="0.24" stroke="${accent}" stroke-opacity="0.6"/><text x="${mid}" y="${y + h / 2 + size * 0.36}" text-anchor="middle" font-family="Cairo" font-size="${size}" font-weight="800" fill="${ink}">${esc(bidi(title))}</text>${i.titleIcon ? glyphArt(i.titleIcon, rtl ? x + w - 12 - size * 0.5 : x + 12 + size * 0.5, y + h / 2, size, ink) : ""}` });
   }
   {
-    const size = dense ? 24 : 34;
+    let size = dense ? 24 : 34;
+    const unitSize = dense ? 13 : 15, unitW = textWidth(i.unit, unitSize, 800);
+    while (size > 16 && textWidth(i.balance, size, 800) + 8 + unitW > full - iconRoom) size -= 2;
     const w = textWidth(i.balance, size, 800);
-    parts.push({ h: size * 0.78, draw: (y) => text(i.balance, y + size * 0.76, size, 800) + text(i.unit, y + size * 0.76, dense ? 13 : 15, 800, 0.85, rtl ? start - w - 8 : start + w + 8) });
+    parts.push({ h: size * 0.78, draw: (y) => text(i.balance, y + size * 0.76, size, 800) + text(i.unit, y + size * 0.76, unitSize, 800, 0.85, rtl ? start - w - 8 : start + w + 8) });
   }
   if (i.stamps) {
     const { total, icons } = i.stamps;
@@ -172,9 +191,12 @@ export function stripSvg(i: StripInput): string {
   let icon = "";
   if (i.icon) {
     const far = (r: number) => (rtl ? PAD + r : STRIP_W - PAD - r);
-    icon = i.icon.mark
-      ? `<g opacity="0.16">${art(i.icon, far(50), STRIP_H / 2, i.icon.kind === "image" ? 130 : 110, ink, "ic")}</g>`
-      : `<circle cx="${far(26)}" cy="30" r="25" fill="${accent}" fill-opacity="0.18" stroke="${accent}" stroke-width="2"/>${art(i.icon, far(26), 30, i.icon.kind === "image" ? 48 : 25, ink, "ic")}`;
+    const img = i.icon.kind === "image", r = iconR, cy = r + 3;
+    if (i.icon.mode === "watermark") {
+      const d = { s: 84, m: 112, l: 140 }[i.icon.size];
+      icon = `<g opacity="0.16">${art(i.icon, far(d / 2), STRIP_H / 2, img ? d : d * 0.85, ink, "ic")}</g>`;
+    } else if (i.icon.mode === "corner") icon = art(i.icon, far(r), cy, img ? r * 2 : r * 1.6, ink, "ic");
+    else icon = `<circle cx="${far(r)}" cy="${cy}" r="${r}" fill="${accent}" fill-opacity="0.18" stroke="${accent}" stroke-width="2"/>${art(i.icon, far(r), cy, img ? r * 1.9 : r, ink, "ic")}`;
   }
   return `${svgOpen(STRIP_W, STRIP_H)}${icon}${body}</svg>`;
 }
@@ -185,14 +207,28 @@ export function stripPngs(i: StripInput) {
   return { "strip.png": at(1), "strip@2x.png": at(2), "strip@3x.png": at(3) };
 }
 
-// الشعار على خلفية بيضا بنفس شكل الأركان اللي التاجر اختاره (soft | circle | square | plain)
-export function logoPngs(dataUrl: string | null, shape: string) {
-  if (!okImage(dataUrl)) return null;
-  const S = 50, r = shape === "circle" ? S / 2 : shape === "square" ? 3 : 12;
-  const inset = shape === "plain" ? 0 : shape === "circle" ? 7 : 3;
-  const svg = `${svgOpen(S, S)}${shape === "plain" ? "" : `<rect width="${S}" height="${S}" rx="${r}" fill="#fff"/>`}<image x="${inset}" y="${inset}" width="${S - inset * 2}" height="${S - inset * 2}" preserveAspectRatio="xMidYMid meet" xlink:href="${dataUrl}"/></svg>`;
-  const at = (k: number) => Buffer.from(resvg(svg, S * k).render().asPng());
+// الشعار بالإطار والحجم اللي التاجر اختارهم. مافيش صورة = الأيقونة الجاهزة أو أول حرف من الاسم (زي بطاقة الموقع).
+// أقصى ارتفاع بتسمح بيه Apple = 50
+export type LogoArt = { dataUrl: string | null; shape: string; size: ArtSize; icon: string; name: string; ink: string };
+const LOGO_SIZE: Record<ArtSize, number> = { s: 34, m: 44, l: 50 };
+function logoBody(l: LogoArt) {
+  const S = LOGO_SIZE[l.size], top = (50 - S) / 2, plain = l.shape === "plain";
+  const r = l.shape === "circle" ? S / 2 : l.shape === "square" ? 3 : S * 0.24;
+  const frame = plain ? "" : `<rect y="${top}" width="${S}" height="${S}" rx="${r}" fill="#fff"/>`;
+  if (!okImage(l.dataUrl)) {
+    const g = l.icon || [...l.name.trim()][0]?.toUpperCase() || "★";
+    return { S, svg: frame + glyphArt(g, S / 2, 25, S * 0.56, plain ? l.ink : "#0f172a") };
+  }
+  const inset = plain ? 0 : l.shape === "circle" ? S * 0.14 : S * 0.06;
+  return { S, svg: `${frame}<image x="${inset}" y="${top + inset}" width="${S - inset * 2}" height="${S - inset * 2}" preserveAspectRatio="xMidYMid meet" xlink:href="${l.dataUrl}"/>` };
+}
+const threeSizes = (svg: string, w: number) => {
+  const at = (k: number) => Buffer.from(resvg(svg, w * k).render().asPng());
   return { "logo.png": at(1), "logo@2x.png": at(2), "logo@3x.png": at(3) };
+};
+export function logoPngs(l: LogoArt) {
+  const { S, svg } = logoBody(l);
+  return threeSizes(`${svgOpen(S, 50)}${svg}</svg>`, S);
 }
 
 // لوجو Google Wallet (بيتقص دايرة): 660×660 أبيض واللوجو في المساحة الآمنة جوه الدايرة
@@ -203,15 +239,12 @@ export function roundLogoPng(dataUrl: string | null): Buffer | null {
 
 // الشعار ومعاه اسم المحل على سطرين (160×50 أقصى مساحة بتسمح بيها Apple للشعار).
 // بيتستخدم للأسماء الطويلة بس، لأن Apple بتقص الاسم لو كان نص عادي. null = الاسم قصير
-export function namedLogoPngs(dataUrl: string | null, shape: string, name: string, ink: string) {
-  if (textWidth(name, 17, 800) <= 165) return null;
-  const W = 160, H = 50, logo = logoPngs(dataUrl, shape)?.["logo@3x.png"];
-  const x = logo ? 54 : 0, max = W - x;
-  let size = 15, lines = wrap(name, size, 800, max, 3);
-  while (size > 8 && (lines.length > 2 || lines.some((l) => l.endsWith("…") || textWidth(l, size, 800) > max))) lines = wrap(name, --size, 800, max, 3);
-  lines = lines.slice(0, 2);
+export function namedLogoPngs(l: LogoArt) {
+  if (textWidth(l.name, 17, 800) <= 165) return null;
+  const W = 160, H = 50, { S, svg: logo } = logoBody(l), x = S + 8, max = W - x;
+  let size = 15, lines = wrap(l.name, size, 800, max, 3);
+  while (size > 8 && (lines.length > 2 || lines.some((k) => k.endsWith("…") || textWidth(k, size, 800) > max))) lines = wrap(l.name, --size, 800, max, 3);
+  lines = lines.slice(0, 2).map((k) => fit(k, size, 800, max)[0]);
   const lh = size * 1.3, top = H / 2 - ((lines.length - 1) * lh) / 2 + size * 0.36;
-  const svg = `${svgOpen(W, H)}${logo ? `<image x="0" y="2" width="46" height="46" xlink:href="data:image/png;base64,${logo.toString("base64")}"/>` : ""}${lines.map((l, k) => `<text x="${x}" y="${top + k * lh}" font-family="Cairo" font-weight="800" font-size="${size}" fill="${ink}">${esc(bidi(l))}</text>`).join("")}</svg>`;
-  const at = (k: number) => Buffer.from(resvg(svg, W * k).render().asPng());
-  return { "logo.png": at(1), "logo@2x.png": at(2), "logo@3x.png": at(3) };
+  return threeSizes(`${svgOpen(W, H)}${logo}${lines.map((k, n) => `<text x="${x}" y="${top + n * lh}" font-family="Cairo" font-weight="800" font-size="${size}" fill="${l.ink}">${esc(bidi(k))}</text>`).join("")}</svg>`, W);
 }

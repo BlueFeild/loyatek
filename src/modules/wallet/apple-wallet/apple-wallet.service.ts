@@ -88,7 +88,8 @@ export class AppleWalletService {
     const inRow = !!benefits && s.engine === "stamp" && !!this.draw(() => benefitsFitRow(benefits.text));
     const strip = this.strip(s, { member: c.name, tierName: level?.tier.name || null, lang, studio, unit: unitLabel(studio, s.engine, lang), balance: c.balance, rewardsAvailable: data.rewardsAvailable, benefits: inRow ? null : benefits });
     const name = studio.storeName || data.tenant.name;
-    const named = this.draw(() => namedLogoPngs(s.logoDataUrl, studio.logoShape, name, studio.textColor ?? passColors(s.themeColor).foregroundColor));
+    const logoArt = { dataUrl: s.logoDataUrl, shape: studio.logoShape, size: studio.logoSize, icon: studio.logoIcon, name, ink: studio.textColor ?? passColors(s.themeColor).foregroundColor };
+    const named = this.draw(() => namedLogoPngs(logoArt));
     const content = buildApplePassContent({
       strip: !!strip,
       rowBenefits: inRow ? benefits : null,
@@ -116,7 +117,7 @@ export class AppleWalletService {
     });
     const logo = pngFromDataUrl(s.logoDataUrl);
     const images: PassImages = { "icon.png": logo ?? solidColorPng(s.themeColor, 87), "icon@2x.png": logo ?? solidColorPng(s.themeColor, 174) };
-    const art = named ?? this.draw(() => logoPngs(s.logoDataUrl, studio.logoShape));
+    const art = named ?? this.draw(() => logoPngs(logoArt));
     if (art) Object.assign(images, art);
     else if (logo) { images["logo.png"] = logo; images["logo@2x.png"] = logo; }
     if (strip) Object.assign(images, strip);
@@ -141,7 +142,8 @@ export class AppleWalletService {
         member: { label: T.member, text: x.member },
         level: x.tierName ? { label: T.level, text: x.tierName } : null,
         benefits: x.benefits,
-        icon: icon && { ...icon, mark: studio.iconMode === "watermark" },
+        icon: icon && { ...icon, mode: studio.iconMode, size: studio.iconSize },
+        titleIcon: studio.hideSmallIcons || s.centerIconDataUrl ? null : studio.iconGlyph || null,
       };
       return stripPngs(input);
     } catch (e) {
