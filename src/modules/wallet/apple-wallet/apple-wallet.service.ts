@@ -6,9 +6,9 @@ import type { AppleWalletConfig } from "./apple-wallet.config";
 import type { PassImages, PassPackager } from "./apple-pass.packager";
 import type { PassPusher } from "./apns.pusher";
 import type { AppleWalletStore, PassCustomer, PassData } from "./apple-wallet.repository";
-import { logoPngs, stripPngs, type StampArt, type StripInput } from "./apple-pass.art";
+import { benefitsFitRow, logoPngs, namedLogoPngs, stripPngs, type StampArt, type StripInput } from "./apple-pass.art";
 import { solidColorPng } from "../png";
-import { balanceLabel, studioOf, tierStatus, unitLabel, type WalletStudio } from "../wallet-studio";
+import { balanceLabel, memberBenefits, studioOf, tierStatus, unitLabel, type WalletStudio } from "../wallet-studio";
 
 export type AppleWalletDeps = {
   config: () => AppleWalletConfig | null;
@@ -37,8 +37,8 @@ export function stampArt(s: Pick<Settings, "stampGlyph" | "stampIconImages">): S
 }
 
 const ART = {
-  en: { gift: (n: number, r: string) => `Collect ${n} to get: ${r}`, ready: (r: string) => `Your gift is ready: ${r}`, benefits: "Benefits" },
-  ar: { gift: (n: number, r: string) => `اجمع ${n} من الأختام لتحصل على: ${r}`, ready: (r: string) => `مكافأتك جاهزة: ${r}`, benefits: "المزايا" },
+  en: { gift: (n: number, r: string) => `Collect ${n} to get: ${r}`, ready: (r: string) => `Your gift is ready: ${r}`, member: "Member", level: "Level" },
+  ar: { gift: (n: number, r: string) => `اجمع ${n} من الأختام لتحصل على: ${r}`, ready: (r: string) => `مكافأتك جاهزة: ${r}`, member: "العضو", level: "المستوى" },
 };
 
 // Apple بيبعت التاريخ في الهيدر بالثانية - بنقارن بالثانية
@@ -59,18 +59,45 @@ export class AppleWalletService {
   private async render(cfg: AppleWalletConfig, c: PassCustomer) {
     const data = await this.d.store.passData(c.tenantId, c.id);
     if (!data) return null;
+    const { content, images } = this.compose(cfg, c, data);
+    const file = await this.d.packager(cfg).pack(content, images);
+    return { file, lastModified: await this.lastModified(c, data.settings.updatedAt) };
+  }
+
+  // معاينة الاستوديو: نفس محتوى وصور البطاقة الحقيقية بالظبط (من غير توقيع)، للتعديلات اللي لسه ما اتحفظتش
+  preview(data: PassData, sample: { name: string; balance: number; points: number; code: string }) {
+    const c: PassCustomer = { id: "preview", tenantId: "preview", name: sample.name, balance: sample.balance, lifetimePoints: sample.points, memberCode: sample.code, displayCode: sample.code, createdAt: new Date() };
+    const { content, images } = this.compose({ passTypeId: "preview", teamId: "preview" }, c, data);
+    const url = (b?: Buffer) => (b ? `data:image/png;base64,${b.toString("base64")}` : null);
+    return {
+      background: content.props.backgroundColor, ink: content.props.foregroundColor, label: content.props.labelColor,
+      name: content.props.logoText ?? null,
+      logo: url(images["logo@3x.png"] ?? images["logo.png"]), strip: url(images["strip@3x.png"]),
+      header: content.headerFields, primary: content.primaryFields, fields: [...content.secondaryFields, ...content.auxiliaryFields],
+      code: content.barcode.altText ?? null,
+    };
+  }
+
+  private compose(cfg: Pick<AppleWalletConfig, "passTypeId" | "teamId">, c: PassCustomer, data: PassData) {
     const s = data.settings;
     const lang = s.waTemplateLang === "ar" ? "ar" : "en";
     const studio = studioOf(s);
     const level = studio.tiersOn ? tierStatus(studio, c.lifetimePoints ?? c.balance, c.manualTierId) : null;
-    const strip = this.strip(s, { lang, studio, unit: unitLabel(studio, s.engine, lang), balance: c.balance, rewardsAvailable: data.rewardsAvailable, benefits: level?.tier.benefits || null });
+    const benefits = memberBenefits(level, lang);
+    // مع الأختام المساحة ضيقة: المزايا القصيرة تنزل جنب "المستوى التالي"
+    const inRow = !!benefits && s.engine === "stamp" && !!this.draw(() => benefitsFitRow(benefits.text));
+    const strip = this.strip(s, { member: c.name, tierName: level?.tier.name || null, lang, studio, unit: unitLabel(studio, s.engine, lang), balance: c.balance, rewardsAvailable: data.rewardsAvailable, benefits: inRow ? null : benefits });
+    const name = studio.storeName || data.tenant.name;
+    const named = this.draw(() => namedLogoPngs(s.logoDataUrl, studio.logoShape, name, studio.textColor ?? passColors(s.themeColor).foregroundColor));
     const content = buildApplePassContent({
       strip: !!strip,
+      rowBenefits: inRow ? benefits : null,
+      hideName: !!named,
       passTypeId: cfg.passTypeId,
       teamId: cfg.teamId,
       webServiceURL: `${this.d.apiBaseUrl()}/api/public/apple-wallet`,
       authToken: applePassAuthToken(c.id),
-      business: { name: studio.storeName || data.tenant.name },
+      business: { name },
       settings: { engine: s.engine, stampCount: s.stampCount, rewardText: s.rewardText, themeColor: s.themeColor, termsText: s.termsText, lang },
       extras: {
         unit: unitLabel(studio, s.engine, lang),
@@ -89,16 +116,15 @@ export class AppleWalletService {
     });
     const logo = pngFromDataUrl(s.logoDataUrl);
     const images: PassImages = { "icon.png": logo ?? solidColorPng(s.themeColor, 87), "icon@2x.png": logo ?? solidColorPng(s.themeColor, 174) };
-    const art = this.logo(s.logoDataUrl, studio.logoShape);
+    const art = named ?? this.draw(() => logoPngs(s.logoDataUrl, studio.logoShape));
     if (art) Object.assign(images, art);
     else if (logo) { images["logo.png"] = logo; images["logo@2x.png"] = logo; }
     if (strip) Object.assign(images, strip);
-    const file = await this.d.packager(cfg).pack(content, images);
-    return { file, lastModified: await this.lastModified(c, s.updatedAt) };
+    return { content, images };
   }
 
   // لو الرسم فشل لأي سبب، البطاقة بتطلع بالشكل القديم بدل ما تقف
-  private strip(s: Settings, x: { lang: "en" | "ar"; studio: WalletStudio; unit: string; balance: number; rewardsAvailable: number; benefits: string | null }) {
+  private strip(s: Settings, x: { member: string; tierName: string | null; lang: "en" | "ar"; studio: WalletStudio; unit: string; balance: number; rewardsAvailable: number; benefits: { label: string; text: string } | null }) {
     try {
       const { studio } = x, T = ART[x.lang], stamp = s.engine === "stamp";
       const total = Math.max(1, Math.min(20, s.stampCount));
@@ -112,7 +138,9 @@ export class AppleWalletService {
         unit: x.unit,
         stamps: stamp ? { total, filled: Math.max(0, Math.min(total, x.balance)), icons: stampArt(s) } : null,
         gift: x.rewardsAvailable > 0 ? T.ready(s.rewardText) : stamp ? T.gift(s.stampCount, s.rewardText) : null,
-        benefits: x.benefits ? { label: T.benefits, text: x.benefits } : null,
+        member: { label: T.member, text: x.member },
+        level: x.tierName ? { label: T.level, text: x.tierName } : null,
+        benefits: x.benefits,
         icon: icon && { ...icon, mark: studio.iconMode === "watermark" },
       };
       return stripPngs(input);
@@ -122,10 +150,11 @@ export class AppleWalletService {
     }
   }
 
-  private logo(dataUrl: string | null, shape: string) {
+  private draw<T>(f: () => T): T | null {
     try {
-      return logoPngs(dataUrl, shape);
-    } catch {
+      return f();
+    } catch (e) {
+      console.error("[apple-wallet] logo failed", (e as Error).message);
       return null;
     }
   }

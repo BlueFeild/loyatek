@@ -20,9 +20,11 @@ import {
   upsertLoyaltyObject,
 } from "./google-wallet.service";
 
-import { balanceLabel, studioOf, unitLabel } from "./wallet-studio";
+import { balanceLabel, memberBenefits, studioOf, unitLabel } from "./wallet-studio";
 import { memberLevel } from "./wallet-members";
-import { HeroInput, heroVersion } from "./hero-image";
+import { HeroInput, heroVersion, renderHeroPng } from "./hero-image";
+import { roundLogoPng } from "./apple-wallet/apple-pass.art";
+import { solidColorPng } from "./png";
 import { walletCardToken } from "./wallet-card";
 
 // مدخلات صورة الـ hero (نفس الحساب في الرابط وفي الصورة نفسها)
@@ -62,6 +64,7 @@ function passExtras(settings: any, customer: any, hero?: { baseUrl: string; slug
     balanceText: balanceLabel(settings.engine, customer.balance, settings.stampCount),
     tierName: level?.tier.name ?? null,
     tierBenefits: level?.tier.benefits || null,
+    benefits: memberBenefits(level, lang),
     next: level?.next ? { name: level.next.name, remaining: level.next.remaining } : null,
     code: studio.showCode ? customer.displayCode ?? null : null,
     memberName: customer.name ?? null,
@@ -200,4 +203,22 @@ export async function syncGoogleDesign(tenantId: string, req?: GoogleRequester, 
 }
 export function queueGoogleDesignSync(tenantId: string) {
   syncGoogleDesign(tenantId).catch((err) => console.error("[google-wallet] design sync failed:", err?.message ?? err));
+}
+
+// معاينة الاستوديو لبطاقة Google: نفس البيانات اللي بتتبعت لـ Google بالظبط
+export function googlePreview(tenantName: string, settings: any, sample: { name: string; balance: number; points: number; code: string }) {
+  const customer = { name: sample.name, balance: sample.balance, lifetimePoints: sample.points, displayCode: sample.code };
+  const studio = studioOf(settings);
+  const cls = buildLoyaltyClass({ issuerId: "0", tenantId: "0", tenantName: studio.storeName || tenantName, themeColor: settings.themeColor, logoUrl: "", lang: settings.waTemplateLang === "ar" ? "ar" : "en", title: studio.serviceTitle });
+  const extras = passExtras(settings, customer);
+  const state = buildLoyaltyObjectState({ balance: sample.balance, stampCount: settings.stampCount, rewardText: settings.rewardText, availableRewards: 0, extras });
+  const mods = new Map((state.textModulesData as { id: string; header: string; body: string }[]).map((m) => [m.id, m]));
+  const url = (b: Buffer) => `data:image/png;base64,${b.toString("base64")}`;
+  return {
+    background: cls.hexBackgroundColor, name: cls.issuerName, title: cls.programName,
+    logo: url(roundLogoPng(settings.logoDataUrl) ?? solidColorPng(settings.themeColor)),
+    rows: [["points", "tier"], ["benefits"], ["member", "nextTier"]].map((r) => r.map((id) => mods.get(id) ?? null)),
+    hero: url(renderHeroPng(heroInputFor(settings, customer, 0))),
+    code: extras.code,
+  };
 }

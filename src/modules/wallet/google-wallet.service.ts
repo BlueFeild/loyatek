@@ -124,6 +124,7 @@ export type PassExtras = {
   balanceText: string;
   tierName: string | null;
   tierBenefits: string | null;
+  benefits?: { label: string; text: string } | null;
   next: { name: string; remaining: number } | null;
   code: string | null; // رمز العضوية تحت الـ QR
   memberName?: string | null;
@@ -148,7 +149,7 @@ export function buildLoyaltyObjectState(args: {
   if (x) modules.push({ id: "points", header: x.unit, body: x.balanceText });
   if (x?.memberName) modules.push({ id: "member", header: ar ? "العضو" : "Member", body: x.memberName });
   if (x?.tierName) modules.push({ id: "tier", header: ar ? "المستوى" : "Level", body: x.tierName });
-  if (x?.tierName && x.tierBenefits) modules.push({ id: "benefits", header: ar ? "المزايا" : "Benefits", body: x.tierBenefits });
+  if (x?.benefits) modules.push({ id: "benefits", header: x.benefits.label, body: x.benefits.text });
   if (x?.next) modules.push({ id: "nextTier", header: ar ? "المستوى التالي" : "Next level", body: ar ? `${x.next.name}\nباقي ${x.next.remaining} ${x.unit}` : `${x.next.name}\n${x.next.remaining} ${x.unit.toLowerCase()} to go` });
   if (x?.memberSince) modules.push({ id: "since", header: ar ? "عضو منذ" : "Member since", body: x.memberSince });
   const state: Record<string, unknown> = {

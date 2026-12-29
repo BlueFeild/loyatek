@@ -49,6 +49,16 @@ function wrap(text: string, size: number, weight: number, max: number, lines: nu
   return out;
 }
 
+const fit = (text: string, size: number, weight: number, max: number) => {
+  let t = text.trim();
+  if (textWidth(t, size, weight) <= max) return [t];
+  while (t.length > 1 && textWidth(`${t}…`, size, weight) > max) t = t.slice(0, -1);
+  return [`${t.trimEnd()}…`];
+};
+
+// المزايا ليها مكان جنب "المستوى التالي" تحت الصورة؟ (Apple بتقص الطويل)
+export const benefitsFitRow = (text: string) => textWidth(text, 15, 600) <= 215;
+
 export type StampArt = { kind: "glyph"; glyph: string } | { kind: "image"; dataUrl: string };
 export type StripInput = {
   rtl: boolean;
@@ -59,7 +69,9 @@ export type StripInput = {
   unit: string;
   stamps: { total: number; filled: number; icons: StampArt[] } | null;
   gift: string | null; // سطر المكافأة (للأختام أو لما تكون جاهزة)
-  benefits: { label: string; text: string } | null;
+  member: { label: string; text: string };
+  level: { label: string; text: string } | null;
+  benefits: { label: string; text: string } | null; // بس لو النص أطول من مكانه تحت الصورة
   icon: (StampArt & { mark: boolean }) | null; // أيقونة الاستوديو
 };
 
@@ -91,22 +103,22 @@ export function stripSvg(i: StripInput): string {
   const iconRoom = i.icon && !i.icon.mark ? 64 : 0;
 
   if (i.serviceTitle) {
-    const size = dense ? 11 : 13, h = dense ? 20 : 25;
+    const size = dense ? 10.5 : 13, h = dense ? 18 : 24;
     const w = Math.min(full - iconRoom, textWidth(i.serviceTitle, size, 800) + 24);
     const x = rtl ? start - w : start;
     parts.push({ h, draw: (y) => `<rect x="${x + 0.5}" y="${y + 0.5}" width="${w - 1}" height="${h - 1}" rx="${(h - 1) / 2}" fill="${accent}" fill-opacity="0.24" stroke="${accent}" stroke-opacity="0.6"/><text x="${x + w / 2}" y="${y + h / 2 + size * 0.36}" text-anchor="middle" font-family="Cairo" font-size="${size}" font-weight="800" fill="${ink}">${esc(bidi(i.serviceTitle))}</text>` });
   }
   {
-    const size = dense ? 27 : 38;
+    const size = dense ? 24 : 34;
     const w = textWidth(i.balance, size, 800);
     parts.push({ h: size * 0.78, draw: (y) => text(i.balance, y + size * 0.76, size, 800) + text(i.unit, y + size * 0.76, dense ? 13 : 15, 800, 0.85, rtl ? start - w - 8 : start + w + 8) });
   }
   if (i.stamps) {
     const { total, icons } = i.stamps;
-    const rows = total > 10 ? 2 : 1, perRow = Math.ceil(total / rows), gap = rows === 2 ? 5 : 8;
-    const d = Math.min(rows === 2 ? 20 : 36, (full - gap * (perRow - 1)) / perRow);
+    const rows = total > 10 ? 2 : 1, perRow = Math.ceil(total / rows), gap = rows === 2 ? 4 : 8;
+    const d = Math.min(rows === 2 ? 16 : 31, (full - gap * (perRow - 1)) / perRow);
     // خمس أختام أو أقل بيتوزعوا على العرض كله زي المعاينة
-    const step = Math.min(d + 42, perRow > 1 ? (full - d) / (perRow - 1) : 0);
+    const step = Math.min(d + 46, perRow > 1 ? (full - d) / (perRow - 1) : 0);
     parts.push({
       h: rows * d + (rows - 1) * gap,
       draw: (y) => Array.from({ length: total }, (_, k) => {
@@ -122,23 +134,38 @@ export function stripSvg(i: StripInput): string {
     });
   }
   if (i.gift) {
-    const [line] = wrap(i.gift, 12, 600, full, 1);
-    parts.push({ h: 12, draw: (y) => text(line, y + 10.5, 12, 600) });
+    const [line] = wrap(i.gift, 11.5, 600, full, 1);
+    parts.push({ h: 11, draw: (y) => text(line, y + 9.5, 11.5, 600) });
   }
-  if (i.benefits) {
-    const { label, text: body } = i.benefits;
-    if (dense) {
-      const [line] = wrap(`${label}: ${body}`, 12, 600, full, 1);
-      parts.push({ h: 12, draw: (y) => text(line, y + 10.5, 12, 600) });
-    } else {
-      const lines = wrap(body, 13.5, 600, full, i.gift ? 1 : 2);
-      parts.push({ h: 13 + lines.length * 17, draw: (y) => text(label, y + 9, 11, 600, 0.75) + lines.map((l, k) => text(l, y + 26 + k * 17, 13.5, 600)).join("") });
-    }
+  // العضو على جنب والمستوى على الجنب التاني، وتحتهم خط فاصل - نفس ترتيب المعاينة
+  {
+    const small = dense ? 9 : 11, big = dense ? 12.5 : 15, end = rtl ? PAD : STRIP_W - PAD, endAnchor = rtl ? "start" : "end";
+    const levelW = i.level ? Math.max(textWidth(i.level.text, big, 800), textWidth(i.level.label, small, 600)) : 0;
+    const [name] = fit(i.member.text, big, 800, full - (levelW ? Math.min(levelW, full / 2) + 16 : 0));
+    const h = small + big * 1.15;
+    const cell = (x: number, a: string, f: { label: string; text: string }, value: string, color: string) =>
+      `<text x="${x}" y="${H1}" text-anchor="${a}" font-family="Cairo" font-size="${small}" font-weight="600" fill="${ink}" fill-opacity="0.75">${esc(bidi(f.label))}</text><text x="${x}" y="${H2}" text-anchor="${a}" font-family="Cairo" font-size="${big}" font-weight="800" fill="${color}">${esc(bidi(value))}</text>`;
+    let H1 = 0, H2 = 0;
+    parts.push({
+      h,
+      draw: (y) => {
+        H1 = y + small * 0.8; H2 = y + h - big * 0.12;
+        return cell(start, anchor, i.member, name, ink) + (i.level ? cell(end, endAnchor, i.level, fit(i.level.text, big, 800, full / 2)[0], accent) : "")
+          + (i.benefits ? "" : `<rect x="${PAD}" y="${STRIP_H - 1.2}" width="${full}" height="1" fill="${ink}" fill-opacity="0.18"/>`);
+      },
+    });
+  }
+  if (i.benefits && dense) {
+    const [line] = fit(`${i.benefits.label}: ${i.benefits.text}`, 11.5, 600, full);
+    parts.push({ h: 11, draw: (y) => text(line, y + 9.5, 11.5, 600) });
+  } else if (i.benefits) {
+    const lines = wrap(i.benefits.text, 12.5, 600, full, i.gift ? 1 : 2);
+    parts.push({ h: 12 + lines.length * 15, draw: (y) => text(i.benefits!.label, y + 7, 10, 600, 0.75) + lines.map((l, k) => text(l, y + 21 + k * 15, 12.5, 600)).join("") });
   }
 
   const used = parts.reduce((a, p) => a + p.h, 0);
-  const gap = Math.min(dense ? 9 : 12, (STRIP_H - 8 - used) / Math.max(1, parts.length - 1));
-  let y = 4;
+  const gap = Math.min(dense ? 8 : 13, (STRIP_H - 9 - used) / Math.max(1, parts.length - 1));
+  let y = 3;
   let body = "";
   for (const p of parts) { body += p.draw(y); y += p.h + gap; }
 
@@ -172,4 +199,19 @@ export function logoPngs(dataUrl: string | null, shape: string) {
 export function roundLogoPng(dataUrl: string | null): Buffer | null {
   if (!okImage(dataUrl)) return null;
   return Buffer.from(resvg(`${svgOpen(660, 660)}<rect width="660" height="660" fill="#fff"/><image x="100" y="100" width="460" height="460" preserveAspectRatio="xMidYMid meet" xlink:href="${dataUrl}"/></svg>`).render().asPng());
+}
+
+// الشعار ومعاه اسم المحل على سطرين (160×50 أقصى مساحة بتسمح بيها Apple للشعار).
+// بيتستخدم للأسماء الطويلة بس، لأن Apple بتقص الاسم لو كان نص عادي. null = الاسم قصير
+export function namedLogoPngs(dataUrl: string | null, shape: string, name: string, ink: string) {
+  if (textWidth(name, 17, 800) <= 165) return null;
+  const W = 160, H = 50, logo = logoPngs(dataUrl, shape)?.["logo@3x.png"];
+  const x = logo ? 54 : 0, max = W - x;
+  let size = 15, lines = wrap(name, size, 800, max, 3);
+  while (size > 8 && (lines.length > 2 || lines.some((l) => l.endsWith("…") || textWidth(l, size, 800) > max))) lines = wrap(name, --size, 800, max, 3);
+  lines = lines.slice(0, 2);
+  const lh = size * 1.3, top = H / 2 - ((lines.length - 1) * lh) / 2 + size * 0.36;
+  const svg = `${svgOpen(W, H)}${logo ? `<image x="0" y="2" width="46" height="46" xlink:href="data:image/png;base64,${logo.toString("base64")}"/>` : ""}${lines.map((l, k) => `<text x="${x}" y="${top + k * lh}" font-family="Cairo" font-weight="800" font-size="${size}" fill="${ink}">${esc(bidi(l))}</text>`).join("")}</svg>`;
+  const at = (k: number) => Buffer.from(resvg(svg, W * k).render().asPng());
+  return { "logo.png": at(1), "logo@2x.png": at(2), "logo@3x.png": at(3) };
 }

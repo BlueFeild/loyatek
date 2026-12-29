@@ -11,6 +11,8 @@ export type ApplePassInput = {
   customer: { id: string; name: string; balance: number; memberCode: string };
   rewardsAvailable: number;
   cardUrl: string;
+  rowBenefits?: { label: string; text: string } | null; // المزايا جنب المستوى التالي (زي المعاينة)
+  hideName?: boolean; // الاسم مرسوم جوه صورة الشعار (الأسماء الطويلة Apple بتقصها)
   strip?: boolean; // الرصيد والعنوان والمزايا مرسومين في الصورة العريضة (apple-pass.art.ts)
 };
 
@@ -52,6 +54,10 @@ function nextText(t: (typeof T)["en"], lang: "en" | "ar", next: { name: string; 
   return `${lang === "ar" ? "\u200f" : "\u200e"}${t.toGo(next.remaining, `\u2068${next.name}\u2069`)}`;
 }
 
+// عناوين هادية بلون الكتابة نفسه (زي المعاينة)
+const hexInk = (theme: string) => (passColors(theme).foregroundColor.match(/\d+/g) ?? []).map(Number);
+const softLabel = (ink: number[], bg: number[]) => `rgb(${ink.map((v, k) => Math.round(v * 0.75 + bg[k] * 0.25)).join(", ")})`;
+
 export function buildApplePassContent(i: ApplePassInput): ApplePassContent {
   const t = T[i.settings.lang];
   const stamp = i.settings.engine === "stamp";
@@ -70,7 +76,7 @@ export function buildApplePassContent(i: ApplePassInput): ApplePassContent {
       serialNumber: i.customer.id,
       organizationName: i.business.name.slice(0, 60),
       description: `${i.business.name} loyalty card`.slice(0, 100),
-      logoText: i.business.name.slice(0, 30),
+      ...(i.hideName ? {} : { logoText: i.business.name.slice(0, 30) }),
       authenticationToken: i.authToken,
       webServiceURL: i.webServiceURL,
       sharingProhibited: true,
@@ -78,11 +84,11 @@ export function buildApplePassContent(i: ApplePassInput): ApplePassContent {
       ...passColors(i.settings.themeColor),
       ...(own ? { foregroundColor: `rgb(${own.join(", ")})` } : {}),
       // لون التمييز للعناوين - بس لو التاجر اختار ألوانه بنفسه
-      ...(own && accent ? { labelColor: `rgb(${accent.join(", ")})` } : {}),
+      ...(i.strip ? { labelColor: softLabel(own ?? hexInk(i.settings.themeColor), hexToRgb(i.settings.themeColor)) } : own && accent ? { labelColor: `rgb(${accent.join(", ")})` } : {}),
     },
     headerFields: i.strip ? [] : [{ key: "balance", label: unit, value: shown, changeMessage: balanceChange }],
     primaryFields: i.strip ? [] : [stamp ? { key: "reward", label: t.reward, value: i.settings.rewardText.slice(0, 60) } : { key: "reward", label: x?.serviceTitle || unit, value: shown }],
-    secondaryFields: [{ key: "member", label: t.member, value: i.customer.name.slice(0, 40) }, ...(x?.tierName ? [{ key: "tier", label: t.tier, value: x.tierName, ...(i.strip ? {} : { textAlignment: "PKTextAlignmentRight" }) }] : [])],
+    secondaryFields: i.strip ? (i.rowBenefits ? [{ key: "benefits-row", label: i.rowBenefits.label, value: i.rowBenefits.text }] : []) : [{ key: "member", label: t.member, value: i.customer.name.slice(0, 40) }, ...(x?.tierName ? [{ key: "tier", label: t.tier, value: x.tierName, textAlignment: "PKTextAlignmentRight" }] : [])],
     auxiliaryFields: [...(x?.next ? [{ key: "next", label: t.next, value: nextText(t, i.settings.lang, x.next) }] : []), ...(i.strip ? [] : [{ key: "ready", label: t.ready, value: i.rewardsAvailable, changeMessage: t.readyMsg }])],
     backFields: [
       // Apple بتبعت إشعار التغيير من أي حقل، حتى اللي في ظهر البطاقة

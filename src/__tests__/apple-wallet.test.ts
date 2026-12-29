@@ -185,7 +185,7 @@ describe("Apple Wallet - شكل البطاقة زي معاينة الاستود�
     const c = packager.packed[0], im = packager.images[0];
     expect(c.headerFields).toEqual([]);
     expect(c.primaryFields).toEqual([]);
-    expect(c.secondaryFields.map((f) => f.key)).toEqual(["member", "tier"]);
+    expect(c.secondaryFields).toEqual([]);
     expect(c.auxiliaryFields).toHaveLength(1);
     expect(c.auxiliaryFields[0].value).toBe("\u200e996 to go · \u2068الذهبي\u2069");
     expect(c.backFields.find((f) => f.key === "balance")).toMatchObject({ value: "4", changeMessage: "Points: %@" });
@@ -196,12 +196,13 @@ describe("Apple Wallet - شكل البطاقة زي معاينة الاستود�
   });
 
   it("الأختام: الصورة بتتغير مع كل ختم، ونص غريب مايكسرش الرسم", async () => {
-    withSettings({ rewardText: "<b>&\"قهوة\u0007", stampGlyph: "☕ img:x img:none", stampIconImages: [{ id: "x", dataUrl: "javascript:1" }] });
+    withSettings({ studio, rewardText: "<b>&\"قهوة\u0007", stampGlyph: "☕ img:x img:none", stampIconImages: [{ id: "x", dataUrl: "javascript:1" }] });
     await svc.passForCustomer("t1", A);
     store.customers[0].balance = 5;
     await svc.passForCustomer("t1", A);
     const [a, b] = packager.images;
     expect(a["strip.png"]).toBeTruthy();
+    expect(packager.packed[0].secondaryFields).toEqual([{ key: "benefits-row", label: "Benefits", value: "خصم ١٠٪" }]);
     expect(a["strip.png"]!.equals(b["strip.png"]!)).toBe(false);
   });
 });

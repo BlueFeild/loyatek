@@ -13,7 +13,7 @@ import {
   resolveActor,
   scanByCode,
 } from "./wallet-scan.service";
-import { queueGoogleDesignSync, queuePassSync } from "./wallet-pass.service";
+import { googlePreview, queueGoogleDesignSync, queuePassSync } from "./wallet-pass.service";
 import { appleWallet, queueAppleDesignUpdate, queueApplePassUpdate } from "./apple-wallet/apple-wallet.wiring";
 import { notifyAfterStamp, sendCardLink } from "./wallet-notify";
 import { walletCardUrl } from "./wallet-card";
@@ -80,6 +80,24 @@ const updateSettingsSchema = z.object({
   // رسايل الواتساب التلقائية + لغتها
   waNotify: z.boolean().optional(),
   waTemplateLang: z.enum(["en", "ar"]).optional(),
+});
+
+// المعاينة الحية: التعديلات اللي لسه ما اتحفظتش + عميل تجريبي → نفس البطاقة اللي هتوصل للموبايل (مابتحفظش حاجة)
+const previewSchema = z.object({
+  platform: z.enum(["apple", "google"]),
+  settings: updateSettingsSchema,
+  sample: z.object({ name: z.string().max(60), balance: z.number().int().min(0).max(100_000_000), points: z.number().int().min(0).max(100_000_000), code: z.string().max(40) }),
+});
+walletRouter.post("/card-preview", async (req, res) => {
+  const parsed = previewSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: zodMessage(parsed.error) });
+  const { platform, settings: draft, sample } = parsed.data;
+  const [saved, tenant] = await Promise.all([
+    getOrCreateWalletSettings(req.auth!.tenantId),
+    prisma.tenant.findUniqueOrThrow({ where: { id: req.auth!.tenantId }, select: { name: true, slug: true } }),
+  ]);
+  const settings = { ...saved, ...draft } as any;
+  res.json(platform === "google" ? googlePreview(tenant.name, settings, sample) : appleWallet().preview({ tenant: { name: tenant.name, slug: tenant.slug ?? "" }, settings, rewardsAvailable: 0 }, sample));
 });
 
 walletRouter.patch("/settings", requireRole("OWNER", "ADMIN", "MANAGER"), async (req, res) => {

@@ -144,3 +144,9 @@ export function publicStudio(studio: WalletStudio) {
   const { wa: _wa, codeMode: _m, codePrefix: _p, earnEvery: _e, ...rest } = studio;
   return { ...rest, tiers: sortTiers(studio.tiers) };
 }
+
+// المزايا على البطاقة: مزايا مستوى العميل، ولو لسه ما وصلش لأول مستوى = مزايا المستوى التالي (اللي مستنيه)
+export function memberBenefits(level: ReturnType<typeof tierStatus> | null, lang: StudioLang) {
+  if (level?.tier.name) return level.tier.benefits ? { label: lang === "ar" ? "المزايا" : "Benefits", text: level.tier.benefits } : null;
+  return level?.next?.benefits ? { label: lang === "ar" ? "مزايا المستوى التالي" : "Next level benefits", text: level.next.benefits } : null;
+}
