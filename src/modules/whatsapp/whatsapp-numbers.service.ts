@@ -77,6 +77,14 @@ export class WhatsappNumbersService {
     return { token, phoneNumberId: row.phoneNumberId, numberId: row.id, label: row.label };
   }
 
+  // الرقم اللي الرسالة وصلت عليه بالظبط (تنزيل ملفات العملاء محتاج نفس الرقم)
+  async senderByPhoneId(tenantId: string, phoneNumberId: string | null): Promise<Sender | null> {
+    const main = await this.senderFor(tenantId);
+    if (!phoneNumberId || main?.phoneNumberId === phoneNumberId) return main;
+    const extra = await this.db.whatsappNumber.findFirst({ where: { tenantId, phoneNumberId, isConnected: true }, select: { id: true } });
+    return extra ? this.senderFor(tenantId, { numberId: extra.id }) : null;
+  }
+
   // رقم الـ webhook ده تبع الشركة دي؟ (الأساسي أو إضافي متوصل)
   async ownsIncoming(tenantId: string, phoneNumberId: string, mainPhoneNumberId: string | null): Promise<boolean> {
     if (!mainPhoneNumberId || phoneNumberId === mainPhoneNumberId) return true;

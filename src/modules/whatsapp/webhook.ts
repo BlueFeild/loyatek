@@ -6,6 +6,7 @@ import { recordWhatsappMessage, sendWhatsappTextMessage } from "./whatsapp.servi
 import { matchAutoReply, renderBotReply } from "./bot";
 import { statusesBelow } from "./campaign-report";
 import { OPT_REPLIES } from "./opt-out";
+import { fileFromMessage, type IncomingFile } from "./chat-files.logic";
 import { emitEvent } from "../integrations/events";
 import { container } from "../../core/container";
 
@@ -36,6 +37,8 @@ export interface IncomingMessage {
   replyId?: string;
   // id رسالتنا اللي العميل رد عليها / داس على زرارها
   contextId?: string;
+  // صورة / صوت / فيديو / ملف
+  file?: IncomingFile;
 }
 export interface AdReferral {
   sourceId: string;
@@ -57,6 +60,7 @@ export interface EchoMessage {
   id: string;
   text: string;
   type: string;
+  file?: IncomingFile;
 }
 
 type WebhookBatch = { phoneNumberId?: string; messages: IncomingMessage[]; statuses: StatusUpdate[]; echoes: EchoMessage[] };
@@ -72,6 +76,7 @@ export function parseWebhookPayload(body: any): WebhookBatch[] {
       const messages: IncomingMessage[] = [];
       for (const m of value.messages ?? []) {
         if (!m?.from || !m?.id) continue;
+        const file = fileFromMessage(m);
         const text =
           m.type === "text"
             ? m.text?.body ?? ""
@@ -79,19 +84,20 @@ export function parseWebhookPayload(body: any): WebhookBatch[] {
               ? m.button?.text ?? ""
               : m.type === "interactive"
                 ? m.interactive?.button_reply?.title ?? m.interactive?.list_reply?.title ?? ""
-                : `[${m.type}]`;
+                : file?.caption || `[${m.type}]`;
         const replyId = m.type === "interactive" ? m.interactive?.button_reply?.id ?? m.interactive?.list_reply?.id : m.type === "button" ? m.button?.payload : undefined;
         const ref = m.referral;
         const referral: AdReferral | undefined =
           ref && (ref.source_id || ref.headline)
             ? { sourceId: String(ref.source_id ?? ""), sourceType: String(ref.source_type ?? "ad"), headline: String(ref.headline ?? "").slice(0, 200), body: String(ref.body ?? "").slice(0, 500) }
             : undefined;
-        messages.push({ from: String(m.from), id: String(m.id), name: names.get(String(m.from)) || undefined, text: String(text), type: String(m.type), ...(referral ? { referral } : {}), ...(replyId ? { replyId: String(replyId) } : {}), ...(m.context?.id ? { contextId: String(m.context.id) } : {}) });
+        messages.push({ from: String(m.from), id: String(m.id), name: names.get(String(m.from)) || undefined, text: String(text), type: String(m.type), ...(referral ? { referral } : {}), ...(replyId ? { replyId: String(replyId) } : {}), ...(m.context?.id ? { contextId: String(m.context.id) } : {}), ...(file ? { file } : {}) });
       }
       const echoes: EchoMessage[] = [];
       for (const m of value.message_echoes ?? []) {
         if (!m?.to || !m?.id) continue;
-        echoes.push({ to: String(m.to), id: String(m.id), text: String(m.type === "text" ? m.text?.body ?? "" : `[${m.type}]`), type: String(m.type ?? "text") });
+        const file = fileFromMessage(m);
+        echoes.push({ to: String(m.to), id: String(m.id), text: String(m.type === "text" ? m.text?.body ?? "" : file?.caption || `[${m.type}]`), type: String(m.type ?? "text"), ...(file ? { file } : {}) });
       }
       const statuses: StatusUpdate[] = [];
       for (const s of value.statuses ?? []) {
@@ -214,7 +220,8 @@ export async function handleWebhook(tenantId: string, body: any) {
     for (const m of batch.messages) {
       const already = await prisma.whatsappMessage.findUnique({ where: { waMessageId: m.id } });
       if (already) continue; // Meta بتعيد بعت نفس الرسالة أحيانًا
-      await recordWhatsappMessage({ tenantId, direction: "IN", contactPhone: m.from, contactName: m.name, body: m.text, kind: m.type, waMessageId: m.id, phoneNumberId: viaNumber });
+      const saved = await recordWhatsappMessage({ tenantId, direction: "IN", contactPhone: m.from, contactName: m.name, body: m.text, kind: m.type, waMessageId: m.id, phoneNumberId: viaNumber });
+      await keepFile(tenantId, saved?.id, viaNumber, m.file);
       // ضغطة زرار رد سريع على رسالة حملة ← تتسجل في تقرير الوصول
       if (m.contextId) await container.whatsappReach.noteTap(tenantId, m).catch((err) => console.warn(`[whatsapp-webhook] click: ${(err as Error)?.message}`));
       emitEvent(tenantId, "whatsapp.message.received", { id: m.id, from: m.from, name: m.name ?? null, type: m.type, text: m.text, phoneNumberId: viaNumber ?? null, fromAd: Boolean(m.referral) });
@@ -265,9 +272,16 @@ export async function handleWebhook(tenantId: string, body: any) {
     for (const e of batch.echoes) {
       const already = await prisma.whatsappMessage.findUnique({ where: { waMessageId: e.id } });
       if (already) continue;
-      await recordWhatsappMessage({ tenantId, direction: "OUT", contactPhone: e.to, body: e.text, kind: "app", waMessageId: e.id, status: "sent" });
+      const saved = await recordWhatsappMessage({ tenantId, direction: "OUT", contactPhone: e.to, body: e.text, kind: "app", waMessageId: e.id, status: "sent" });
+      await keepFile(tenantId, saved?.id, viaNumber, e.file);
     }
   }
+}
+
+// مشكلة في الملف ماتوقفش باقي معالجة الرسالة
+async function keepFile(tenantId: string, messageId: string | undefined, phoneNumberId: string | null, file: IncomingFile | undefined) {
+  if (!file || !messageId) return;
+  await container.whatsappChatFiles.receive(tenantId, messageId, phoneNumberId, file).catch((err) => console.warn(`[whatsapp-webhook] file: ${(err as Error)?.message}`));
 }
 
 async function afterInbound(tenantId: string, phone: string, name: string | null, autoReplied: boolean) {

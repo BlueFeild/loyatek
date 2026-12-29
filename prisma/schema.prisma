@@ -1544,11 +1544,34 @@ model WhatsappMessage {
   clickedButton String?
   clickedAt     DateTime?
   createdAt     DateTime @default(now())
+  file          WhatsappChatFile?
 
   @@index([tenantId, contactPhone, createdAt])
   @@index([tenantId, createdAt])
   @@index([campaignId])
   @@map("whatsapp_messages")
+}
+
+// ملف بعته العميل (أو الشركة من الموبايل) في محادثة: بننزّله من Meta ونحتفظ بيه (رقم الملف عند Meta بيخلص بعد 7 أيام)
+model WhatsappChatFile {
+  id            String          @id @default(uuid())
+  tenantId      String
+  messageId     String          @unique
+  message       WhatsappMessage @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  waMediaId     String
+  phoneNumberId String?
+  kind          String // image | video | audio | document | sticker
+  mimeType      String
+  name          String?
+  size          Int             @default(0)
+  data          Bytes?
+  status        String          @default("PENDING") // PENDING | READY | FAILED | TOO_BIG | REMOVED
+  attempts      Int             @default(0)
+  triedAt       DateTime?
+  createdAt     DateTime        @default(now())
+
+  @@index([tenantId, createdAt])
+  @@map("whatsapp_chat_files")
 }
 
 // موظف الذكاء الاصطناعي على واتساب: بيرد على العملاء من بيانات الشركة الحقيقية (المنيو، الخدمات،

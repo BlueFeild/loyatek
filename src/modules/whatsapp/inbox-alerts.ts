@@ -23,6 +23,8 @@ const who = (name: string | null | undefined, phone: string) => (name?.trim() ? 
 const preview = (text: string) => (text.length > 80 ? `${text.slice(0, 77)}…` : text);
 
 // بعد ما الرسالة اتعاملت (البوت/الموظف الذكي/السيناريو): إشعار لو لازم
+const FILE_TEXT: Record<string, string> = { "[image]": "📷 Photo", "[video]": "🎬 Video", "[audio]": "🎤 Voice message", "[document]": "📄 File" };
+
 export async function alertInbound(tenantId: string, input: { phone: string; name?: string | null; text: string; before: ConvSnapshot }) {
   const after = await prisma.whatsappConversation.findUnique({ where: { tenantId_phone: { tenantId, phone: input.phone } }, select: { status: true, handoffReason: true } });
   const link = `/whatsapp?tab=chats&chat=${input.phone}`;
@@ -39,7 +41,7 @@ export async function alertInbound(tenantId: string, input: { phone: string; nam
   }
   // أول رسالة جديدة بعد ما كل حاجة اتقرت
   if (!input.before.hadUnread) {
-    await createNotification({ tenantId, type: "WHATSAPP_MESSAGE", title: `New WhatsApp message from ${who(input.name, input.phone)}`, body: preview(input.text || "(photo / file)"), link });
+    await createNotification({ tenantId, type: "WHATSAPP_MESSAGE", title: `New WhatsApp message from ${who(input.name, input.phone)}`, body: preview(FILE_TEXT[input.text] ?? (input.text || "(photo / file)")), link });
     return "new" as const;
   }
   return null;

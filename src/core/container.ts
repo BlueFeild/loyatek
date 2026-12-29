@@ -51,6 +51,9 @@ import { PrismaAgentBooker } from "../modules/whatsapp/agent-booking";
 import { FlowService } from "../modules/whatsapp/flow.service";
 import { WhatsappNumbersService } from "../modules/whatsapp/whatsapp-numbers.service";
 import { AccountHealthService, MetaAccountHealthGateway } from "../modules/whatsapp/account-health";
+import { WhatsappChatFileService } from "../modules/whatsapp/chat-files.service";
+import { PrismaChatFileRepository } from "../modules/whatsapp/chat-files.repository";
+import { MetaChatFileFetcher } from "../modules/whatsapp/chat-files.gateway";
 import { WhatsappMediaService } from "../modules/whatsapp/media.service";
 import { PrismaMediaRepository } from "../modules/whatsapp/media.repository";
 import { MetaChatMediaGateway } from "../modules/whatsapp/media.gateway";
@@ -212,6 +215,7 @@ export const container = {
   team: new TeamService(new PrismaTeamRepository(prisma), new EmailTeamMailer()),
   inboxTools: new InboxToolsService(new PrismaInboxToolsRepository(prisma), new MetaInboxMessenger(whatsappNumbers)),
   // تصميم واتساب الجديد: مكتبة الوسائط، تتبع الوصول، جمهور الحملة، اقتراح رد
+  whatsappChatFiles: new WhatsappChatFileService(new PrismaChatFileRepository(prisma), new MetaChatFileFetcher(), (tenantId, id) => whatsappNumbers.senderByPhoneId(tenantId, id)),
   whatsappMedia: new WhatsappMediaService(new PrismaMediaRepository(prisma), new MetaChatMediaGateway(prisma, whatsappNumbers)),
   whatsappReach: new ReachService(new PrismaReachRepository(prisma)),
   campaignDrafts: new CampaignDraftService(new PrismaCampaignDraftRepository(prisma)),

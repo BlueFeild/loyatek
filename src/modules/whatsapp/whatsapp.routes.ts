@@ -57,6 +57,7 @@ import { whatsappNumbersRouter } from "./whatsapp-numbers.routes";
 import { offersRouter } from "./offers";
 import { accountHealthRouter } from "./account-health.routes";
 import { whatsappMediaRouter } from "./media.routes";
+import { whatsappChatFilesRouter } from "./chat-files.routes";
 import { reachRouter } from "./reach.routes";
 import { audienceRouter } from "./audience.routes";
 import { campaignDraftsRouter } from "./campaign-drafts.routes";
@@ -98,6 +99,7 @@ whatsappRouter.use("/offers", offersRouter);
 whatsappRouter.use("/health", accountHealthRouter);
 // مكتبة الوسائط + تتبع الوصول + جمهور الحملة (معاينة وتثبيت)
 whatsappRouter.use("/media", whatsappMediaRouter);
+whatsappRouter.use("/chat-files", whatsappChatFilesRouter);
 whatsappRouter.use("/reach", reachRouter);
 whatsappRouter.use("/audience", audienceRouter);
 whatsappRouter.use("/campaign-drafts", campaignDraftsRouter);
@@ -462,7 +464,8 @@ whatsappRouter.get("/conversations", async (req, res) => {
 
 whatsappRouter.get("/conversations/:phone/messages", async (req, res) => {
   const phone = req.params.phone.replace(/[^\d]/g, "");
-  const rows = await prisma.whatsappMessage.findMany({ where: { tenantId: req.auth!.tenantId, contactPhone: phone }, orderBy: { createdAt: "asc" }, take: 300 });
+  const rows = await prisma.whatsappMessage.findMany({ where: { tenantId: req.auth!.tenantId, contactPhone: phone }, orderBy: { createdAt: "desc" }, take: 300, include: { file: { select: { id: true, kind: true, mimeType: true, name: true, size: true, status: true } } } });
+  rows.reverse(); // آخر 300 رسالة، الأقدم فوق
   // فتح المحادثة = اتقرت
   await markConversationRead(req.auth!.tenantId, phone);
   res.json(rows);
