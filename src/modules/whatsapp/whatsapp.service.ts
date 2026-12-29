@@ -35,8 +35,14 @@ interface SendMessageResult {
 // الحقول اللي بنستخدمها فعليًا من الرد
 interface MetaGraphResponse {
   id?: string;
-  error?: { message?: string };
+  error?: { message?: string; code?: number; error_subcode?: number; error_user_title?: string; error_user_msg?: string; error_data?: { details?: string } | string };
   messages?: { id: string }[];
+}
+
+// السبب المفهوم اللي Meta بتبعته جنب "Invalid parameter" (error_user_msg / details)
+export function metaReason(error: MetaGraphResponse["error"], fallback: string): string {
+  const details = typeof error?.error_data === "object" ? error.error_data?.details : undefined;
+  return error?.error_user_msg?.trim() || details?.trim() || error?.message || fallback;
 }
 
 // بديل آمن لـ catch (err: any) - الـ catch clause نوعها unknown
@@ -415,7 +421,11 @@ export async function createWhatsappTemplate(
     });
 
     const data = (await res.json()) as MetaGraphResponse;
-    if (!res.ok) return { ok: false, error: data?.error?.message || "Meta rejected the template submission" };
+    if (!res.ok) {
+      const reason = metaReason(data?.error, "Meta rejected the template submission");
+      console.warn(`[whatsapp] template refused by Meta: code=${data?.error?.code} subcode=${data?.error?.error_subcode} ${reason}`);
+      return { ok: false, error: reason };
+    }
     return { ok: true, metaTemplateId: data.id };
   } catch (err: unknown) {
     return { ok: false, error: `Could not reach Meta: ${errorMessage(err)}` };

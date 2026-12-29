@@ -14,9 +14,23 @@ export const META_FETCH_TIMEOUT_MS = 20_000;
 export const MEDIA_UPLOAD_TIMEOUT_MS = 90_000;
 export const MIN_CARDS = 2;
 
+// Meta بترفض أي إيموجي أو سطر جديد أو علامات تنسيق في نص الزرار ("Invalid parameter").
+// بنشيلهم لوحدنا بدل ما الحملة كلها تترفض (نص الرسالة نفسه الإيموجي فيه مسموح)
+export function plainButtonText(text: string): string {
+  return text
+    .replace(/[\p{Extended_Pictographic}\p{Emoji_Modifier}\u{1F1E6}-\u{1F1FF}\u{FE0F}\u{200D}\u{20E3}]/gu, "")
+    .replace(/[*~`]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+const buttonText = z
+  .string()
+  .transform(plainButtonText)
+  .pipe(z.string().min(1, "Write the button text").max(25, "Button text can be up to 25 characters"));
+
 const buttonSchema = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("QUICK_REPLY"), text: z.string().trim().min(1).max(25) }),
-  z.object({ type: z.literal("URL"), text: z.string().trim().min(1).max(25), url: z.string().trim().url().refine((u) => u.startsWith("https://"), "Button links must start with https://") }),
+  z.object({ type: z.literal("QUICK_REPLY"), text: buttonText }),
+  z.object({ type: z.literal("URL"), text: buttonText, url: z.string().trim().url().refine((u) => u.startsWith("https://"), "Button links must start with https://") }),
 ]);
 
 export const carouselCardSchema = z.object({
@@ -91,15 +105,15 @@ export function headerTypeForMime(mime: string): HeaderType | null {
 }
 
 export const standardButtonSchema = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("QUICK_REPLY"), text: z.string().trim().min(1, "Write the button text").max(25, "Button text can be up to 25 characters") }),
+  z.object({ type: z.literal("QUICK_REPLY"), text: buttonText }),
   z.object({
     type: z.literal("URL"),
-    text: z.string().trim().min(1, "Write the button text").max(25, "Button text can be up to 25 characters"),
+    text: buttonText,
     url: z.string().trim().url("Enter a full link, e.g. https://your-site.com").refine((u) => u.startsWith("https://"), "Button links must start with https://"),
   }),
   z.object({
     type: z.literal("PHONE_NUMBER"),
-    text: z.string().trim().min(1, "Write the button text").max(25, "Button text can be up to 25 characters"),
+    text: buttonText,
     phone: z.string().trim().regex(/^\+?[\d\s-]{7,20}$/, "Enter the phone number with country code, e.g. +97455551234"),
   }),
 ]);
