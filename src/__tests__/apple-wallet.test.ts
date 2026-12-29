@@ -187,7 +187,7 @@ describe("Apple Wallet - شكل البطاقة زي معاينة الاستود�
     expect(c.primaryFields).toEqual([]);
     expect(c.secondaryFields.map((f) => f.key)).toEqual(["member", "tier"]);
     expect(c.auxiliaryFields).toHaveLength(1);
-    expect(c.auxiliaryFields[0].value).toBe("\u200e\u2068الذهبي\u2069 · 996 to go");
+    expect(c.auxiliaryFields[0].value).toBe("\u200e996 to go · \u2068الذهبي\u2069");
     expect(c.backFields.find((f) => f.key === "balance")).toMatchObject({ value: "4", changeMessage: "Points: %@" });
     expect(c.backFields.find((f) => f.key === "ready")?.changeMessage).toContain("%@");
     expect(im["strip.png"]!.readUInt32BE(16)).toBe(375);
