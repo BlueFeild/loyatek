@@ -103,7 +103,7 @@ export const MODULE_NAMES: Record<(typeof ALL_MODULES)[number], string> = {
   store: "Online Store",
   sms: "SMS Messages",
   website: "Informative Website",
-  catering: "Catering & Buffet",
+  catering: "Catering",
 };
 
 // خدمات الشركة واخداها من غير تاريخ انتهاء (أو حساب المنصة): الدفع فيها مش هيضيف حاجة

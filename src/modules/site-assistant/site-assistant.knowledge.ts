@@ -79,8 +79,8 @@ export const SERVICES_KB: ServiceInfo[] = [
   },
   {
     id: "catering",
-    name: "Catering & Buffet",
-    nameAr: "الكاترينج والبوفيه",
+    name: "Catering",
+    nameAr: "الكاترينج",
     forWho: "restaurants, cafés and kitchens that also cater events (add-on to Active Menu and order)",
     features:
       "Add catering and buffet packages to your menu: open buffet, coffee break, plated, boxed meals, live station; price per person or per package, minimum/maximum people, advance preparation hours, what is included (service staff, heaters, tables). Customers pick the number of people and the event date/time and order with your payment methods. Needs the Menu service.",

@@ -33,6 +33,8 @@ async function menuItems(tenantId: string, catering: boolean, publicOnly: boolea
       e(catering ? i.name : c.name, "Description", i.description),
       ...readOptionGroups(i.options).flatMap((g) => [e(catering ? i.name : c.name, "Choice", g.name), ...g.choices.map((x) => e(catering ? i.name : c.name, "Choice", x.name))]),
       ...(readCatering(i.catering)?.customIncludes ?? []).map((x) => e(i.name, "Included", x)),
+      ...(readCatering(i.catering)?.tiers ?? []).filter((x) => x.note).map((x) => e(i.name, "Tier note", x.note)),
+      ...(readCatering(i.catering)?.addons ?? []).map((x) => e(i.name, "Add-on", x.name)),
     ]),
   ]);
 }

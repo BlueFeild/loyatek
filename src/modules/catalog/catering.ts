@@ -13,11 +13,30 @@ export const CATERING_SERVICE_TYPES = ["open_buffet", "coffee_break", "plated", 
 export const CATERING_INCLUDES = ["staff", "heaters", "tables"] as const;
 export const CATERING_PREP_HOURS = [0, 6, 12, 24, 48, 72, 96, 168] as const;
 
+// أسعار بالكمية ("50 كوب = 850") + إضافات بسعر ثابت للطلب كله ("باريستا إضافي +300") - 2026-12-30
+export const CATERING_UNITS = ["guests", "cups", "boxes", "pieces"] as const;
+export const CATERING_MAX_TIERS = 10;
+export const CATERING_MAX_ADDONS = 12;
+const rowId = z.string().trim().min(1).max(40);
+const usd = z.number().min(0, "Prices can't be negative").max(1_000_000);
+const uniqueIds = (l: { id: string }[]) => new Set(l.map((x) => x.id)).size === l.length;
+const tierSchema = z.object({
+  id: rowId,
+  qty: z.number().int("Use whole numbers for the quantity").min(1, "Write the quantity of each tier").max(100_000),
+  price: usd,
+  note: z.string().trim().max(60).optional().default(""),
+  popular: z.boolean().optional().default(false),
+});
+const addonSchema = z.object({ id: rowId, name: z.string().trim().min(1, "Write a name for each add-on").max(60), price: usd });
+
 export const cateringSchema = z
   .object({
     serviceType: z.enum(CATERING_SERVICE_TYPES),
     customType: z.string().trim().max(60).optional().default(""),
-    pricing: z.enum(["per_person", "per_package"]),
+    pricing: z.enum(["per_person", "per_package", "tiers"]),
+    unit: z.enum(CATERING_UNITS).optional().default("guests"),
+    tiers: z.array(tierSchema).max(CATERING_MAX_TIERS, "Up to 10 tiers per package").optional().default([]).refine(uniqueIds, "Two tiers have the same id"),
+    addons: z.array(addonSchema).max(CATERING_MAX_ADDONS, "Up to 12 add-ons per package").optional().default([]).refine(uniqueIds, "Two add-ons have the same id"),
     minPeople: z.number().int().min(1).max(10000),
     maxPeople: z.number().int().min(1).max(10000).nullable().optional().default(null),
     step: z.number().int().min(1).max(1000).optional().default(1),
@@ -45,6 +64,8 @@ export const cateringSchema = z
       .default([]),
   })
   .refine((c) => c.maxPeople == null || c.maxPeople >= c.minPeople, { message: "Maximum people must be at least the minimum" })
+  .refine((c) => c.pricing !== "tiers" || c.tiers.length > 0, { message: "Add at least one tier with its price" })
+  .refine((c) => new Set(c.tiers.map((t) => t.qty)).size === c.tiers.length, { message: "Two tiers have the same quantity" })
   .refine((c) => c.serviceType !== "custom" || c.customType.length > 0, { message: "Write your own service type" });
 
 export type Catering = z.infer<typeof cateringSchema>;
@@ -78,6 +99,31 @@ export function cateringLinePrice(c: Catering, finalUnitUsd: number, extrasUsd: 
   return Math.round(total * 1e6) / 1e6;
 }
 
+// الكمية اللي العميل اختارها (لازم تكون من المعروضة على الباقة دي)
+export function pickTier(name: string, c: Catering, tierId: string | undefined) {
+  const tier = c.tiers.find((t) => t.id === tierId);
+  if (!tier) throw new CateringError(`Please choose one of the sizes of ${name}.`, "TIER_REQUIRED");
+  return tier;
+}
+
+// الإضافات المختارة: سعرها ثابت للطلب كله (مش × الأشخاص)، والمكرر بيتحسب مرة
+export function pickAddons(name: string, c: Catering, ids: string[] | undefined) {
+  return [...new Set(ids ?? [])].map((id) => {
+    const a = c.addons.find((x) => x.id === id);
+    if (!a) throw new CateringError(`An extra of ${name} isn't available anymore. Please choose again.`, "BAD_ADDON");
+    return a;
+  });
+}
+
+export function tierLabel(c: Catering, qty: number): string {
+  return `${qty} ${c.unit}`;
+}
+
+// سعر الصنف نفسه (menu_items.price): في أسعار الكميات = أقل سعر (للترتيب والعرض "يبدأ من")
+export function basePrice(c: Catering, typed: number | undefined): number | undefined {
+  return c.pricing === "tiers" ? Math.min(...c.tiers.map((t) => t.price)) : typed;
+}
+
 // ميعاد المناسبة بتوقيت البيزنس → لحظة UTC، ولازم يكون بعد دلوقتي بساعات التحضير (أكبر رقم في الطلب)
 export function checkEventTime(date: string | undefined, time: string | undefined, tz: string, prepHours: number, now: Date = new Date()): Date {
   if (!date || !time) throw new CateringError("Please choose the date and time of your event.", "EVENT_REQUIRED");
@@ -92,7 +138,7 @@ export function checkEventTime(date: string | undefined, time: string | undefine
   return at;
 }
 
-const TYPE_LABEL: Record<string, string> = { open_buffet: "Open buffet", coffee_break: "Coffee break", plated: "Plated / set menu", boxed: "Boxed meals", live_station: "Live station" };
+const TYPE_LABEL: Record<string, string> = { open_buffet: "Open buffet", coffee_break: "Coffee break", plated: "Plated / set menu", boxed: "Boxed meals", live_station: "Catering cart / station" };
 export function cateringTypeLabel(c: Catering): string {
   return c.serviceType === "custom" ? c.customType : TYPE_LABEL[c.serviceType];
 }

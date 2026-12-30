@@ -50,7 +50,7 @@ publicCateringRouter.get("/:slug", async (req, res) => {
 const orderSchema = z.object({
   customerName: z.string().trim().min(1).max(120),
   customerPhone: z.string().trim().min(1).max(40),
-  items: z.array(z.object({ menuItemId: z.string().uuid(), quantity: z.number().int().positive().max(99).default(1), options: pickedOptionsSchema.optional(), people: z.number().int().positive().max(10000) })).min(1).max(10),
+  items: z.array(z.object({ menuItemId: z.string().uuid(), quantity: z.number().int().positive().max(99).default(1), options: pickedOptionsSchema.optional(), people: z.number().int().positive().max(10000).optional(), tierId: z.string().max(40).optional(), addonIds: z.array(z.string().max(40)).max(12).optional() })).min(1).max(10),
   eventDate: z.string().max(10),
   eventTime: z.string().max(5),
   paymentMethodId: z.string().max(64).optional(),

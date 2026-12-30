@@ -20,7 +20,7 @@ import { AUTO_GATEWAYS, askGateway, forEachPage, recheckCancelled } from "../pay
 import { MenuOptionError, optionsText, readOptionGroups, resolveOptions, type PickedOptions } from "./menu-options";
 import { isSoldOut, menuOpenState, menuTimezone } from "./menu-hours";
 import { AppError } from "../../core/errors";
-import { formatEventLocal, CateringError, cateringLinePrice, cateringTypeLabel, checkEventTime, checkPeople, readCatering } from "./catering";
+import { formatEventLocal, CateringError, cateringLinePrice, cateringTypeLabel, checkEventTime, checkPeople, pickAddons, pickTier, readCatering, tierLabel } from "./catering";
 
 // توقيت المحل: إعداد المنيو، وإلا توقيت صفحة الحجز، وإلا قطر
 export async function catalogTimezone(tenantId: string, own?: string | null) {
@@ -92,6 +92,9 @@ interface OrderItemInput {
   options?: PickedOptions;
   // باكدج كاترينج: عدد الأشخاص (الكمية بتبقى 1)
   people?: number;
+  // باكدج بأسعار كميات: الكمية المختارة + الإضافات
+  tierId?: string;
+  addonIds?: string[];
 }
 
 interface CreateOrderInput {
@@ -139,7 +142,7 @@ async function notifyNewOrder(order: { isCatering?: boolean; eventAt?: Date | nu
 
   const tz = await catalogTimezone(tenantId, settings.timezone);
   const cateringLine = order.isCatering && order.eventAt
-    ? `🍱 Catering — ${order.people ?? ""} people — event ${formatEventLocal(order.eventAt, tz)}\n`
+    ? `🍱 Catering — ${order.people ? `${order.people} people — ` : ""}event ${formatEventLocal(order.eventAt, tz)}\n`
     : "";
   const items = cateringLine + order.items.map((i) => { const o = optionsText(i.options); const pp = (i as { people?: number | null }).people; return `${i.quantity ?? 1}× ${i.name ?? ""}${pp ? ` — ${pp} people` : ""}${o ? ` (${o})` : ""}`; }).join("\n") + (order.note ? "\n📝 " + order.note : "");
 
@@ -233,17 +236,30 @@ async function createOrderInner(input: CreateOrderInput) {
     }
     // السعر بعد الخصم الشغال (الخصم المنتهي = السعر الكامل) + الإضافات - من قاعدة البيانات بس
     if (catering) {
-      let people: number;
+      let people: number | null = null;
+      let tier: ReturnType<typeof pickTier> | null = null;
+      let addons: ReturnType<typeof pickAddons> = [];
       try {
-        people = checkPeople(item.name, catering, line.people);
+        if (catering.pricing === "tiers") {
+          tier = pickTier(item.name, catering, line.tierId);
+          if (catering.unit === "guests") people = tier.qty;
+        } else people = checkPeople(item.name, catering, line.people);
+        addons = pickAddons(item.name, catering, line.addonIds);
       } catch (e) {
         if (e instanceof CateringError) throw new AppError(400, e.code, e.message);
         throw e;
       }
       maxPrep = Math.max(maxPrep, catering.prepHours);
-      cateringPeople += people;
-      const linePrice = cateringLinePrice(catering, menuItemFinalPrice(item, now), picked.extraUsd, people);
-      return { menuItemId: item.id, name: `${item.name} (${cateringTypeLabel(catering)})`, price: linePrice, quantity: 1, people, ...(picked.chosen.length ? { options: picked.chosen as unknown as Prisma.InputJsonValue } : {}) };
+      cateringPeople += people ?? 0;
+      // الخصم على سعر الكمية/الباقة، والإضافات بسعرها كامل
+      const main = tier ? menuItemFinalPrice({ ...item, price: tier.price }, now) + picked.extraUsd : cateringLinePrice(catering, menuItemFinalPrice(item, now), picked.extraUsd, people ?? 1);
+      const linePrice = Math.round((main + addons.reduce((s, a) => s + a.price, 0)) * 1e6) / 1e6;
+      const chosen = [
+        ...(tier ? [{ group: "Size", choice: tierLabel(catering, tier.qty), price: tier.price }] : []),
+        ...picked.chosen,
+        ...addons.map((a) => ({ group: "Add-ons", choice: a.name, price: a.price })),
+      ];
+      return { menuItemId: item.id, name: `${item.name} (${cateringTypeLabel(catering)})`, price: linePrice, quantity: 1, people, ...(chosen.length ? { options: chosen as unknown as Prisma.InputJsonValue } : {}) };
     }
     const price = Math.round((menuItemFinalPrice(item, now) + picked.extraUsd) * 1e6) / 1e6;
     return { menuItemId: item.id, name: item.name, price, quantity: line.quantity, ...(picked.chosen.length ? { options: picked.chosen as unknown as Prisma.InputJsonValue } : {}) };
@@ -285,7 +301,7 @@ async function createOrderInner(input: CreateOrderInput) {
         orderNumber,
         isCatering: eventAt != null,
         eventAt,
-        people: eventAt ? cateringPeople : null,
+        people: eventAt && cateringPeople > 0 ? cateringPeople : null,
         note: input.note?.trim().slice(0, 200) || null,
         mode: input.mode,
         tableLabel: input.tableLabel,

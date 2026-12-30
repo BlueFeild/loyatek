@@ -6,10 +6,12 @@ import { prisma } from "../../config/db";
 import { requireAuth, requireRole } from "../../middleware/auth";
 import { requireModule } from "../../middleware/module-access";
 import { isModuleLive } from "../../utils/platform-config";
-import { cateringSchema, formatEventLocal } from "../catalog/catering";
+import { basePrice, cateringSchema, formatEventLocal, readCatering } from "../catalog/catering";
 import { catalogTimezone, getOrCreateCatalogSettings, markOrderPaidManually } from "../catalog/catalog.service";
 import { imageDataUrlSchema } from "../../utils/image-data-url";
 import { container } from "../../core/container";
+import { SlidingWindowLimiter, envNumber } from "../../utils/rate-limit";
+import { photoFromUrl } from "./photo-from-url";
 
 // خدمة الكاترينج المستقلة (2026-12-10): مش محتاجة اشتراك المنيو خالص.
 // الباكدجات متخزنة كأصناف menu_items جوه قسم isCatering (أقل مخاطرة + نفس منطق التسعير والطلب)،
@@ -22,7 +24,7 @@ const PACKAGE_WHERE = (tenantId: string) => ({ tenantId, catering: { not: Prisma
 async function cateringCategoryId(tenantId: string) {
   const c = await prisma.menuCategory.findFirst({ where: { tenantId, isCatering: true }, orderBy: { sortOrder: "asc" } });
   if (c) return c.id;
-  const made = await prisma.menuCategory.create({ data: { tenantId, name: "Catering & Buffet", isCatering: true, hidden: true, sortOrder: 9999 } });
+  const made = await prisma.menuCategory.create({ data: { tenantId, name: "Catering", isCatering: true, hidden: true, sortOrder: 9999 } });
   return made.id;
 }
 
@@ -74,7 +76,7 @@ cateringRouter.post("/packages", requireRole("OWNER", "ADMIN", "MANAGER"), async
   const count = await prisma.menuItem.count({ where: { categoryId } });
   const { catering, ...d } = parsed.data;
   const item = await prisma.menuItem.create({
-    data: { tenantId, categoryId, name: d.name, description: d.description ?? "", price: d.price ?? 0, photoDataUrl: d.photoDataUrl ?? null, discountPct: d.discountPct ?? null, catering, sortOrder: count },
+    data: { tenantId, categoryId, name: d.name, description: d.description ?? "", price: basePrice(catering, d.price) ?? 0, photoDataUrl: d.photoDataUrl ?? null, discountPct: d.discountPct ?? null, catering, sortOrder: count },
   });
   res.status(201).json(item);
 });
@@ -87,9 +89,19 @@ cateringRouter.patch("/packages/:id", requireRole("OWNER", "ADMIN", "MANAGER"), 
   const { discountPct: pct, ...rest } = parsed.data;
   const item = await prisma.menuItem.update({
     where: { id: own.id },
-    data: { ...rest, ...(pct !== undefined ? { discountPct: pct, ...(pct === null ? { discountEndsAt: null } : {}) } : {}) },
+    data: { ...rest, ...(rest.catering ? { price: basePrice(rest.catering, rest.price) } : readCatering(own.catering)?.pricing === "tiers" ? { price: undefined } : {}), ...(pct !== undefined ? { discountPct: pct, ...(pct === null ? { discountEndsAt: null } : {}) } : {}) },
   });
   res.json(item);
+});
+
+// صورة من رابط: السيرفر بينزّلها (رابط https عام بس، من غير تحويلات) ويرجّعها للمتصفح يقصّها ويحفظها مع الباقة
+const photoUrlLimiter = new SlidingWindowLimiter(envNumber("CATERING_PHOTO_URL_PER_10MIN", 30), 10 * 60_000);
+cateringRouter.post("/photo-from-url", requireRole("OWNER", "ADMIN", "MANAGER"), async (req, res) => {
+  const parsed = z.object({ url: z.string().trim().url().max(2000) }).safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Paste the full link of the photo (it starts with https://)." });
+  if (photoUrlLimiter.hit(req.auth!.tenantId)) return res.status(429).json({ error: "Too many photos from links. Please wait a few minutes." });
+  try { res.json({ dataUrl: await photoFromUrl(parsed.data.url) }); }
+  catch (e) { throw e instanceof AppError ? e : new AppError(422, "PHOTO_URL_FAILED", "Couldn't get a photo from this link. Save the photo on your device and upload it."); }
 });
 
 cateringRouter.delete("/packages/:id", requireRole("OWNER", "ADMIN", "MANAGER"), async (req, res) => {
