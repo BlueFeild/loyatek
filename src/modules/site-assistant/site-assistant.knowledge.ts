@@ -83,7 +83,7 @@ export const SERVICES_KB: ServiceInfo[] = [
     nameAr: "الكاترينج",
     forWho: "restaurants, cafés and kitchens that also cater events (add-on to Active Menu and order)",
     features:
-      "Add catering and buffet packages to your menu: open buffet, coffee break, plated, boxed meals, live station; price per person or per package, minimum/maximum people, advance preparation hours, what is included (service staff, heaters, tables). Customers pick the number of people and the event date/time and order with your payment methods. Needs the Menu service.",
+      "Add catering packages to your menu: open buffet, coffee cart / station, coffee break, plated, boxed meals; prices by quantity (e.g. 50 or 100 cups), per person or one price, optional paid add-ons, minimum/maximum people, advance preparation hours, what is included (service staff, heaters, tables). Customers pick the number of people and the event date/time and order with your payment methods. Needs the Menu service.",
   },
   {
     id: "walogin",

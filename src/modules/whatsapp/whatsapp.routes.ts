@@ -69,6 +69,8 @@ import { BOOKING_TEMPLATE_PURPOSES, LOYALTY_TEMPLATE_PURPOSES,
   STORE_TEMPLATE_PURPOSES,
   ensureStoreTemplates,
   PROPERTY_TEMPLATE_PURPOSES, TICKET_TEMPLATE_PURPOSES, ensureTicketTemplates,
+  CHAT_TEMPLATE_PURPOSES,
+  ensureChatTemplates,
   ensurePropertyTemplates, ORDER_TEMPLATE_PURPOSES, ensureBookingTemplates, ensureLoyaltyTemplates, ensureOrderTemplates, getApprovedBookingTemplate, type ManagedTemplatePurpose, type TemplateLang } from "./booking-templates";
 import { publicApiBaseUrl } from "../../utils/public-url";
 import { NUMBER_TAKEN_MESSAGE, phoneNumberTakenElsewhere } from "./number-ownership";
@@ -373,6 +375,8 @@ managedTemplateRoutes("/loyalty-templates", LOYALTY_TEMPLATE_PURPOSES, ensureLoy
 managedTemplateRoutes("/store-templates", STORE_TEMPLATE_PURPOSES, ensureStoreTemplates);
 managedTemplateRoutes("/property-templates", PROPERTY_TEMPLATE_PURPOSES, ensurePropertyTemplates);
 managedTemplateRoutes("/ticket-templates", TICKET_TEMPLATE_PURPOSES, ensureTicketTemplates);
+// رسالة بداية محادثة جديدة (جزء من واتساب CRM المدفوع)
+managedTemplateRoutes("/chat-templates", CHAT_TEMPLATE_PURPOSES, ensureChatTemplates);
 
 // --- البوت: ردود تلقائية بالكلمات المفتاحية ---
 

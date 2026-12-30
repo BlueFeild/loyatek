@@ -34,11 +34,14 @@ export interface SendableTemplate {
   // ممكن يتبعت من هنا؟ (معتمد ومن غير صورة رأس) - غير كده السبب
   sendable: boolean;
   reason: string | null;
+  // قوالبنا الجاهزة: الغرض + القيم اللي نقدر نملاها (اسم النشاط)
+  purpose?: string | null;
+  paramDefaults?: string[];
 }
 
 // القوالب: المعتمدة الأول. اللي لسه PENDING بنسأل Meta عن حالتها (أول 10 بس)
 // الأعمدة اللي القايمة محتاجاها بس (من غير صور الرأس/الكروت التقيلة)
-const LIST_FIELDS = { id: true, name: true, language: true, bodyText: true, status: true, metaTemplateId: true } as const;
+const LIST_FIELDS = { id: true, name: true, language: true, bodyText: true, status: true, metaTemplateId: true, purpose: true } as const;
 
 export async function listInboxTemplates(tenantId: string): Promise<SendableTemplate[]> {
   const rows = await prisma.whatsappTemplate.findMany({ where: { tenantId }, orderBy: { createdAt: "desc" }, select: LIST_FIELDS });
@@ -59,6 +62,8 @@ export async function listInboxTemplates(tenantId: string): Promise<SendableTemp
       );
     }
   }
+  // اسم النشاط بيتملي لوحده في رسالة بداية المحادثة
+  const business = rows.some((t) => t.purpose === "CHAT_OPENING") ? (await prisma.tenant.findUnique({ where: { id: tenantId }, select: { name: true } }))?.name ?? "" : "";
   const list: SendableTemplate[] = rows.map((t) => {
     const reason =
       t.status !== "APPROVED"
@@ -66,7 +71,7 @@ export async function listInboxTemplates(tenantId: string): Promise<SendableTemp
           ? "Rejected by Meta"
           : "Waiting for Meta approval"
         : null;
-    return { id: t.id, name: t.name, language: t.language, bodyText: t.bodyText, paramCount: templateParamCount(t.bodyText), status: t.status, sendable: !reason, reason };
+    return { id: t.id, name: t.name, language: t.language, bodyText: t.bodyText, paramCount: templateParamCount(t.bodyText), status: t.status, sendable: !reason, reason, purpose: t.purpose, ...(t.purpose === "CHAT_OPENING" ? { paramDefaults: ["", business, ""] } : {}) };
   });
   // Meta بترفض hello_world من أي رقم حقيقي - بيظهر لرقم التجربة بس
   const own = await prisma.whatsappSettings.findUnique({ where: { tenantId }, select: { displayPhoneNumber: true } });

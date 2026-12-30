@@ -22,7 +22,10 @@ export const PROPERTY_TEMPLATE_PURPOSES = ["PROPERTY_NEW_ENQUIRY", "PROPERTY_NEW
 export type PropertyTemplatePurpose = (typeof PROPERTY_TEMPLATE_PURPOSES)[number];
 export const TICKET_TEMPLATE_PURPOSES = ["TICKET_CONFIRMED", "TICKET_REMINDER"] as const;
 export type TicketTemplatePurpose = (typeof TICKET_TEMPLATE_PURPOSES)[number];
-export type ManagedTemplatePurpose = BookingTemplatePurpose | OrderTemplatePurpose | LoyaltyTemplatePurpose | StoreTemplatePurpose | PropertyTemplatePurpose | TicketTemplatePurpose;
+// رسالة بداية محادثة جديدة: الموظف بيكتب الاسم والموضوع ويبعتها من "محادثة جديدة" (2026-12-30)
+export const CHAT_TEMPLATE_PURPOSES = ["CHAT_OPENING"] as const;
+export type ChatTemplatePurpose = (typeof CHAT_TEMPLATE_PURPOSES)[number];
+export type ManagedTemplatePurpose = ChatTemplatePurpose | BookingTemplatePurpose | OrderTemplatePurpose | LoyaltyTemplatePurpose | StoreTemplatePurpose | PropertyTemplatePurpose | TicketTemplatePurpose;
 export type TemplateLang = "en" | "ar";
 
 interface TemplateDef {
@@ -31,6 +34,8 @@ interface TemplateDef {
   params: string[];
   body: Record<TemplateLang, string>;
   example: string[];
+  // الافتراضي UTILITY. رسالة بداية المحادثة مش مرتبطة بطلب للعميل → تسويقية عند Meta
+  category?: "UTILITY" | "MARKETING";
 }
 
 // Meta بترفض متغير في أول أو آخر النص - كل قالب بيبدأ وبيخلص بكلام.
@@ -552,7 +557,28 @@ See you soon!`,
   },
 };
 
-const MANAGED_TEMPLATES: Record<ManagedTemplatePurpose, TemplateDef> = { ...BOOKING_TEMPLATES, ...ORDER_TEMPLATES, ...LOYALTY_TEMPLATES, ...STORE_TEMPLATES, ...PROPERTY_TEMPLATES, ...TICKET_TEMPLATES };
+export const CHAT_TEMPLATES: Record<ChatTemplatePurpose, TemplateDef> = {
+  CHAT_OPENING: {
+    name: "bf_chat_opening",
+    params: ["customer_name", "business", "topic"],
+    category: "MARKETING",
+    body: {
+      en: `Hello {{1}},
+
+This is the team at {{2}}. We'd like to talk with you about {{3}}.
+
+Is now a good time? Just reply to this message.`,
+      ar: `مرحبًا {{1}}،
+
+معك فريق {{2}}. نود التواصل معك بخصوص {{3}}.
+
+هل الوقت مناسب للحديث؟ يمكنك الرد على هذه الرسالة مباشرة.`,
+    },
+    example: ["Fatima", "Blue Cafe", "your catering request"],
+  },
+};
+
+const MANAGED_TEMPLATES: Record<ManagedTemplatePurpose, TemplateDef> = { ...BOOKING_TEMPLATES, ...ORDER_TEMPLATES, ...LOYALTY_TEMPLATES, ...STORE_TEMPLATES, ...PROPERTY_TEMPLATES, ...TICKET_TEMPLATES, ...CHAT_TEMPLATES };
 
 export function templateName(purpose: ManagedTemplatePurpose, lang: TemplateLang) {
   return `${MANAGED_TEMPLATES[purpose].name}_${lang}`;
@@ -588,6 +614,10 @@ export function ensureTicketTemplates(tenantId: string, lang: TemplateLang) {
   return ensureTemplates(tenantId, lang, TICKET_TEMPLATE_PURPOSES);
 }
 
+export function ensureChatTemplates(tenantId: string, lang: TemplateLang) {
+  return ensureTemplates(tenantId, lang, CHAT_TEMPLATE_PURPOSES);
+}
+
 export function ensureLoyaltyTemplates(tenantId: string, lang: TemplateLang) {
   return ensureTemplates(tenantId, lang, LOYALTY_TEMPLATE_PURPOSES);
 }
@@ -612,7 +642,7 @@ async function ensureTemplates(tenantId: string, lang: TemplateLang, purposes: r
     const created = await createWhatsappTemplate(settings.metaAccessToken, settings.metaWabaId, {
       name,
       language: lang,
-      category: "UTILITY",
+      category: def.category ?? "UTILITY",
       bodyText: def.body[lang],
       bodyExamples: def.example,
     });
@@ -633,7 +663,7 @@ async function ensureTemplates(tenantId: string, lang: TemplateLang, purposes: r
       settingsId: settings.id,
       name,
       language: lang,
-      category: "UTILITY",
+      category: def.category ?? "UTILITY",
       bodyText: def.body[lang],
       metaTemplateId,
       status: status as "PENDING" | "APPROVED" | "REJECTED",
