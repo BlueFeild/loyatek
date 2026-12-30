@@ -3,7 +3,7 @@ import type { HealthStore, ProbeAccount } from "./social-health.service";
 import type { SocialTokenService } from "./social-token.service";
 import type { SocialPlatform } from "./social-types";
 
-const PLATFORM_LABEL: Record<string, string> = { FACEBOOK: "Facebook", INSTAGRAM: "Instagram", TIKTOK: "TikTok", BLUESKY: "Bluesky" };
+const PLATFORM_LABEL: Record<string, string> = { FACEBOOK: "Facebook", INSTAGRAM: "Instagram", TIKTOK: "TikTok", SNAPCHAT: "Snapchat", BLUESKY: "Bluesky" };
 
 // الحساب اتقطع: بنغيّر الحالة لـ NEEDS_RECONNECT مرة واحدة بس (updateMany بشرط الحالة القديمة)،
 // واللي غيّرها هو بس اللي يطلّع الإشعار → إشعار واحد لكل قطعة مهما كان عدد البوستات اللي فشلت

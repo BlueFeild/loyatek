@@ -14,7 +14,7 @@ function acc(p: Partial<ProbeAccount> & { id: string; platform: string }): Probe
 describe("buildPlatformCards", () => {
   it("shows not connected cards with a connect fix when nothing is connected", () => {
     const cards = buildPlatformCards({ accounts: [], results: new Map(), config: cfg, adsExpiresAt: null, now });
-    expect(cards.map((c) => c.state)).toEqual(["not_connected", "not_connected", "not_connected", "not_connected"]);
+    expect(cards.map((c) => c.state)).toEqual(["not_connected", "not_connected", "not_connected", "unavailable", "not_connected"]);
     expect(cards[0].problems[0].fix).toBe("connect_meta");
     expect(cards[2].problems[0].fix).toBe("connect_tiktok");
   });
@@ -38,8 +38,8 @@ describe("buildPlatformCards", () => {
     expect(cards[0].state).toBe("needs_reconnect");
     expect(cards[0].problems[0].fix).toBe("reconnect_meta");
     expect(cards[2].state).toBe("unavailable");
-    expect(cards[3].state).toBe("warning");
-    expect(cards[3].problems[0].code).toBe("TOKEN_EXPIRES_SOON");
+    expect(cards[4].state).toBe("warning");
+    expect(cards[4].problems[0].code).toBe("TOKEN_EXPIRES_SOON");
   });
 });
 

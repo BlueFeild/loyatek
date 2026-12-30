@@ -68,7 +68,7 @@ describe("albums, stories and first comment: validation", () => {
     ["5 photos on Bluesky", { accountIds: [BS], options: { kind: "album", mediaIds: [1, 2, 3, 4, 5].map(uuid) } }, /Bluesky takes up to 4/],
     ["a reel without video", { mediaId: uuid(1), options: { kind: "reel" } }, /needs a video/],
     ["an empty story", { accountIds: [FB], options: { kind: "story" } }, /story needs/],
-    ["a TikTok story", { accountIds: [IG, TT], mediaId: uuid(1), options: { kind: "story" } }, /Facebook and Instagram only/],
+    ["a TikTok story", { accountIds: [IG, TT], mediaId: uuid(1), options: { kind: "story" } }, /Facebook, Instagram and Snapchat only/],
     ["a Facebook video story", { accountIds: [FB], mediaId: uuid(20), options: { kind: "story" } }, /take a photo/],
     ["a first comment on Bluesky only", { accountIds: [BS], options: { firstComment: "x" } }, /first comment/i],
   ])("refuses %s", async (_n, body, msg) => {

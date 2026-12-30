@@ -280,6 +280,21 @@ socialRouter.get("/tiktok/creator-info", async (req, res) => {
   res.json(await socialAccountService.tiktokCreatorInfo(req.auth!.tenantId, accountId));
 });
 
+// ---------- سناب شات ----------
+socialRouter.get("/snapchat/connect-url", canConnect, (req, res) => {
+  res.json(socialAccountService.snapchatConnectUrl(req.auth!.tenantId, req.auth!.userId));
+});
+socialRouter.post("/snapchat/complete", canConnect, async (req, res) => {
+  const parsed = tiktokCompleteSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Missing the Snapchat code — press Connect Snapchat again." });
+  res.json(await socialAccountService.snapchatComplete(req.auth!.tenantId, req.auth!.userId, parsed.data.code, parsed.data.state));
+});
+export const publicSnapchatCallbackRouter = Router();
+publicSnapchatCallbackRouter.get("/", (req, res) => {
+  const one = (v: unknown) => (typeof v === "string" ? v : undefined);
+  res.redirect(302, socialAccountService.snapchatCallback({ code: one(req.query.code), state: one(req.query.state), error: one(req.query.error), error_description: one(req.query.error_description) }));
+});
+
 export const publicTikTokCallbackRouter = Router();
 publicTikTokCallbackRouter.get("/", async (req, res) => {
   const q = req.query as Record<string, string | undefined>;

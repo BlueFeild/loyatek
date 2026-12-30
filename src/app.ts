@@ -70,7 +70,7 @@ import { paymentSettingsRouter } from "./modules/payment-settings/payment-settin
 import { erpDemoRouter } from "./modules/erp-demo/erp-demo.routes";
 import { adminCreditsRouter, creditsRouter } from "./modules/credits/credit.routes";
 import { aiRouter, auditRouter } from "./modules/ai/ai.routes";
-import { publicSocialApprovalRouter, publicSocialMediaRouter, publicSocialReportRouter, publicSocialWebhookRouter, publicTikTokCallbackRouter, socialRouter } from "./modules/social/social.routes";
+import { publicSocialApprovalRouter, publicSocialMediaRouter, publicSocialReportRouter, publicSocialWebhookRouter, publicSnapchatCallbackRouter, publicTikTokCallbackRouter, socialRouter } from "./modules/social/social.routes";
 import { integrationsRouter } from "./modules/integrations/integrations.routes";
 import { publicApiRouter } from "./modules/integrations/public-api.routes";
 import { adminMetaRatesRouter, publicMetaRatesRouter } from "./modules/whatsapp/meta-rates.routes";
@@ -260,6 +260,7 @@ app.use("/api/social", socialRouter);
 app.use("/api/public/social/media", publicSocialMediaRouter);
 app.use("/api/public/social/webhook", publicSocialWebhookRouter);
 app.use("/api/public/social/tiktok/callback", publicTikTokCallbackRouter);
+app.use("/api/public/social/snapchat/callback", publicSnapchatCallbackRouter);
 app.use("/api/public/social/approval", publicSocialApprovalRouter);
 app.use("/api/public/social/reports", publicSocialReportRouter);
 // مفاتيح API + Webhooks (لوحة التاجر) + الـ API العام للبرامج الخارجية (Make / Zapier)

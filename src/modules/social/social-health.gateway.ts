@@ -6,6 +6,7 @@ import type { AccountHealthProbe, ProbeAccount, ProbeResult } from "./social-hea
 // فحص الحسابات عند المنصات نفسها: التوكن شغال؟ الصفحة لسه معانا؟ انستجرام متربط؟ تيك توك متوافق عليه؟
 export interface HealthProbeDeps {
   tiktokCreatorInfo?: (accessToken: string) => Promise<TikTokCreatorInfo>;
+  snapchatProfile?: (accessToken: string) => Promise<unknown>;
   blueskyConnect?: (handle: string, appPassword: string) => Promise<DiscoveredAccount>;
 }
 
@@ -28,6 +29,10 @@ export class PlatformHealthProbe implements AccountHealthProbe {
       if (a.platform === "FACEBOOK") return await this.facebook(a, token);
       if (a.platform === "INSTAGRAM") return await this.instagram(a, token);
       if (a.platform === "TIKTOK") return await this.tiktok(token);
+      if (a.platform === "SNAPCHAT") {
+        await this.deps.snapchatProfile?.(token);
+        return { problems: [] };
+      }
       if (a.platform === "BLUESKY") return await this.bluesky(a, token);
       return { problems: [] };
     } catch (err) {

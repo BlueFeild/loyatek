@@ -4,6 +4,7 @@ import { hasModuleAccess } from "../../middleware/module-access";
 import { PrismaSocialRepository } from "./social.repository";
 import { SocialTokenService } from "./social-token.service";
 import { TikTokGateway } from "./tiktok.gateway";
+import { SnapchatGateway } from "./snapchat.gateway";
 import { PrismaWeekPlanRepository } from "./social-week-plan.repository";
 import { WeekPlanService } from "./social-week-plan.service";
 import { PrismaInsightsRepository } from "./social-insights.repository";
@@ -26,7 +27,7 @@ const meta = new MetaInsightsSource();
 export const socialInsightsService = new SocialInsightsService(
   new PrismaInsightsRepository(prisma),
   new RoutingInsightsSource({ FACEBOOK: meta, INSTAGRAM: meta, TIKTOK: new TikTokInsightsSource() }),
-  new SocialTokenService(socialRepo, { TIKTOK: new TikTokGateway() })
+  new SocialTokenService(socialRepo, { TIKTOK: new TikTokGateway(), SNAPCHAT: new SnapchatGateway() })
 );
 
 // التقرير الشهري (اللي بيتبعت للعميل) فيه أرقام البوستات كمان

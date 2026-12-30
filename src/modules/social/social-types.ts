@@ -145,12 +145,19 @@ export interface RefreshedTokens {
   refreshExpiresAt: Date | null;
 }
 
-// ربط تيك توك (OAuth): لينك الدخول → الكود → الحساب
-export interface TikTokConnector {
+// ربط بصفحة دخول المنصة (OAuth): لينك الدخول → الكود → الحساب
+export interface OAuthConnector {
   readonly enabled: boolean;
   authorizeUrl(state: string, redirectUri: string): string;
   exchangeCode(code: string, redirectUri: string): Promise<DiscoveredAccount>;
   refresh(refreshToken: string): Promise<RefreshedTokens>;
+}
+
+export interface SnapchatProfileReader {
+  myProfile(accessToken: string): Promise<{ id: string; name: string; username: string | null; logoUrl: string | null }>;
+}
+
+export interface TikTokConnector extends OAuthConnector {
   creatorInfo(accessToken: string): Promise<TikTokCreatorInfo>;
 }
 

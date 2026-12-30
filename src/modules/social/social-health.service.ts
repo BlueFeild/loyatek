@@ -3,11 +3,11 @@ import { utcToZonedParts, zonedDateHourToUtc, isValidTimeZone } from "../../util
 // شاشة "ربط الحسابات" + "أحسن وقت للنشر" (2026-12-05).
 // الخدمة دي مابتعرفش Meta ولا Prisma: بتتعامل مع interfaces بس (الـ probe + الـ store)
 
-export type HealthPlatform = "FACEBOOK" | "INSTAGRAM" | "TIKTOK" | "BLUESKY";
-export const HEALTH_PLATFORMS: HealthPlatform[] = ["FACEBOOK", "INSTAGRAM", "TIKTOK", "BLUESKY"];
+export type HealthPlatform = "FACEBOOK" | "INSTAGRAM" | "TIKTOK" | "SNAPCHAT" | "BLUESKY";
+export const HEALTH_PLATFORMS: HealthPlatform[] = ["FACEBOOK", "INSTAGRAM", "TIKTOK", "SNAPCHAT", "BLUESKY"];
 
 // الزرار اللي بيظهر جنب المشكلة (الواجهة بتحوّله لزرار ربط / شرح)
-export type HealthFix = "connect_meta" | "reconnect_meta" | "link_instagram" | "connect_tiktok" | "reconnect_tiktok" | "tiktok_review" | "connect_bluesky" | "reconnect_bluesky" | "meta_permissions" | null;
+export type HealthFix = "connect_meta" | "reconnect_meta" | "link_instagram" | "connect_tiktok" | "reconnect_tiktok" | "tiktok_review" | "connect_snapchat" | "reconnect_snapchat" | "connect_bluesky" | "reconnect_bluesky" | "meta_permissions" | null;
 
 export interface HealthProblem {
   code: string;
@@ -59,6 +59,7 @@ export interface HealthStore {
 export interface PlatformConfig {
   meta: boolean;
   tiktok: boolean;
+  snapchat?: boolean;
   bluesky: boolean;
 }
 
@@ -77,8 +78,8 @@ const CACHE_MS = 5 * 60 * 1000;
 // قبل انتهاء التوكن بأسبوعين نحذّر
 const EXPIRY_WARN_MS = 14 * 24 * 60 * 60 * 1000;
 
-const RECONNECT_FIX: Record<HealthPlatform, HealthFix> = { FACEBOOK: "reconnect_meta", INSTAGRAM: "reconnect_meta", TIKTOK: "reconnect_tiktok", BLUESKY: "reconnect_bluesky" };
-const CONNECT_FIX: Record<HealthPlatform, HealthFix> = { FACEBOOK: "connect_meta", INSTAGRAM: "connect_meta", TIKTOK: "connect_tiktok", BLUESKY: "connect_bluesky" };
+const RECONNECT_FIX: Record<HealthPlatform, HealthFix> = { FACEBOOK: "reconnect_meta", INSTAGRAM: "reconnect_meta", TIKTOK: "reconnect_tiktok", SNAPCHAT: "reconnect_snapchat", BLUESKY: "reconnect_bluesky" };
+const CONNECT_FIX: Record<HealthPlatform, HealthFix> = { FACEBOOK: "connect_meta", INSTAGRAM: "connect_meta", TIKTOK: "connect_tiktok", SNAPCHAT: "connect_snapchat", BLUESKY: "connect_bluesky" };
 
 // ---------- كروت المنصات (دالة صافية - عليها اختبارات) ----------
 export function buildPlatformCards(input: {
@@ -91,7 +92,7 @@ export function buildPlatformCards(input: {
   const { accounts, results, config, now } = input;
   return HEALTH_PLATFORMS.map((platform) => {
     const mine = accounts.filter((a) => a.platform === platform && a.status !== "DISCONNECTED");
-    const enabled = platform === "TIKTOK" ? config.tiktok : platform === "BLUESKY" ? config.bluesky : config.meta;
+    const enabled = platform === "TIKTOK" ? config.tiktok : platform === "SNAPCHAT" ? Boolean(config.snapchat) : platform === "BLUESKY" ? config.bluesky : config.meta;
     const problems: HealthProblem[] = [];
     const expiries: Date[] = [];
     let anyOk = false;
@@ -138,8 +139,8 @@ export function buildPlatformCards(input: {
     const soonest = expiries.sort((x, y) => x.getTime() - y.getTime())[0] ?? null;
     if (soonest && anyOk) {
       const left = soonest.getTime() - now.getTime();
-      // تيك توك بيتجدد لوحده كل يوم - مانحذّرش منه
-      if (platform !== "TIKTOK" && left < EXPIRY_WARN_MS) {
+      // تيك توك وسناب التوكن بتاعهم بيتجدد لوحده - مانحذّرش منه
+      if (platform !== "TIKTOK" && platform !== "SNAPCHAT" && left < EXPIRY_WARN_MS) {
         problems.push({
           code: left <= 0 ? "TOKEN_EXPIRED" : "TOKEN_EXPIRES_SOON",
           message: left <= 0 ? "The connection expired. Connect again." : `The connection ends on ${soonest.toISOString().slice(0, 10)}. Connect again before then so nothing stops.`,

@@ -1,6 +1,6 @@
 import { AppError, NotFoundError, ValidationError } from "../../core/errors";
 import type { SocialStore } from "./social.repository";
-import type { DiscoveredAccount, MetaAccountConnector, TikTokConnector } from "./social-types";
+import type { DiscoveredAccount, MetaAccountConnector, OAuthConnector, TikTokConnector } from "./social-types";
 import { SocialTokenService } from "./social-token.service";
 import { decryptToken, encryptToken } from "./token-crypto";
 
@@ -9,6 +9,7 @@ const TIKTOK_STATE_TTL_MS = 15 * 60 * 1000;
 
 export interface SocialAccountOptions {
   tiktok?: TikTokConnector;
+  snapchat?: OAuthConnector;
   tokens?: SocialTokenService;
   // عنوان الباك إند العام (تيك توك بيرجع على /api/public/social/tiktok/callback)
   publicApiBaseUrl?: () => string;
@@ -52,6 +53,7 @@ export class SocialAccountService {
         graphVersion: (process.env.META_GRAPH_VERSION || "v26.0").trim(),
       },
       tiktok: { enabled: Boolean(this.tiktok?.enabled) },
+      snapchat: { enabled: Boolean(this.opts.snapchat?.enabled) },
       bluesky: { enabled: Boolean(this.opts.bluesky) },
     };
   }
@@ -161,6 +163,50 @@ export class SocialAccountService {
       throw new AppError(403, "TIKTOK_WRONG_ACCOUNT", "This TikTok connection was started from another account — press Connect TikTok again from here.");
     }
     const account = await this.requireTikTok().exchangeCode(code, this.tiktokRedirectUri());
+    await this.save(tenantId, userId, [account]);
+    return { accounts: await this.store.listAccounts(tenantId), connected: 1 };
+  }
+
+  // ---------- سناب شات (نفس طريقة تيك توك: الربط بيكمل من لوحة التحكم وصاحبها داخل بحسابه) ----------
+  private snapchatRedirectUri() {
+    return process.env.SNAPCHAT_REDIRECT_URI?.trim() || `${(this.opts.publicApiBaseUrl ?? (() => "http://localhost:4000"))()}/api/public/social/snapchat/callback`;
+  }
+
+  private requireSnapchat(): OAuthConnector {
+    if (!this.opts.snapchat?.enabled) throw new AppError(503, "SNAPCHAT_NOT_SET_UP", "Connecting Snapchat isn't switched on yet — please contact BlueField support.");
+    return this.opts.snapchat;
+  }
+
+  // null = لينك بايظ أو تابع لمنصة تانية أو خلص وقته
+  private readSnapchatState(raw: string | undefined): { t: string; u: string | null } | null {
+    try {
+      const s = JSON.parse(decryptToken(Buffer.from(String(raw ?? ""), "base64url").toString("utf8"))) as { p?: string; t?: string; u?: string | null; e?: number };
+      return s.p === "SNAPCHAT" && s.t && Number(s.e) >= this.now().getTime() ? { t: s.t, u: s.u ?? null } : null;
+    } catch {
+      return null;
+    }
+  }
+
+  snapchatConnectUrl(tenantId: string, userId: string | null) {
+    const snapchat = this.requireSnapchat();
+    const state = Buffer.from(encryptToken(JSON.stringify({ p: "SNAPCHAT", t: tenantId, u: userId, e: this.now().getTime() + TIKTOK_STATE_TTL_MS }))).toString("base64url");
+    return { url: snapchat.authorizeUrl(state, this.snapchatRedirectUri()) };
+  }
+
+  snapchatCallback(query: { code?: string; state?: string; error?: string; error_description?: string }): string {
+    const back = (params: Record<string, string>) => `${(this.opts.frontendBaseUrl ?? (() => ""))()}/social?${new URLSearchParams({ tool: "accounts", ...params }).toString()}`;
+    if (!this.readSnapchatState(query.state)) return back({ snapchat_error: "The Snapchat link expired — press Connect Snapchat again." });
+    if (query.error || !query.code) return back({ snapchat_error: !query.error || query.error === "access_denied" ? "Snapchat connection was cancelled." : `Snapchat: ${query.error_description || query.error}` });
+    return back({ snapchat_code: query.code, snapchat_state: String(query.state) });
+  }
+
+  async snapchatComplete(tenantId: string, userId: string | null, code: string, rawState: string) {
+    const state = this.readSnapchatState(rawState);
+    if (!state) throw new ValidationError("The Snapchat link expired — press Connect Snapchat again.");
+    if (state.t !== tenantId || state.u !== (userId ?? null)) {
+      throw new AppError(403, "SNAPCHAT_WRONG_ACCOUNT", "This Snapchat connection was started from another account — press Connect Snapchat again from here.");
+    }
+    const account = await this.requireSnapchat().exchangeCode(code, this.snapchatRedirectUri());
     await this.save(tenantId, userId, [account]);
     return { accounts: await this.store.listAccounts(tenantId), connected: 1 };
   }

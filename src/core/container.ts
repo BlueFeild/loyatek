@@ -74,6 +74,7 @@ import { PrismaInboxRepository } from "../modules/social/social-inbox.repository
 import { SocialInboxService } from "../modules/social/social-inbox.service";
 import { socialInboxTeam } from "../modules/social/social-inbox-team.wiring";
 import { TikTokGateway } from "../modules/social/tiktok.gateway";
+import { SnapchatGateway } from "../modules/social/snapchat.gateway";
 import { RoutingPublisher, SocialTokenService } from "../modules/social/social-token.service";
 import { PrismaAdsRepository } from "../modules/social/ads.repository";
 import { MetaAdsGateway } from "../modules/social/meta-ads.gateway";
@@ -112,9 +113,10 @@ const providers = makeAiProviders();
 const socialStore = new PrismaSocialRepository(prisma);
 const metaSocial = new MetaSocialGateway();
 const tiktok = new TikTokGateway();
-const socialTokens = new SocialTokenService(socialStore, { TIKTOK: tiktok });
+const snapchat = new SnapchatGateway();
+const socialTokens = new SocialTokenService(socialStore, { TIKTOK: tiktok, SNAPCHAT: snapchat });
 const bluesky = new BlueskyGateway();
-const socialPublisher = new RoutingPublisher({ FACEBOOK: metaSocial, INSTAGRAM: metaSocial, TIKTOK: tiktok, BLUESKY: bluesky });
+const socialPublisher = new RoutingPublisher({ FACEBOOK: metaSocial, INSTAGRAM: metaSocial, TIKTOK: tiktok, SNAPCHAT: snapchat, BLUESKY: bluesky });
 const socialAdsService = new SocialAdsService(new PrismaAdsRepository(prisma), new MetaAdsGateway(), {
   limits: async () => {
     const c = await getPlatformConfig();
@@ -223,7 +225,7 @@ export const container = {
   whatsappSuggest: new ReplySuggestService(new PrismaAiAgentRepository(prisma), providers.copy, creditService, generations, storeAgent),
   flowService: new FlowService(flowRepository, new MetaFlowMessenger(whatsappNumbers)),
   aiAgentService: new AiAgentService(new PrismaAiAgentRepository(prisma), new MetaAgentMessenger(whatsappNumbers), providers.agent, creditService, new PrismaAgentBooker(prisma), undefined, storeAgent),
-  socialAccountService: new SocialAccountService(socialStore, metaSocial, { tiktok, tokens: socialTokens, publicApiBaseUrl, frontendBaseUrl, adsAuth: socialAdsService, bluesky }),
+  socialAccountService: new SocialAccountService(socialStore, metaSocial, { tiktok, snapchat, tokens: socialTokens, publicApiBaseUrl, frontendBaseUrl, adsAuth: socialAdsService, bluesky }),
   socialPostService,
   socialPlanner,
   socialReportService: new SocialReportService(new PrismaReportRepository(prisma), { frontendBaseUrl, sendEmail }),

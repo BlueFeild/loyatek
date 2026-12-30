@@ -5,10 +5,11 @@ import type { MediaRef, PostPatch, SocialStore } from "./social.repository";
 import type { PostInput } from "./social.schemas";
 import { SOCIAL_LIMITS, SOCIAL_MEDIA_TYPES, SocialPlatformError, type PostOptions, type PublishMedia, type SocialPublisher } from "./social-types";
 import { SocialTokenService } from "./social-token.service";
+import { SNAPCHAT_LIMITS } from "./snapchat.gateway";
 import { BLUESKY_LIMITS, graphemeLength } from "./bluesky.gateway";
 
-// المنصات اللي النشر عليها شغال دلوقتي (سناب لسه)
-const PUBLISHABLE = new Set(["FACEBOOK", "INSTAGRAM", "TIKTOK", "BLUESKY"]);
+// المنصات اللي النشر عليها شغال دلوقتي
+const PUBLISHABLE = new Set(["FACEBOOK", "INSTAGRAM", "TIKTOK", "SNAPCHAT", "BLUESKY"]);
 const TIKTOK_CAPTION_MAX = 2200;
 // أقصى مدة لتكرار البوست
 const REPEAT_MAX_DAYS = 366;
@@ -122,6 +123,12 @@ export class SocialPostService {
       if (media?.kind === "video") throw new ValidationError("Bluesky takes text and photos only — remove the video or untick Bluesky.");
       if (graphemeLength(caption) > BLUESKY_LIMITS.textMax) throw new ValidationError(`Bluesky posts can be up to ${BLUESKY_LIMITS.textMax} characters.`);
     }
+    if (accounts.some((a) => a.platform === "SNAPCHAT")) {
+      if (!media) throw new ValidationError("Snapchat needs a photo or a video.");
+      if (files.length > 1) throw new ValidationError("Snapchat takes one photo or video at a time — untick Snapchat or use one photo.");
+      if (media.kind === "video" && media.mimeType !== "video/mp4") throw new ValidationError("Snapchat needs an MP4 video — save the video as MP4 or untick Snapchat.");
+      if (media.kind === "video" && kind !== "story" && caption.length > SNAPCHAT_LIMITS.descriptionMax) throw new ValidationError(`Snapchat Spotlight text can be up to ${SNAPCHAT_LIMITS.descriptionMax} characters.`);
+    }
     const options: PostOptions = {};
     if (kind && kind !== "post") options.kind = kind;
     if (files.length > 1) options.mediaIds = files.map((f) => f.id);
@@ -194,7 +201,7 @@ export class SocialPostService {
     if (kind === "reel" && files[0]?.kind !== "video") throw new ValidationError("A reel needs a video.");
     if (kind === "story") {
       if (!files.length) throw new ValidationError("A story needs a photo or a video.");
-      if (platforms.some((p) => p !== "FACEBOOK" && p !== "INSTAGRAM")) throw new ValidationError("Stories can be posted to Facebook and Instagram only — untick the other accounts.");
+      if (platforms.some((p) => p !== "FACEBOOK" && p !== "INSTAGRAM" && p !== "SNAPCHAT")) throw new ValidationError("Stories can be posted to Facebook, Instagram and Snapchat only — untick the other accounts.");
       if (files[0].kind === "video" && platforms.includes("FACEBOOK")) throw new ValidationError("Facebook stories take a photo here — untick Facebook or use a photo.");
     }
   }
