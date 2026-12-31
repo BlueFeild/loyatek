@@ -27,6 +27,8 @@ export interface ProbeAccount {
   status: string;
   lastError: string | null;
   tokenExpiresAt: Date | null;
+  // آخر تعديل على الحساب: ربط من جديد = الفحص القديم مابقاش ينفع
+  updatedAt?: Date;
   // التوكن بعد فك التشفير/التجديد (null = مش قادرين نقراه)
   readToken(): Promise<string>;
 }
@@ -306,7 +308,7 @@ export function nextOccurrences(slots: BestTimeSlot[], tz: string, now: Date): s
 
 // ---------- الخدمة ----------
 export class SocialHealthService {
-  private cache = new Map<string, { at: number; result: ProbeResult }>();
+  private cache = new Map<string, { at: number; stamp: number; result: ProbeResult }>();
 
   constructor(
     private readonly store: HealthStore,
@@ -323,8 +325,9 @@ export class SocialHealthService {
       accounts
         .filter((a) => a.status === "ACTIVE")
         .map(async (a) => {
+          const stamp = a.updatedAt?.getTime() ?? 0;
           const cached = this.cache.get(a.id);
-          if (!opts.refresh && cached && nowMs - cached.at < CACHE_MS) return results.set(a.id, cached.result);
+          if (!opts.refresh && cached && cached.stamp === stamp && nowMs - cached.at < CACHE_MS) return results.set(a.id, cached.result);
           let r: ProbeResult;
           try {
             r = await this.probe.check(a);
@@ -332,8 +335,11 @@ export class SocialHealthService {
             // المنصة مش بترد: مانقولش "اتقطع" - نقول بس إننا ماقدرناش نتأكد
             r = { problems: [{ code: "CHECK_FAILED", message: `${a.name}: we couldn't check this account right now (${(err as Error).message.slice(0, 120)}).`, fix: null, level: "warning" }] };
           }
-          if (r.needsReconnect) await this.store.markNeedsReconnect(a.id, (r.reconnectReason || "The connection stopped working").slice(0, 500));
-          this.cache.set(a.id, { at: nowMs, result: r });
+          // المقطوع مابيتحفظش: أول ما التاجر يربط تاني لازم نفحص من جديد
+          if (r.needsReconnect) {
+            await this.store.markNeedsReconnect(a.id, (r.reconnectReason || "The connection stopped working").slice(0, 500));
+            this.cache.delete(a.id);
+          } else this.cache.set(a.id, { at: nowMs, stamp, result: r });
           results.set(a.id, r);
         })
     );

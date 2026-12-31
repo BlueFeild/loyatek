@@ -85,17 +85,23 @@ describe("SocialHealthService", () => {
     return { s, marked };
   }
 
-  it("marks a broken account and caches the check", async () => {
+  it("marks a broken account and checks again right after it is reconnected", async () => {
+    const account = acc({ id: "p", platform: "FACEBOOK", updatedAt: new Date(1000) });
+    const { s, marked } = store([account]);
+    let broken = true;
     let calls = 0;
-    const { s, marked } = store([acc({ id: "p", platform: "FACEBOOK" })]);
-    const svc = new SocialHealthService(s, { check: async (): Promise<ProbeResult> => (calls++, { needsReconnect: true, reconnectReason: "expired", problems: [] }) }, () => cfg, () => now);
-    const h = await svc.health("t");
-    expect(h.platforms[0].state).toBe("needs_reconnect");
+    const svc = new SocialHealthService(s, { check: async (): Promise<ProbeResult> => (calls++, broken ? { needsReconnect: true, reconnectReason: "expired", problems: [] } : { problems: [] }) }, () => cfg, () => now);
+    expect((await svc.health("t")).platforms[0].state).toBe("needs_reconnect");
     expect(marked).toEqual(["p"]);
+    broken = false; // ربط تاني في نفس الدقيقة
+    expect((await svc.health("t")).platforms[0].state).toBe("connected");
     await svc.health("t");
-    expect(calls).toBe(1);
+    expect(calls).toBe(2); // السليم بيتحفظ
+    account.updatedAt = new Date(2000); // ربط من جديد = فحص جديد
+    await svc.health("t");
+    expect(calls).toBe(3);
     await svc.health("t", { refresh: true });
-    expect(calls).toBe(2);
+    expect(calls).toBe(4);
   });
 
   it("a platform that doesn't answer is a warning, not a reconnect", async () => {

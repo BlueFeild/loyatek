@@ -39,7 +39,7 @@ export class PrismaHealthRepository implements HealthStore {
   async accounts(tenantId: string): Promise<ProbeAccount[]> {
     const rows = await this.db.socialAccount.findMany({
       where: { tenantId, status: { not: "DISCONNECTED" } },
-      select: { id: true, platform: true, externalId: true, name: true, username: true, parentId: true, status: true, lastError: true, tokenExpiresAt: true, accessToken: true, refreshToken: true },
+      select: { id: true, platform: true, externalId: true, name: true, username: true, parentId: true, status: true, lastError: true, tokenExpiresAt: true, accessToken: true, refreshToken: true, updatedAt: true },
       orderBy: [{ platform: "asc" }, { name: "asc" }],
     });
     return rows.map((r) => ({
@@ -52,6 +52,7 @@ export class PrismaHealthRepository implements HealthStore {
       status: r.status,
       lastError: r.lastError,
       tokenExpiresAt: r.tokenExpiresAt,
+      updatedAt: r.updatedAt,
       readToken: () => this.tokens.accessToken({ id: r.id, platform: r.platform as SocialPlatform, accessToken: r.accessToken, tokenExpiresAt: r.tokenExpiresAt, refreshToken: r.refreshToken }),
     }));
   }
