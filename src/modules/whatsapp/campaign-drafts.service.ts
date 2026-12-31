@@ -20,7 +20,7 @@ export const campaignDraftSchema = z.object({
   ratio: z.string().max(10).default("1:1"),
   body: z.string().max(1024).default(""),
   media: mediaRef.default(null),
-  cards: z.array(z.object({ media: mediaRef, name: z.string().max(120), price: z.string().max(14) })).max(10).default([]),
+  cards: z.array(z.object({ media: mediaRef, name: z.string().max(120), price: z.string().max(14), url: z.string().max(2000).optional() })).max(10).default([]),
   cardBtns: z.enum(["both", "order", "contact"]).default("both"),
   order: z.object({ on: z.boolean(), text: z.string().max(60), url: z.string().max(2000) }),
   contact: z.object({ on: z.boolean(), text: z.string().max(60), kind: z.enum(["reply", "call"]), phone: z.string().max(30) }),

@@ -1,3 +1,4 @@
+import { defaultBrand } from "../../utils/default-brand";
 import express, { Router, type Request, type Response } from "express";
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
@@ -15,7 +16,7 @@ async function getOrCreateSettings(tenantId: string) {
   if (existing) return existing;
   // طلبين في نفس اللحظة أول مرة: اللي يتأخر يقرا الصف اللي اتعمل
   try {
-    return await prisma.linktreeSettings.create({ data: { tenantId } });
+    return await prisma.linktreeSettings.create({ data: { tenantId, displayName: await defaultBrand(tenantId) } });
   } catch (err) {
     if ((err as { code?: string }).code !== "P2002") throw err;
     return prisma.linktreeSettings.findUniqueOrThrow({ where: { tenantId } });

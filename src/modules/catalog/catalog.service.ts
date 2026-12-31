@@ -1,3 +1,4 @@
+import { defaultBrand } from "../../utils/default-brand";
 import { Prisma } from "@prisma/client";
 import { menuItemFinalPrice } from "./menu-pricing";
 import { prisma } from "../../config/db";
@@ -39,7 +40,7 @@ export async function getOrCreateCatalogSettings(tenantId: string) {
   if (existing) return existing;
   // طلبين في نفس اللحظة أول مرة: اللي يتأخر يقرا الصف اللي اتعمل
   try {
-    return await prisma.catalogSettings.create({ data: { tenantId } });
+    return await prisma.catalogSettings.create({ data: { tenantId, brandName: await defaultBrand(tenantId) } });
   } catch (err) {
     if ((err as { code?: string }).code !== "P2002") throw err;
     return prisma.catalogSettings.findUniqueOrThrow({ where: { tenantId } });

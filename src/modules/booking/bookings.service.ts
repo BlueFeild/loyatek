@@ -1,3 +1,4 @@
+import { defaultBrand } from "../../utils/default-brand";
 import { Prisma } from "@prisma/client";
 import { sendAutoSmsLater } from "../sms/sms-auto";
 import { answersText, resolveAnswers } from "./booking-questions";
@@ -32,7 +33,7 @@ export async function getOrCreateSettings(tenantId: string) {
   if (existing) return existing;
   // أول زيارة: طلبين في نفس اللحظة ممكن يحاولوا يعملوا الصف → اللي يتأخر يقرا اللي اتعمل
   try {
-    return await prisma.bookingSettings.create({ data: { tenantId } });
+    return await prisma.bookingSettings.create({ data: { tenantId, brandName: await defaultBrand(tenantId) } });
   } catch (err) {
     if ((err as { code?: string }).code !== "P2002") throw err;
     return prisma.bookingSettings.findUniqueOrThrow({ where: { tenantId } });
