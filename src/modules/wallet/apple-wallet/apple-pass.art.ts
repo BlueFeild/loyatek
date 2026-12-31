@@ -110,6 +110,7 @@ export function stripSvg(i: StripInput): string {
   const full = STRIP_W - PAD * 2;
   const dense = !!i.stamps;
   const parts: { h: number; draw: (y: number) => string }[] = [];
+  let stampsAt = -1; // مكان صف الأختام بين الأجزاء
   const text = (t: string, y: number, size: number, weight: number, opacity = 1, x = start) =>
     `<text x="${x}" y="${y}" text-anchor="${anchor}" font-family="Cairo" font-size="${size}" font-weight="${weight}" fill="${ink}" fill-opacity="${opacity}">${esc(bidi(t))}</text>`;
   // مقاس الأيقونة (نص القطر): مع الأختام المساحة أقل
@@ -138,6 +139,7 @@ export function stripSvg(i: StripInput): string {
     const d = Math.min(rows === 2 ? 16 : 31, (full - gap * (perRow - 1)) / perRow);
     // خمس أختام أو أقل بيتوزعوا على العرض كله زي المعاينة
     const step = Math.min(d + 46, perRow > 1 ? (full - d) / (perRow - 1) : 0);
+    stampsAt = parts.length;
     parts.push({
       h: rows * d + (rows - 1) * gap,
       draw: (y) => Array.from({ length: total }, (_, k) => {
@@ -184,14 +186,22 @@ export function stripSvg(i: StripInput): string {
 
   const used = parts.reduce((a, p) => a + p.h, 0);
   const gap = Math.min(dense ? 8 : 13, (STRIP_H - 9 - used) / Math.max(1, parts.length - 1));
+  // الأيقونة ماتركبش على آخر ختم: من غير عنوان خدمة بننزّل الأختام تحتها، ولو المساحة ماتكفيش الأيقونة بتصغر
+  let shownR = iconR, drop = 0;
+  if (stampsAt >= 0 && iconR) {
+    const stampsY = 3 + parts.slice(0, stampsAt).reduce((a, p) => a + p.h + gap, 0);
+    const free = STRIP_H - 6 - (3 + used + gap * (parts.length - 1));
+    drop = Math.min(Math.max(0, iconR * 2 + 7 - stampsY), Math.max(0, free));
+    shownR = Math.max(10, Math.min(iconR, (stampsY + drop - 6) / 2));
+  }
   let y = 3;
   let body = "";
-  for (const p of parts) { body += p.draw(y); y += p.h + gap; }
+  parts.forEach((p, k) => { if (k === stampsAt) y += drop; body += p.draw(y); y += p.h + gap; });
 
   let icon = "";
   if (i.icon) {
     const far = (r: number) => (rtl ? PAD + r : STRIP_W - PAD - r);
-    const img = i.icon.kind === "image", r = iconR, cy = r + 3;
+    const img = i.icon.kind === "image", r = shownR, cy = r + 3;
     if (i.icon.mode === "watermark") {
       const d = { s: 84, m: 112, l: 140 }[i.icon.size];
       icon = `<g opacity="0.16">${art(i.icon, far(d / 2), STRIP_H / 2, img ? d : d * 0.85, ink, "ic")}</g>`;

@@ -31,4 +31,13 @@ describe("اختيارات التصميم على كارت Apple", () => {
     const svg = stripSvg({ ...base, balance: "1234567890", unit: "فنجان قهوة مختصة" });
     expect(Number(/font-size="(\d+)"[^>]*>1234567890/.exec(svg)![1])).toBeLessThan(34);
   });
+  it("أيقونة الركن ما بتركبش على آخر ختم في أي مقاس", () => {
+    for (const total of [5, 9, 10, 14, 20]) for (const size of ["s", "m", "l"] as const) for (const serviceTitle of ["", "Coffee club"]) for (const rtl of [false, true]) {
+      const svg = stripSvg({ ...base, rtl, serviceTitle, balance: "3 / 9", unit: "Stamps", stamps: { total, filled: 0, icons: [] }, gift: "Collect 9 to get: Free coffee", icon: { kind: "glyph", glyph: "★", mode: "badge", size } });
+      const c = [...svg.matchAll(/<circle cx="([\d.]+)" cy="([\d.]+)" r="([\d.]+)"[^>]*?(stroke-dasharray)?/g)].map((m) => m.slice(1, 4).map(Number));
+      const [icon, ...stamps] = c;
+      expect(stamps.length).toBe(total);
+      for (const [x, y, r] of stamps) expect(Math.hypot(x - icon[0], y - icon[1])).toBeGreaterThanOrEqual(r + icon[2]);
+    }
+  });
 });
