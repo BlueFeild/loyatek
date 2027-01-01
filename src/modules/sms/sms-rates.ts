@@ -61,9 +61,9 @@ export class SmsRates {
   margin(country: string): number {
     return this.overrides[this.known(country)]?.marginPct ?? this.marginPct;
   }
-  // سعر البيع للرسالة الواحدة بالدولار
+  // سعر البيع للرسالة الواحدة بالدولار (6 خانات: عشان باقة كبيرة بالريال تطلع بالرقم المظبوط)
   sell(country: string): number {
-    return Math.round(this.cost(country) * (1 + this.margin(country) / 100) * 1e4) / 1e4;
+    return Math.round(this.cost(country) * (1 + this.margin(country) / 100) * 1e6) / 1e6;
   }
   // الرسالة الواحدة للدولة دي بتستهلك كام من رصيد شركة دولتها home
   units(home: string, dest: string): number {

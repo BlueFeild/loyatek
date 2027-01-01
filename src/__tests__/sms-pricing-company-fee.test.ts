@@ -12,14 +12,14 @@ describe("SMS pricing = provider cost + margin", () => {
   const r = new SmsRates();
   it("Qatar: cost 0.2634 + 30% = 0.3424", () => {
     expect(r.cost("QA")).toBe(0.2634);
-    expect(r.sell("QA")).toBe(0.3424);
+    expect(r.sell("QA")).toBeCloseTo(0.3424, 4);
     expect(r.packPrice(100, "QA")).toBe(34.24);
   });
   it("super admin overrides cost and margin for one country", () => {
     const o = new SmsRates({ QA: { costUsd: 0.1, marginPct: 50 }, EG: { marginPct: 10 } }, 30);
     expect(o.sell("QA")).toBe(0.15);
-    expect(o.sell("EG")).toBe(0.4355);
-    expect(o.sell("SA")).toBe(0.2534);
+    expect(o.sell("EG")).toBeCloseTo(0.4355, 4);
+    expect(o.sell("SA")).toBeCloseTo(0.2534, 4);
   });
   it("broken stored values are ignored", () => {
     expect(readSmsRateOverrides({ QA: { costUsd: -1 } })).toEqual({});

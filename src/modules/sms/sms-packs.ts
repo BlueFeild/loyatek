@@ -10,6 +10,9 @@ export interface SmsPack {
 // كمية يكتبها التاجر بنفسه (حاسبة الشحن): أقل وأكبر عدد رسايل في الطلب الواحد
 export const SMS_CUSTOM_PACK = { min: 100, max: 50_000 };
 
+// عشان كل شرايح المزوّد (أوريدو) تتحط مرة واحدة
+export const SMS_MAX_PACKS = 40;
+
 export const DEFAULT_SMS_PACKS: SmsPack[] = [
   { id: "p100", messages: 100 },
   { id: "p500", messages: 500 },
@@ -23,7 +26,7 @@ export const smsPacksSchema = z
       messages: z.number().int().min(1).max(1_000_000),
     })
   )
-  .max(8)
+  .max(SMS_MAX_PACKS)
   .refine((l) => new Set(l.map((p) => p.id.toLowerCase())).size === l.length, "Each pack needs its own id");
 
 // قراءة اللي متخزن (ممكن يكون بايظ أو فاضي) → لستة سليمة دايمًا

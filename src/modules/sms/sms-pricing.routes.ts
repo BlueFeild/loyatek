@@ -3,10 +3,11 @@ import { z } from "zod";
 import { prisma } from "../../config/db";
 import { requireAuth, requireSuperAdmin } from "../../middleware/auth";
 import { clearPlatformConfigCache, getPlatformConfig, getRegionalPricing } from "../../utils/platform-config";
+import { getRates, payableAmount, rateFor } from "../../utils/money";
 import { visitorCountry } from "../../utils/visitor-country";
 import { zodMessage } from "../../utils/validation";
 import { DEFAULT_SMS_COSTS, FALLBACK_HOME, smsRateOverridesSchema } from "./sms-rates";
-import { smsPacksSchema } from "./sms-packs";
+import { SMS_MAX_PACKS, smsPacksSchema } from "./sms-packs";
 import { smsRates } from "./sms-pricing.service";
 
 // عام (حاسبة صفحة الأسعار): سعر البيع بس - التكلفة والهامش مابيطلعوش بره السوبر أدمن
@@ -27,11 +28,17 @@ publicSmsRatesRouter.get("/", async (req, res) => {
 });
 
 async function adminView() {
-  const [rates, config] = await Promise.all([smsRates(), getPlatformConfig()]);
+  const [rates, config, money, qatar] = await Promise.all([smsRates(), getPlatformConfig(), getRates(), getRegionalPricing("QA")]);
+  const planUsd = config.pricing.modulePrices.sms;
   return {
+    // السوبر أدمن بيشوف ويكتب بالريال القطري (المزوّد بيحاسب بيه). التخزين لسه بالدولار
+    qarRate: rateFor("QAR", money),
+    // سعر الباقة الشهرية الحقيقي في قطر (له سعر خاص بالريال في أسعار الدول)
+    planPriceQar: qatar.currency === "QAR" ? qatar.modulePrices.sms : payableAmount(planUsd, "QAR", money),
+    maxPacks: SMS_MAX_PACKS,
     marginPct: config.smsMarginPct,
     monthlyIncluded: config.smsMonthlyIncluded,
-    planPriceUsd: config.pricing.modulePrices.sms,
+    planPriceUsd: planUsd,
     packs: config.smsPacks,
     rows: rates.countries().map((country) => ({
       country,
