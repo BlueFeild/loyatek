@@ -10,7 +10,7 @@ import { requireAuth, requireRole } from "../../middleware/auth";
 import { checkoutProvider, moneyForProvider, startSubscriptionPayment, validCheckoutPhone } from "./order-payment";
 import { modulesOrderAmount, extraCompanyAmount, extraCompanyQuote } from "./pricing";
 import { companyFeeDue } from "./company-fee";
-import { fixSmsHome } from "../sms/sms-pricing.service";
+import { fixSmsHome, smsHome } from "../sms/sms-pricing.service";
 import { getAiCreditPackPricing, getRegionalPricing, getSmsPackPricing, isModuleLive, pricingForCycle } from "../../utils/platform-config";
 import { findPack, SMS_CUSTOM_PACK } from "../sms/sms-packs";
 import { visitorCountry } from "../../utils/visitor-country";
@@ -56,7 +56,21 @@ const createOrderSchema = z.object({
   // تليفون اللي بيدفع - SkipCash بيطلبه (مش بيتخزن عندنا)
   phone: z.string().trim().max(30).optional(),
   savedCardId: z.string().uuid().optional(),
+  // باقة رسايل SMS مع الاشتراك في نفس الدفعة (2027-01-01) - لازم خدمة الـ SMS تكون في نفس الطلب
+  smsPackId: z.string().trim().min(1).max(20).optional(),
 });
+
+// باقة الرسايل اللي مع الاشتراك: السعر من السيرفر بس. saveHome = طلب حقيقي (بيثبّت دولة الشركة زي شراء الباقة لوحدها)
+async function packWithOrder(tenantId: string, modules: string[], packId: string | undefined, visitor: string | null, saveHome: boolean) {
+  if (!packId) return null;
+  if (!modules.includes("sms")) throw new AppError(400, "SMS_PACK_NEEDS_SMS", "Add the SMS service to your order to buy an SMS pack with it.");
+  const gone = new AppError(400, "UNKNOWN_PACK", "This SMS pack isn't available anymore. Please choose another one.");
+  if (!findPack((await getSmsPackPricing(visitor)).packs, packId)) throw gone;
+  const home = saveHome ? await fixSmsHome(tenantId, visitor) : await smsHome(tenantId);
+  const pack = findPack((await getSmsPackPricing(visitor, home)).packs, packId);
+  if (!pack) throw gone;
+  return pack;
+}
 
 // البوابة المستخدمة دلوقتي (الصفحة بتعرض الاسم الصح وبتطلب التليفون لو SkipCash)
 checkoutRouter.get("/payment-provider", (_req, res) => {
@@ -91,7 +105,15 @@ checkoutRouter.post("/quote", async (req, res) => {
   if (unlimited) return res.status(409).json(unlimited);
   const pricing = await getRegionalPricing(visitorCountry(req, parsed.data.country).country);
   const q = quoteFor(tenant, parsed.data.selectedModules, parsed.data.billingCycle, pricing);
-  res.json({ ...q, total: orderMoney(q.total, pricing).amount, currency: pricing.currency });
+  const pack = await packWithOrder(tenant.id, parsed.data.selectedModules, parsed.data.smsPackId, pricing.country, false);
+  // subscription = اللي هيتدفع كل مدة، total = اللي هيتدفع دلوقتي (الباقة مرة واحدة)
+  res.json({
+    ...q,
+    subscription: orderMoney(q.total, pricing).amount,
+    smsPack: pack ? { id: pack.id, messages: pack.messages, price: pack.price } : null,
+    total: orderMoney(q.total + (pack?.price ?? 0), pricing).amount,
+    currency: pricing.currency,
+  });
 });
 
 const PHONE_REQUIRED = { error: "Please add your mobile number — the payment page needs it.", code: "PHONE_REQUIRED" };
@@ -114,7 +136,8 @@ checkoutRouter.post("/orders", requireRole("OWNER", "ADMIN"), limitOrders, async
   const unlimited = alreadyUnlimited(tenant, selectedModules);
   if (unlimited) return res.status(409).json(unlimited);
   const quote = quoteFor(tenant, selectedModules, billingCycle, pricing);
-  const raw = orderMoney(quote.total, pricing);
+  const pack = await packWithOrder(tenant.id, selectedModules, parsed.data.smsPackId, pricing.country, true);
+  const raw = orderMoney(quote.total + (pack?.price ?? 0), pricing);
   // SkipCash = ريال قطري بس (بنحوّل لو أسعار الدولة بعملة تانية)
   const money = await moneyForProvider(raw, provider);
   // رسوم الشركة جوه المبلغ، متسجلة بعملة الطلب الفعلية
@@ -123,7 +146,7 @@ checkoutRouter.post("/orders", requireRole("OWNER", "ADMIN"), limitOrders, async
 
   const cardToken = await savedCardToken(req, provider, parsed.data.savedCardId);
   const order = await prisma.subscriptionOrder.create({
-    data: { tenantId: tenant.id, selectedModules, billingCycle, ...money, ...(feeShare !== null ? { companyFeeAmount: feeShare } : {}), country: pricing.country, paymentProvider: provider },
+    data: { tenantId: tenant.id, selectedModules, billingCycle, ...money, ...(feeShare !== null ? { companyFeeAmount: feeShare } : {}), ...(pack ? { smsPackId: pack.id, smsPackMessages: pack.messages } : {}), country: pricing.country, paymentProvider: provider },
   });
   const started = await startSubscriptionPayment(order, { userId: req.auth!.userId, phone, cardToken });
   res.status(started.paymentUrl ? 201 : 200).json(started);

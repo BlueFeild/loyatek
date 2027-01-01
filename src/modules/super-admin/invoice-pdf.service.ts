@@ -12,6 +12,7 @@ interface InvoiceOrderData {
   billingCycle: string;
   status: string;
   orderType: string;
+  smsPackMessages?: number | null;
   extraCompanyName: string | null;
   selectedModules: string[];
   myFatoorahInvoiceId: string | null;
@@ -34,7 +35,7 @@ export function buildInvoicePdf(order: InvoiceOrderData, tenantName: string): Pr
       order.orderType === "EXTRA_COMPANY"
         ? `Extra company registration: ${order.extraCompanyName ?? ""}` +
           (order.selectedModules.length ? ` (services: ${order.selectedModules.join(", ")})` : " (no services)")
-        : `Modules: ${order.selectedModules.join(", ")}`;
+        : [order.selectedModules.length ? `Modules: ${order.selectedModules.join(", ")}` : "", order.smsPackMessages ? `SMS pack: ${order.smsPackMessages} messages` : ""].filter(Boolean).join(" + ");
 
     doc
       .fontSize(20)

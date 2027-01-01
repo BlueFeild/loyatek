@@ -447,7 +447,7 @@ superAdminRouter.get("/orders/export.csv", async (req, res) => {
       o.id.slice(0, 8).toUpperCase(),
       o.tenant?.name ?? "",
       o.orderType === "EXTRA_COMPANY" ? "Extra company" : "Services",
-      o.orderType === "EXTRA_COMPANY" ? `${o.extraCompanyName ?? ""} (${o.selectedModules.join(" + ")})` : o.selectedModules.join(" + "),
+      o.orderType === "EXTRA_COMPANY" ? `${o.extraCompanyName ?? ""} (${o.selectedModules.join(" + ")})` : [...o.selectedModules, ...(o.smsPackMessages ? [`${o.smsPackMessages} SMS pack`] : [])].join(" + "),
       o.billingCycle,
       Number(o.amount).toFixed(2),
       o.currency,

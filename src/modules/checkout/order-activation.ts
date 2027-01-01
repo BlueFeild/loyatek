@@ -116,10 +116,12 @@ export async function activateSubscriptionOrder(orderId: string) {
     if (plan && modules.includes("ai")) await grantIncludedAiCredits(container.creditLedger, tx, order.tenantId, order.billingCycle, order.id, plan);
     // رصيد رسايل SMS المشمول في الاشتراك (مرة واحدة لكل طلب - القفل فوق بيضمن ده)
     if (plan && modules.includes("sms")) await grantIncludedSms(tx, order.tenantId, order.billingCycle, order.id, plan.smsMonthlyIncluded);
+    // باقة رسايل اتدفعت مع الاشتراك في نفس الطلب
+    if (order.smsPackMessages) await grantSmsPack(tx, order.tenantId, order.smsPackMessages, order.id);
     return { subscribedModules: merged, moduleExpirations: nextExpirations };
   });
   if (!done) return { ok: true as const, alreadyActive: true };
-  await createNotification({ tenantId: order.tenantId, type: "SUBSCRIPTION_ACTIVATED", title: "Your services are active", body: `Activated: ${modules.join(", ")}. Thank you!`, link: "/dashboard" }).catch(() => {});
+  await createNotification({ tenantId: order.tenantId, type: "SUBSCRIPTION_ACTIVATED", title: "Your services are active", body: `Activated: ${modules.join(", ")}.${order.smsPackMessages ? ` ${order.smsPackMessages} SMS were added to your balance.` : ""} Thank you!`, link: "/dashboard" }).catch(() => {});
   return { ok: true as const, ...done };
 }
 

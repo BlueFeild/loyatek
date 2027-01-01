@@ -211,7 +211,7 @@ app.get("/api/public/pricing", async (req, res) => {
     topUps: {
       currency: aiPacks.currency,
       ai: aiPacks.packs.map((p) => ({ credits: p.credits, price: p.price })),
-      sms: smsPacks.packs.map((p) => ({ messages: p.messages, price: p.price })),
+      sms: smsPacks.packs.map((p) => ({ id: p.id, messages: p.messages, price: p.price })),
     },
     smsIncluded: { monthly: config.smsMonthlyIncluded, yearly: config.smsMonthlyIncluded * 12 },
     // أيام التجربة المجانية للشركات الجديدة (السوبر أدمن بيغيّرها) - الموقع بيكتبها تحت "ابدأ الآن"
