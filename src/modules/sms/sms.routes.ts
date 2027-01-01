@@ -155,7 +155,7 @@ adminSmsRouter.patch("/:tenantId/sender", async (req, res) => {
 adminSmsRouter.post("/:tenantId", async (req, res) => {
   const { amount, note } = parse(
     z.object({
-      amount: z.number().int().min(-1_000_000).max(1_000_000).refine((n) => n !== 0, "Amount can't be 0"),
+      amount: z.number().int().min(-10_000_000).max(10_000_000).refine((n) => n !== 0, "Amount can't be 0"),
       note: z.string().trim().max(200).optional(),
     }),
     req.body

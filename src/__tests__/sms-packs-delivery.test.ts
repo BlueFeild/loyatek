@@ -11,6 +11,12 @@ describe("SMS packs", () => {
     expect(readSmsPacks([{ id: "x", messages: -1, priceUsd: 2 }])).toEqual(DEFAULT_SMS_PACKS);
     expect(readSmsPacks([{ id: "Big", messages: 100, priceUsd: 3.456 }])).toEqual([{ id: "big", messages: 100 }]);
   });
+  it("takes the biggest provider tier (1,250,000 messages)", () => {
+    const packs = [500, 2000, 5000, 10000, 20000, 40000, 80000, 160000, 320000, 640000, 1250000].map((messages, i) => ({ id: `t${i}`, messages }));
+    expect(readSmsPacks(packs).map((p) => p.messages)).toEqual(packs.map((p) => p.messages));
+    expect(readSmsPacks([{ id: "x", messages: 10_000_001 }])).not.toContainEqual({ id: "x", messages: 10_000_001 });
+  });
+
   it("takes up to 40 packs (all the provider tiers)", () => {
     const many = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `t${i}`, messages: i + 1 }));
     expect(readSmsPacks(many(40))).toHaveLength(40);

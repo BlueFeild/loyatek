@@ -12,6 +12,8 @@ export const SMS_CUSTOM_PACK = { min: 100, max: 50_000 };
 
 // عشان كل شرايح المزوّد (أوريدو) تتحط مرة واحدة
 export const SMS_MAX_PACKS = 40;
+// أكبر شريحة عند أوريدو 1,250,000 رسالة
+export const SMS_PACK_MAX_MESSAGES = 10_000_000;
 
 export const DEFAULT_SMS_PACKS: SmsPack[] = [
   { id: "p100", messages: 100 },
@@ -23,7 +25,7 @@ export const smsPacksSchema = z
   .array(
     z.object({
       id: z.string().trim().regex(/^[a-z0-9-]{1,20}$/i, "Pack id: letters/numbers only"),
-      messages: z.number().int().min(1).max(1_000_000),
+      messages: z.number().int().min(1).max(SMS_PACK_MAX_MESSAGES, `A pack can have up to ${SMS_PACK_MAX_MESSAGES.toLocaleString("en-US")} SMS`),
     })
   )
   .max(SMS_MAX_PACKS)
